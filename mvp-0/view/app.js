@@ -1,0 +1,827 @@
+// Æsahættr Viewer Entry Point: Event Listeners, Pointer/Wheel/Keyboard Ergonomics & Bootstrap
+
+import {
+  defaultCamQuat,
+  qFromAxisAngle,
+  qMul,
+  quatLookAt,
+} from "./lorentz.js";
+import {
+  pointInPoly,
+  renderMain,
+  scheduleFullRender,
+  screenToWorld,
+  worldToScreen,
+} from "./render2d.js";
+import {
+  buildSphereBackdrop,
+  getMintVecFor3D,
+  project3D,
+} from "./render3d.js";
+import {
+  aimCameraAtDir,
+  complexToS2,
+  dom,
+  fmtC,
+  getMintDrawCoord,
+  passesActiveLens,
+  resetSkyLorentz,
+  rotateSkyCamera,
+  showToast,
+  state,
+} from "./state.js";
+import {
+  applyPruferLens,
+  attemptLineageAscent,
+  centerCameraOnMint,
+  drawOverlay,
+  findCrosshairTarget,
+  fitViewportToMints,
+  flyHyperbolic,
+  flyToMintSmooth,
+  handleFileIngest,
+  handleFindLocalMinibrot,
+  handleMint,
+  handleOmniSubmit,
+  handleReplay,
+  handleUrlIngest,
+  keepLockedTargetCentered,
+  refreshGroove,
+  renderBreadcrumbs,
+  renderDagPanel,
+  renderGroovePanel,
+  renderInspector,
+  renderMintList,
+  renderPopulatedBasesAndResources,
+  resize,
+  selectMint,
+  setContainerStack,
+  setViewMode,
+  switchWorkspace,
+  toggleBlackSky,
+  toggleDrawer,
+  toggleMinimalMode,
+  updateHud,
+} from "./ui.js";
+
+// ---------------------------------------------------------------------------
+// Hit-testing helper for click, dblclick & hover label reveal
+// ---------------------------------------------------------------------------
+
+function hitTestMint(sx, sy, maxDist = 16) {
+  let best = null;
+  let bestD = maxDist;
+  if (state.viewMode === "2d") {
+    for (const m of state.mints) {
+      const pt = getMintDrawCoord(m);
+      const [mx, my] = worldToScreen(pt.re, pt.im);
+      const d = Math.hypot(mx - sx, my - sy);
+      if (d < bestD) { bestD = d; best = m; }
+    }
+  } else {
+    for (const m of state.mints) {
+      const vec = getMintVecFor3D(m);
+      const p = project3D(vec);
+      if (!p) continue;
+      const d = Math.hypot(p.sx - sx, p.sy - sy);
+      if (d < bestD) { bestD = d; best = m; }
+    }
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------------------
+// Tabs & Header / Mode Controls
+// ---------------------------------------------------------------------------
+
+document.querySelectorAll(".tabs button").forEach((b) => {
+  b.addEventListener("click", () => {
+    document.querySelectorAll(".tabs button").forEach((x) => x.classList.remove("active"));
+    document.querySelectorAll(".tab-pane").forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+    document.getElementById(`tab-${b.dataset.tab}`).classList.add("active");
+  });
+});
+
+document.getElementById("mode2dBtn").addEventListener("click", () => setViewMode("2d"));
+document.getElementById("modeSkyBtn").addEventListener("click", () => setViewMode("sky"));
+document.getElementById("modeBallBtn").addEventListener("click", () => setViewMode("ball"));
+document.getElementById("modeHopfBtn").addEventListener("click", () => setViewMode("hopf"));
+document.getElementById("toggleDrawerBtn").addEventListener("click", toggleDrawer);
+document.getElementById("hudMinimalBtn").addEventListener("click", () => toggleMinimalMode());
+document.getElementById("hudBlackSkyBtn").addEventListener("click", () => toggleBlackSky());
+document.getElementById("blackSkyChk").addEventListener("change", (e) => toggleBlackSky(e.target.checked));
+document.getElementById("flipControlsChk").addEventListener("change", (e) => {
+  state.flipControls = e.target.checked;
+  showToast(state.flipControls ? "Controls flipped (inverted look/pan)" : "Controls normal");
+});
+document.getElementById("chkOmniBar").addEventListener("change", (e) => {
+  document.getElementById("omniBar").style.display = e.target.checked ? "flex" : "none";
+});
+document.getElementById("chkTelemetry").addEventListener("change", (e) => {
+  document.getElementById("hud").style.display = e.target.checked ? "block" : "none";
+});
+
+// ---------------------------------------------------------------------------
+// Pointer Controls (2D Pan/Zoom, 3D Quaternion Drag, Hover Reveal & Fly-to-Mint)
+// ---------------------------------------------------------------------------
+
+dom.stage.addEventListener("mousedown", (e) => {
+  if (e.target.closest(".omni-bar") || e.target.closest(".hud-top") || e.target.closest(".minimap-box")) return;
+  dom.stage.focus();
+  state.dragging = true;
+  state.dragStartX = e.clientX;
+  state.dragStartY = e.clientY;
+  state.dragLastX = e.clientX;
+  state.dragLastY = e.clientY;
+  state.dragCamRe = state.camRe;
+  state.dragCamIm = state.camIm;
+});
+
+window.addEventListener("mousemove", (e) => {
+  const rect = dom.stage.getBoundingClientRect();
+  const inStage =
+    e.clientX >= rect.left && e.clientX <= rect.right &&
+    e.clientY >= rect.top && e.clientY <= rect.bottom;
+
+  if (state.viewMode === "2d" && inStage) {
+    const [re, im] = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+    document.getElementById("hudCursor").textContent = fmtC(re, im, 6);
+  }
+
+  if (!state.dragging) {
+    // Hover-to-reveal decluttered mint labels without clicking
+    if (inStage && !e.target.closest(".omni-bar") && !e.target.closest(".hud-top") && !e.target.closest(".minimap-box")) {
+      const hit = hitTestMint(e.clientX - rect.left, e.clientY - rect.top, 14);
+      const nextId = hit ? hit.id : null;
+      if (nextId !== state.hoveredMintId) {
+        state.hoveredMintId = nextId;
+        drawOverlay();
+      }
+    } else if (state.hoveredMintId !== null) {
+      state.hoveredMintId = null;
+      drawOverlay();
+    }
+    return;
+  }
+
+  if (state.viewMode !== "2d") {
+    const ddx = e.clientX - state.dragLastX;
+    const ddy = e.clientY - state.dragLastY;
+    state.dragLastX = e.clientX;
+    state.dragLastY = e.clientY;
+    const flip = state.flipControls ? -1 : 1;
+    const sign = (state.viewMode === "sky" ? -1 : 1) * flip;
+    const qYaw = qFromAxisAngle(0, 1, 0, sign * ddx * 0.0065);
+    const qPitch = qFromAxisAngle(1, 0, 0, sign * ddy * 0.0065);
+    const dq = qMul(qPitch, qYaw);
+    if (state.viewMode === "sky") {
+      rotateSkyCamera(dq);
+    } else {
+      state.camQuat = qMul(dq, state.camQuat);
+    }
+    drawOverlay();
+    updateHud();
+    return;
+  }
+
+  const dx = e.clientX - state.dragStartX;
+  const dy = e.clientY - state.dragStartY;
+  const w = dom.stage.clientWidth;
+  const h = dom.stage.clientHeight;
+  const halfH = (state.camHalfW * h) / w;
+  state.highPrecReStr = null;
+  state.highPrecImStr = null;
+  state.camRe = state.dragCamRe - (dx / w) * 2 * state.camHalfW;
+  state.camIm = state.dragCamIm + (dy / h) * 2 * halfH;
+  renderMain(true, updateHud);
+  drawOverlay();
+  scheduleFullRender(updateHud);
+});
+
+window.addEventListener("mouseup", () => {
+  if (state.dragging) {
+    state.dragging = false;
+    if (state.viewMode === "2d") scheduleFullRender(updateHud);
+  }
+});
+
+// Wheel zoom (proportional to deltaY so trackpads & mice both feel smooth!)
+dom.stage.addEventListener("wheel", (e) => {
+  if (e.target.closest(".omni-bar") || e.target.closest(".minimap-box")) return;
+  e.preventDefault();
+  if (state.viewMode === "sky") {
+    // Normalize pixel vs line wheel deltas for buttery smooth trackpad & mouse-wheel flight
+    const norm = e.deltaMode === 1 ? e.deltaY * 28 : e.deltaY;
+    const mag = Math.min(0.42, Math.max(0.05, Math.abs(norm) * 0.0024));
+    const stepRho = e.deltaY < 0 ? mag : -mag;
+    flyHyperbolic(stepRho, e.ctrlKey);
+    return;
+  }
+  if (state.viewMode !== "2d") {
+    const factor = e.deltaY < 0 ? 1.12 : 0.89;
+    state.ballScale = Math.max(0.18, Math.min(0.95, state.ballScale * factor));
+    drawOverlay();
+    return;
+  }
+  const rect = dom.stage.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+  const [wx, wy] = screenToWorld(sx, sy);
+  const factor = e.deltaY < 0 ? 0.72 : 1.38;
+  state.camHalfW = Math.max(1e-15, Math.min(4.5, state.camHalfW * factor));
+  if (state.lockedTargetId) {
+    keepLockedTargetCentered();
+  } else if (state.highPrecReStr === null) {
+    const w = dom.stage.clientWidth;
+    const h = dom.stage.clientHeight;
+    const halfH = (state.camHalfW * h) / w;
+    state.camRe = wx - (sx / w - 0.5) * 2 * state.camHalfW;
+    state.camIm = wy + (sy / h - 0.5) * 2 * halfH;
+  }
+  renderMain(true, updateHud);
+  drawOverlay();
+  scheduleFullRender(updateHud);
+}, { passive: false });
+
+// Click mint OR child container portal
+dom.stage.addEventListener("click", (e) => {
+  if (e.target.closest(".omni-bar") || e.target.closest(".hud-top") || e.target.closest(".minimap-box")) return;
+  if (Math.hypot(e.clientX - state.dragStartX, e.clientY - state.dragStartY) > 4) return;
+  const rect = dom.stage.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+
+  const best = hitTestMint(sx, sy, 16);
+  if (best) {
+    selectMint(best.id);
+    return;
+  }
+
+  if (state.viewMode !== "2d" && state.viewMode !== "hopf") {
+    for (const vp of state.visiblePortals) {
+      if (Math.hypot(vp.sx - sx, vp.sy - sy) <= vp.rPx) {
+        setContainerStack(vp.portal.childSpecs, false, { resetFlight: true });
+        showToast(`Entered portal ${vp.portal.fullLabel} (depth ${vp.portal.childSpecs.length})`);
+        return;
+      }
+    }
+  }
+});
+
+// Double-click any mint to smoothly fly toward it in #camSphere (or zoom in 2D)
+dom.stage.addEventListener("dblclick", (e) => {
+  if (e.target.closest(".omni-bar") || e.target.closest(".hud-top") || e.target.closest(".minimap-box")) return;
+  const rect = dom.stage.getBoundingClientRect();
+  const hit = hitTestMint(e.clientX - rect.left, e.clientY - rect.top, 18);
+  if (hit) {
+    state.selectedMintId = hit.id;
+    renderMintList();
+    renderInspector();
+    flyToMintSmooth(hit);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Keyboard Controls (Shift+Arrows = fly forward, Alt+Arrows = fly backward)
+// ---------------------------------------------------------------------------
+
+document.getElementById("mintText").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    handleMint();
+  }
+});
+document.getElementById("omniPayloadInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    handleOmniSubmit();
+  } else if (e.key === "Escape") {
+    e.target.blur();
+    dom.stage.focus();
+  }
+});
+document.getElementById("omniBaseInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    handleOmniSubmit();
+  } else if (e.key === "Escape") {
+    e.target.blur();
+    dom.stage.focus();
+  }
+});
+
+function stepKeyboardLoop() {
+  const k = state.keysDown;
+  const arrows = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+  const active = arrows.some((a) => k.has(a));
+  if (!active) {
+    state.keyRafId = null;
+    if (state.viewMode === "2d") scheduleFullRender(updateHud);
+    return;
+  }
+  const flip = state.flipControls ? -1 : 1;
+  const dx = ((k.has("ArrowRight") ? 1 : 0) - (k.has("ArrowLeft") ? 1 : 0)) * flip;
+  const dy = ((k.has("ArrowUp") ? 1 : 0) - (k.has("ArrowDown") ? 1 : 0)) * flip;
+  const shift = k.has("Shift");
+  const alt = k.has("Alt");
+  const ctrl = k.has("Control");
+
+  if (state.viewMode === "2d") {
+    if (alt && !shift) {
+      state.camHalfW = Math.min(4.5, state.camHalfW * 1.038);
+      state.camRe += dx * state.camHalfW * 0.04;
+      state.camIm += dy * state.camHalfW * 0.04;
+    } else if (shift) {
+      state.camHalfW = Math.max(1e-15, state.camHalfW * 0.965);
+      state.camRe += dx * state.camHalfW * 0.045;
+      state.camIm += dy * state.camHalfW * 0.045;
+    } else {
+      state.camRe += dx * state.camHalfW * 0.04;
+      state.camIm += dy * state.camHalfW * 0.04;
+    }
+    if (state.lockedTargetId) keepLockedTargetCentered();
+    state.highPrecReStr = null;
+    state.highPrecImStr = null;
+    renderMain(true, updateHud);
+    drawOverlay();
+  } else {
+    const qYaw = qFromAxisAngle(0, 1, 0, dx * 0.028);
+    const qPitch = qFromAxisAngle(1, 0, 0, -dy * 0.028);
+    const dq = qMul(qPitch, qYaw);
+    if (state.viewMode === "sky") {
+      if (!state.lockedTargetId && (dx !== 0 || dy !== 0)) rotateSkyCamera(dq);
+      if (alt && !shift) {
+        flyHyperbolic(-0.07, ctrl);
+      } else if (shift) {
+        flyHyperbolic(0.07, ctrl);
+      } else {
+        if (state.lockedTargetId) keepLockedTargetCentered();
+        drawOverlay();
+        updateHud();
+      }
+    } else {
+      state.camQuat = qMul(dq, state.camQuat);
+      if (alt && !shift) state.ballScale = Math.max(0.18, state.ballScale * 0.98);
+      else if (shift) state.ballScale = Math.min(0.95, state.ballScale * 1.02);
+      if (state.lockedTargetId) keepLockedTargetCentered();
+      drawOverlay();
+      updateHud();
+    }
+  }
+  state.keyRafId = requestAnimationFrame(stepKeyboardLoop);
+}
+
+window.addEventListener("keydown", (e) => {
+  const tag = (e.target && e.target.tagName) || "";
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if (e.key === "b" || e.key === "B") { toggleBlackSky(); return; }
+  if (e.key === "m" || e.key === "M") { toggleMinimalMode(); return; }
+  if (e.code === "Space" || e.key === " ") {
+    e.preventDefault();
+    if (!e.repeat && !state.lockedTargetId) {
+      const target = findCrosshairTarget();
+      if (target) {
+        state.lockedTargetId = target.id;
+        keepLockedTargetCentered();
+        drawOverlay();
+        updateHud();
+        showToast(`◎ Locked onto ${target.label} (hold Space while zooming)`, 1400);
+      }
+    }
+    return;
+  }
+  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Shift", "Alt", "Control"].includes(e.key)) {
+    if (e.key.startsWith("Arrow") || e.key === "Alt") e.preventDefault();
+    state.keysDown.add(e.key);
+    if (!state.keyRafId) state.keyRafId = requestAnimationFrame(stepKeyboardLoop);
+    return;
+  }
+  // Start-typing focus: any printable character (without Ctrl/Alt/Meta) pops open & focuses the omnibar!
+  if (
+    e.key.length === 1 &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    !e.metaKey &&
+    document.getElementById("chkOmniBar")?.checked !== false
+  ) {
+    const payEl = document.getElementById("omniPayloadInput");
+    if (payEl) {
+      payEl.focus();
+    }
+  }
+});
+window.addEventListener("keyup", (e) => {
+  state.keysDown.delete(e.key);
+  if (e.code === "Space" || e.key === " ") {
+    if (state.lockedTargetId) {
+      state.lockedTargetId = null;
+      drawOverlay();
+      updateHud();
+    }
+  }
+});
+window.addEventListener("blur", () => {
+  state.keysDown.clear();
+  if (state.lockedTargetId) {
+    state.lockedTargetId = null;
+    drawOverlay();
+    updateHud();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Stereographic M-Wrap Sliders & Presets
+// ---------------------------------------------------------------------------
+
+function setWrapParams(radius, centerRe) {
+  state.wrapRadius = radius;
+  state.wrapCenterRe = centerRe;
+  document.getElementById("wrapRadiusSlider").value = radius.toFixed(2);
+  document.getElementById("wrapCenterReSlider").value = centerRe.toFixed(2);
+  buildSphereBackdrop();
+  drawOverlay();
+  updateHud();
+}
+document.getElementById("wrapRadiusSlider").addEventListener("input", (e) => {
+  setWrapParams(Number(e.target.value), state.wrapCenterRe);
+});
+document.getElementById("wrapCenterReSlider").addEventListener("input", (e) => {
+  setWrapParams(state.wrapRadius, Number(e.target.value));
+});
+document.getElementById("resetWrapBtn").addEventListener("click", () => setWrapParams(1.5, -0.5));
+document.getElementById("wrapPresetClassicBtn").addEventListener("click", () => setWrapParams(1.5, -0.5));
+document.getElementById("wrapPresetEquatorBtn").addEventListener("click", () => setWrapParams(0.85, -0.75));
+document.getElementById("wrapPresetWideBtn").addEventListener("click", () => setWrapParams(0.60, -0.75));
+
+// ---------------------------------------------------------------------------
+// Container, Resource, Inspector, Groove & Minimap Controls
+// ---------------------------------------------------------------------------
+
+document.getElementById("populatedBaseSelect").addEventListener("change", (e) => {
+  const map = e.target._groupMap;
+  const g = map && map.get(e.target.value);
+  if (g) setContainerStack([...g.baseSpecs], "force", { resetFlight: true });
+});
+document.getElementById("presetSelect").addEventListener("change", () => {
+  const p = state.presets.find((x) => x.id === document.getElementById("presetSelect").value);
+  if (p) setContainerStack([...p.baseSpecs], true, { resetFlight: true });
+});
+document.getElementById("focusContainerBtn").addEventListener("click", () => {
+  setContainerStack([...state.baseSpecs], "force", { resetFlight: true });
+});
+document.getElementById("stepOutBtn").addEventListener("click", attemptLineageAscent);
+document.getElementById("hudAscendBtn").addEventListener("click", attemptLineageAscent);
+document.getElementById("findLocalBtn").addEventListener("click", handleFindLocalMinibrot);
+document.getElementById("enterLocalBtn").addEventListener("click", () => {
+  if (!state.localHit || !state.localHit.found) return;
+  const spec = {
+    B0: state.localHit.B0,
+    B1: state.localHit.B1,
+    label: `P${state.localHit.period}`,
+    localCenter: state.localHit.center,
+  };
+  setContainerStack([...state.baseSpecs, spec], "force", { resetFlight: true });
+});
+document.getElementById("focusLocalBtn").addEventListener("click", () => {
+  if (!state.localHit || !state.localHit.found) return;
+  if (state.viewMode !== "2d") {
+    aimCameraAtDir(complexToS2(state.localHit.center.re, state.localHit.center.im));
+    drawOverlay();
+    return;
+  }
+  state.highPrecReStr = null;
+  state.highPrecImStr = null;
+  state.camRe = state.localHit.center.re;
+  state.camIm = state.localHit.center.im;
+  state.camHalfW = Math.max(1e-6, state.localHit.radius * 5.5);
+  renderMain(false, updateHud);
+  drawOverlay();
+});
+
+document.getElementById("exportJsonBtn").addEventListener("click", () => {
+  const blob = new Blob([JSON.stringify({ container: state.baseSpecs, mints: state.mints }, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `aesa-session-${Date.now()}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast("Exported session JSON");
+});
+document.getElementById("copySummaryBtn").addEventListener("click", async () => {
+  const txt = `Æsahættr | container=${state.containerLabel} (d=${state.baseSpecs.length}) | mints=${state.mints.length} | wrapR=${state.wrapRadius.toFixed(2)} | wrapRe=${state.wrapCenterRe.toFixed(2)}`;
+  try { await navigator.clipboard.writeText(txt); showToast("Copied session telemetry"); } catch { showToast(txt); }
+});
+document.getElementById("clearMintsBtn").addEventListener("click", () => {
+  const wsName = `ws-${new Date().toISOString().slice(11, 19).replaceAll(":", "")}`;
+  switchWorkspace(wsName);
+});
+
+document.getElementById("workspaceSelect").addEventListener("change", (e) => {
+  if (e.target.value) switchWorkspace(e.target.value);
+});
+document.getElementById("newWorkspaceBtn").addEventListener("click", () => {
+  const name = window.prompt("New local workspace name (stored CIDs in previous workspaces remain immutable):", `session-${Date.now().toString(36).slice(-4)}`);
+  if (name && name.trim()) switchWorkspace(name.trim());
+});
+document.getElementById("exportDagBtn").addEventListener("click", async () => {
+  const res = await fetch("/api/dag/export");
+  const bundle = await res.json();
+  if (!res.ok) { showToast(`DAG export error: ${bundle.error}`); return; }
+  const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `aesa-dag-${bundle.workspace}-${Date.now()}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast(`Exported IPLD DAG bundle (${Object.keys(bundle.snapshots).length} snapshots, ${Object.keys(bundle.mints).length} mints)`);
+});
+document.getElementById("refreshDagBtn").addEventListener("click", async () => {
+  const res = await fetch("/api/dag/summary");
+  const data = await res.json();
+  if (res.ok) {
+    state.dagSummary = data;
+    renderDagPanel();
+    showToast(`DAG refreshed: ${data.totalBlocks} blocks, ${data.totalSnapshots} snapshots`);
+  }
+});
+
+document.getElementById("mintMode").addEventListener("change", () => {
+  const isCenter = document.getElementById("mintMode").value === "center";
+  document.getElementById("textModeInputs").style.display = isCenter ? "none" : "block";
+  document.getElementById("centerModeInputs").style.display = isCenter ? "block" : "none";
+});
+document.getElementById("mintBtn").addEventListener("click", () => handleMint());
+document.getElementById("replayBtn").addEventListener("click", handleReplay);
+
+// Phase 8C: Multimedia file upload, drag-and-drop & URL snapshot ingestion
+const mediaFileInput = document.getElementById("mediaFileInput");
+const mediaDropzone = document.getElementById("mediaDropzone");
+const omniBarEl = document.getElementById("omniBar");
+const urlIngestInput = document.getElementById("urlIngestInput");
+const urlIngestBtn = document.getElementById("urlIngestBtn");
+
+if (mediaDropzone && mediaFileInput) {
+  mediaDropzone.addEventListener("click", () => mediaFileInput.click());
+}
+if (mediaFileInput) {
+  mediaFileInput.addEventListener("change", async () => {
+    const files = Array.from(mediaFileInput.files || []);
+    for (const f of files) {
+      await handleFileIngest(f);
+    }
+    mediaFileInput.value = "";
+  });
+}
+
+function wireDropTarget(el) {
+  if (!el) return;
+  el.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    el.classList.add("drag-over");
+  });
+  el.addEventListener("dragleave", () => {
+    el.classList.remove("drag-over");
+  });
+  el.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    el.classList.remove("drag-over");
+    const files = Array.from(e.dataTransfer?.files || []);
+    for (const f of files) {
+      await handleFileIngest(f);
+    }
+  });
+}
+wireDropTarget(mediaDropzone);
+wireDropTarget(omniBarEl);
+wireDropTarget(dom.stage);
+
+if (urlIngestBtn && urlIngestInput) {
+  const triggerUrlIngest = async () => {
+    const val = urlIngestInput.value.trim();
+    if (!val) return;
+    urlIngestBtn.disabled = true;
+    try {
+      await handleUrlIngest(val);
+      urlIngestInput.value = "";
+    } finally {
+      urlIngestBtn.disabled = false;
+    }
+  };
+  urlIngestBtn.addEventListener("click", triggerUrlIngest);
+  urlIngestInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      triggerUrlIngest();
+    }
+  });
+}
+
+document.getElementById("lensPresetSelect").addEventListener("change", (e) => {
+  const preset = state.lensPresets.find((x) => x.id === e.target.value);
+  if (preset) applyPruferLens(preset.modulus, preset.residue, preset.color);
+});
+document.getElementById("applyLensBtn").addEventListener("click", () => {
+  applyPruferLens(
+    document.getElementById("lensModulus").value,
+    document.getElementById("lensResidue").value,
+    "#f59e0b",
+  );
+});
+
+const centerActiveMint = () => {
+  const m = state.mints.find((x) => x.id === state.selectedMintId);
+  if (!m) { showToast("Select a mint first"); return; }
+  centerCameraOnMint(m, true);
+};
+document.getElementById("inspCenterBtn").addEventListener("click", centerActiveMint);
+document.getElementById("hudCenterMintBtn").addEventListener("click", centerActiveMint);
+document.getElementById("inspRecoverBaseBtn").addEventListener("click", () => {
+  const m = state.mints.find((x) => x.id === state.selectedMintId);
+  if (!m) return;
+  setContainerStack([...m.baseSpecs], "force", { resetFlight: true });
+});
+
+document.getElementById("prevPrimeBtn").addEventListener("click", () => {
+  if (state.groove && state.groove.prevP) refreshGroove(state.groove.prevP);
+});
+document.getElementById("nextPrimeBtn").addEventListener("click", () => {
+  if (state.groove && state.groove.nextP) refreshGroove(state.groove.nextP);
+});
+document.getElementById("primeInput").addEventListener("change", () => {
+  refreshGroove(document.getElementById("primeInput").value);
+});
+document.getElementById("cellBitsSelect").addEventListener("change", () => {
+  refreshGroove(document.getElementById("primeInput").value);
+});
+document.getElementById("jumpGenesisBtn").addEventListener("click", () => refreshGroove("2"));
+document.getElementById("jump1009Btn").addEventListener("click", () => refreshGroove("1009"));
+document.getElementById("jumpCosmicBtn").addEventListener("click", () => {
+  document.getElementById("cellBitsSelect").value = "auto";
+  refreshGroove("10000000000000000000000013");
+});
+
+const resetRoot = () => {
+  state.highPrecReStr = null;
+  state.highPrecImStr = null;
+  state.camRe = -0.65;
+  state.camIm = 0.0;
+  state.camHalfW = 1.9;
+  resetSkyLorentz(defaultCamQuat(), null);
+  state.camFovScale = 0.88;
+  state.ballScale = 0.42;
+  setContainerStack([], "force", { resetFlight: true });
+};
+document.getElementById("resetViewBtn").addEventListener("click", resetRoot);
+document.getElementById("hudResetBtn").addEventListener("click", resetRoot);
+document.getElementById("resetQuatBtn").addEventListener("click", () => {
+  resetSkyLorentz(defaultCamQuat(), null);
+  state.camFovScale = 0.88;
+  state.ballScale = 0.42;
+  drawOverlay();
+  updateHud();
+});
+
+document.getElementById("minimapResetBtn").addEventListener("click", () => {
+  if (state.viewMode === "2d") {
+    state.highPrecReStr = null;
+    state.highPrecImStr = null;
+    state.camRe = -0.65;
+    state.camIm = 0.0;
+    state.camHalfW = 1.9;
+    renderMain(false, updateHud);
+    drawOverlay();
+  } else {
+    resetSkyLorentz(defaultCamQuat(), null);
+    state.camFovScale = 0.88;
+    state.ballScale = 0.42;
+    drawOverlay();
+    updateHud();
+  }
+});
+
+dom.minimapCanvas.addEventListener("click", (e) => {
+  const rect = dom.minimapCanvas.getBoundingClientRect();
+  const px = ((e.clientX - rect.left) / rect.width) * dom.minimapCanvas.width;
+  const py = ((e.clientY - rect.top) / rect.height) * dom.minimapCanvas.height;
+
+  if (state.viewMode === "2d") {
+    const minRe = -2.25, maxRe = 0.85, minIm = -1.32, maxIm = 1.32;
+    state.highPrecReStr = null;
+    state.highPrecImStr = null;
+    state.camRe = minRe + (px / dom.minimapCanvas.width) * (maxRe - minRe);
+    state.camIm = maxIm - (py / dom.minimapCanvas.height) * (maxIm - minIm);
+    renderMain(false, updateHud);
+    drawOverlay();
+    return;
+  }
+
+  for (let i = state.cubeFaceHits.length - 1; i >= 0; i--) {
+    const hit = state.cubeFaceHits[i];
+    if (pointInPoly(px, py, hit.pts)) {
+      const qSnap = quatLookAt(hit.face.n, hit.face.up);
+      if (state.viewMode === "sky") {
+        resetSkyLorentz(qSnap, state.flightRho > 1e-4 ? state.camPos : null);
+      } else {
+        state.camQuat = qSnap;
+      }
+      drawOverlay();
+      updateHud();
+      showToast(`Snapped camera orthogonal to ${hit.face.label}`);
+      return;
+    }
+  }
+});
+
+document.getElementById("fitMintsBtn").addEventListener("click", () => {
+  const prevLock = document.getElementById("lockCameraChk").checked;
+  document.getElementById("lockCameraChk").checked = false;
+  fitViewportToMints(state.mints.filter(passesActiveLens));
+  document.getElementById("lockCameraChk").checked = prevLock;
+  updateHud();
+});
+document.getElementById("hudLockBtn").addEventListener("click", () => {
+  const chk = document.getElementById("lockCameraChk");
+  chk.checked = !chk.checked;
+  updateHud();
+});
+document.getElementById("lockCameraChk").addEventListener("change", updateHud);
+document.getElementById("localFrameChk").addEventListener("change", () => {
+  setContainerStack([...state.baseSpecs], "force");
+});
+document.getElementById("reRenderBtn").addEventListener("click", () => renderMain(false, updateHud));
+document.getElementById("forcePerturbChk").addEventListener("change", () => renderMain(false, updateHud));
+document.getElementById("deepDemoBtn").addEventListener("click", () => {
+  setViewMode("2d");
+  state.highPrecReStr = "-2";
+  state.highPrecImStr = "0";
+  state.camRe = -2.0;
+  state.camIm = 0.0;
+  state.camHalfW = 1e-16;
+  renderMain(false, updateHud);
+  drawOverlay();
+  showToast("Perturbation active at c = −2, halfW = 1e−16 (past f64 limit!)");
+});
+
+["chkGroove", "chkWakes", "chkRays", "chkWorldline", "chkLabels", "chkDeclutterLabels", "chkHopfFibers"].forEach((id) => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener("change", drawOverlay);
+});
+
+// ---------------------------------------------------------------------------
+// Bootstrap
+// ---------------------------------------------------------------------------
+
+async function init() {
+  buildSphereBackdrop();
+  resize();
+  window.addEventListener("resize", resize);
+  const res = await fetch("/api/init");
+  const data = await res.json();
+  if (data.serverVersion !== "m8-v4") {
+    showToast("⚠ Old server process detected on this port! Restart `npm run view` for latest backend.", 10000);
+  }
+  state.presets = data.presets || [];
+  state.lensPresets = data.lensPresets || [
+    { id: "root", label: "#0 All Primes (Q=1)", modulus: "1", residue: "0", color: "#57d1ff" },
+  ];
+  state.wakes = data.wakes || [];
+  state.groove = data.groove || null;
+  state.mints = data.mints || [];
+  state.dagSummary = data.dag || null;
+  state.selectedMintId = state.mints[1]?.id ?? state.mints[0]?.id ?? null;
+
+  const sel = document.getElementById("presetSelect");
+  sel.innerHTML = "";
+  for (const p of state.presets) {
+    const opt = document.createElement("option");
+    opt.value = p.id;
+    opt.textContent = p.label;
+    sel.appendChild(opt);
+  }
+
+  const lensSel = document.getElementById("lensPresetSelect");
+  lensSel.innerHTML = "";
+  for (const lp of state.lensPresets) {
+    const opt = document.createElement("option");
+    opt.value = lp.id;
+    opt.textContent = lp.label;
+    lensSel.appendChild(opt);
+  }
+
+    // Respect HTML default checkbox state (e.g., flipControlsChk checked by default)
+    state.flipControls = Boolean(document.getElementById("flipControlsChk")?.checked);
+    const hudEl = document.getElementById("hud");
+    const telChk = document.getElementById("chkTelemetry");
+    if (hudEl && telChk) hudEl.style.display = telChk.checked ? "block" : "none";
+  renderBreadcrumbs();
+  renderGroovePanel();
+  renderMintList();
+  renderInspector();
+  renderPopulatedBasesAndResources();
+  resize();
+}
+
+init();

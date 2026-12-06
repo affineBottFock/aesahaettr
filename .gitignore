@@ -1,0 +1,15 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.DS_Store
+.aesa-store/
+.evdam-store/
+.obsidian/
+.cursor/
+.claude/
+docs/RELEASE.md
+
+# Never commit cold identity / coin-genesis private material
+*.pkcs8.pem
+*cold*
+aesahaettr-cold/

@@ -1,0 +1,17 @@
+aesahaettr:identity:authorship:v1
+
+I am ABF (affineBottFock), principal author and architect of Æsahættr.
+
+Project: Æsahættr (Subtle Knife)
+Domain:  https://aesahaettr.com
+GitHub:  https://github.com/affineBottFock/aesahaettr
+
+This repository, its mathematical core (mvp-0/core v0.4), Layer-1 Witness DAG,
+#camSphere Lorentz viewer, paper, and documentation are authored / directed by me.
+
+Identity public-key fingerprints (SHA-256 of SPKI DER):
+  ed25519:  065d89e600c4153283b71161d5fc0cbe73909410e9843b44874f4fb6f35525db
+  ml-dsa-65: 3b1cf081b3a7708ba46b90da087c47116a3de56e46f6d9021bea4ee1f22df499
+
+Any later statement, release tag, coin genesis reveal, or treasury rotation that
+verifies under either of these keys (or a successor key signed by both) is mine.

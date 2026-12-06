@@ -1,0 +1,15 @@
+{
+  "domain": "aesahaettr:identity:authorship:v1",
+  "messageFile": "authorship.txt",
+  "encoding": "raw-bytes-of-utf8-file",
+  "signatures": {
+    "ed25519": {
+      "file": "authorship.ed25519.sig",
+      "sha256": "5f07741e1dd9ccc88840ff215db91ea194369538995c07dfa0e2ed3ae3a8c877"
+    },
+    "ml-dsa-65": {
+      "file": "authorship.ml-dsa-65.sig",
+      "sha256": "818719a0899b03a4c4802ecc15678209abf846becdea7a919fec8b1fed8bb77a"
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "domain": "aesahaettr:coin-genesis:v1",
+  "version": 1,
+  "algorithm": "sha256",
+  "digest": "e1a67061e4b4dc1c27898b535c1048a4f27129f2031a86f1cfa83d780081339e",
+  "createdAt": "2026-12-06T13:28:54.761Z",
+  "reveal": "To open: publish coin-genesis-v1.sealed.json such that SHA-256(utf8 bytes) === digest. Do NOT publish the PKCS#8 private keys. Verify both ABF identity signatures over commitment-v1.txt.",
+  "note": "This is a blind commitment: genesis public keys are NOT revealed until launch. Anyone can verify an official Æsahættr asset later by checking the reveal against this digest and the ABF signatures."
+}

@@ -1,0 +1,30 @@
+{
+  "name": "aesahaettr-mvp-0",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Æsahættr mvp-0: pure-integer Mandelbrot spacetime core (v0.4), derived numerics/, Layer-1 IPLD Witness DAG, SO+(3,1) #camSphere viewer, REST/JSON-RPC API & CLI",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "pretest": "npm run typecheck && npm run check:boundary",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "check:boundary": "node scripts/check-boundary.mjs",
+    "probe": "node --experimental-strip-types scripts/phi-probe.mjs && node scripts/render-overview-svg.mjs",
+    "view": "node --experimental-strip-types view/server.ts",
+    "api": "node --experimental-strip-types api/server.ts",
+    "aesa": "node --experimental-strip-types cli/aesa.ts"
+  },
+  "bin": {
+    "aesa": "./cli/aesa.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

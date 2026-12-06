@@ -1,0 +1,14 @@
+{
+  "subject": "ABF / affineBottFock",
+  "project": "aesahaettr",
+  "domain": "https://aesahaettr.com",
+  "github": "https://github.com/affineBottFock/aesahaettr",
+  "keys": {
+    "ed25519": {
+      "spkiSha256": "065d89e600c4153283b71161d5fc0cbe73909410e9843b44874f4fb6f35525db"
+    },
+    "ml-dsa-65": {
+      "spkiSha256": "3b1cf081b3a7708ba46b90da087c47116a3de56e46f6d9021bea4ee1f22df499"
+    }
+  }
+}

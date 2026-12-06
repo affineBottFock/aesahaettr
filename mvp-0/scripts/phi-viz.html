@@ -1,0 +1,1140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Æsahættr — Visual Φ Probe &amp; Macro/Micro Lightcone Workbench</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --surface: #121722;
+      --surface-2: #181f2e;
+      --border: #253047;
+      --text: #e6edf7;
+      --muted: #8ea0bc;
+      --accent: #38bdf8;
+      --ln: #ef4444;
+      --weyl: #3b82f6;
+      --bitrev: #10b981;
+      --farey: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 24px 48px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 12px;
+      margin-bottom: 18px;
+    }
+    h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+    .subtitle { color: var(--muted); font-size: 12px; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: #1d273b;
+      color: var(--accent);
+      border: 1px solid #2d3e5e;
+    }
+    section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+      margin-bottom: 20px;
+    }
+    h2 {
+      margin: 0 0 6px;
+      font-size: 16px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .sec-desc { color: var(--muted); font-size: 12.5px; margin: 0 0 14px; }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px 20px;
+      align-items: center;
+      padding: 10px 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin-bottom: 14px;
+    }
+    .ctrl {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+    }
+    .ctrl label { color: var(--muted); white-space: nowrap; }
+    .ctrl output {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--text);
+      min-width: 44px;
+      display: inline-block;
+    }
+    input[type="range"] { accent-color: var(--accent); cursor: pointer; }
+    select, button {
+      background: #0f141e;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.active { background: #1a3147; border-color: var(--accent); color: #fff; }
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(240px, 1fr));
+      gap: 14px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(320px, 1fr));
+      gap: 16px;
+    }
+    @media (max-width: 1200px) {
+      .grid-4 { grid-template-columns: repeat(2, minmax(240px, 1fr)); }
+    }
+    @media (max-width: 780px) {
+      .grid-4, .grid-2 { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+    }
+    .card-title {
+      font-weight: 600;
+      font-size: 13px;
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .dot {
+      width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px;
+    }
+    .card-note { color: var(--muted); font-size: 11.5px; margin-bottom: 8px; min-height: 30px; }
+    .metrics {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 8px;
+    }
+    .metrics b { color: var(--text); }
+    canvas {
+      display: block;
+      width: 100%;
+      background: #0a0d13;
+      border-radius: 6px;
+      border: 1px solid #1e273a;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+    }
+    th, td {
+      text-align: left;
+      padding: 6px 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 500; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .kv-list {
+      display: grid;
+      grid-template-columns: 170px 1fr;
+      gap: 5px 10px;
+      font-size: 12.5px;
+      margin-top: 8px;
+    }
+    .kv-list .k { color: var(--muted); }
+    .pill {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: #0e1624;
+      border: 1px solid #283652;
+      margin: 2px 4px 2px 0;
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 8px;
+    }
+    .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+    .swatch { width: 12px; height: 8px; border-radius: 2px; display: inline-block; }
+    .warn { color: #fbbf24; font-size: 11.5px; }
+    .good { color: #34d399; }
+    .bad { color: #f87171; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Æsahættr — Visual Φ Probe &amp; Macro/Micro Lightcone Workbench</h1>
+      <div class="subtitle" id="metaLine">Loading dataset…</div>
+    </div>
+    <div>
+      <span class="badge">core/time untouched (v1)</span>
+      <span class="badge">pure bigint precomputed</span>
+      <span class="badge">δ = 0 default candidate</span>
+    </div>
+  </header>
+
+  <!-- PANEL 1: UNIT CIRCLE EXTERNAL-RAY WHEEL -->
+  <section>
+    <h2>1. Unit-Circle External-Ray Wheel (4-up Comparison)</h2>
+    <p class="sec-desc">
+      Each dot plots <code>θ_n ∈ [0, 1)</code> on the Mandelbrot external-angle circle (<code>0</code> at 3 o'clock, counter-clockwise; upper arc <code>[0, 1/2)</code> = symbol <code>0</code>, lower arc <code>[1/2, 1)</code> = symbol <code>1</code>). Color runs from cool cyan (early tick) to warm gold (late tick). Dashed inner chords show major Mandelbrot period-2 and period-3 wakes.
+    </p>
+    <div class="controls">
+      <div class="ctrl">
+        <label for="winStart">Window start <code>n</code>:</label>
+        <input id="winStart" type="range" min="1" max="1500" step="1" value="1" />
+        <output id="winStartOut">1</output>
+      </div>
+      <div class="ctrl">
+        <label for="winCount">Ticks shown:</label>
+        <input id="winCount" type="range" min="32" max="500" step="1" value="300" />
+        <output id="winCountOut">300</output>
+      </div>
+      <div class="ctrl">
+        <label for="coarseL">Coarse cell bits <code>L</code>:</label>
+        <input id="coarseL" type="range" min="2" max="6" step="1" value="4" />
+        <output id="coarseLOut">4 (16)</output>
+      </div>
+      <div class="ctrl">
+        <label for="deltaSlider">Observer <code>δ</code> (k/64):</label>
+        <input id="deltaSlider" type="range" min="0" max="63" step="1" value="0" />
+        <output id="deltaOut">0</output>
+      </div>
+      <div class="ctrl">
+        <button id="btnPlay">▶ Sweep n</button>
+        <button id="btnShallow">n = 1..500</button>
+        <button id="btnDeep">n = 1000..1500</button>
+        <button id="btnRadial" title="Toggle whether newer ticks move inward (descending rays) or outward">Radial: Inward (old→rim, new→center)</button>
+      </div>
+    </div>
+    <div class="grid-4" id="wheelGrid"></div>
+    <div class="legend">
+      <span class="legend-item"><span class="swatch" style="background:#38bdf8"></span> Early tick in window</span>
+      <span class="legend-item"><span class="swatch" style="background:#f59e0b"></span> Late tick in window</span>
+      <span class="legend-item"><span class="swatch" style="background:#a78bfa"></span> Period-2 wake (1/3–2/3)</span>
+      <span class="legend-item"><span class="swatch" style="background:#f472b6"></span> Period-3 wakes (1/7–2/7, 3/7–4/7, 5/7–6/7)</span>
+      <span class="legend-item"><span class="swatch" style="background:#2dd4bf"></span> 1/2 tip ray</span>
+    </div>
+  </section>
+
+  <!-- PANEL 2: LIVE BIN HISTOGRAMS & CHI2 -->
+  <section>
+    <h2>2. Coarse-Cell Bin Histograms &amp; Uniformity (<code>2^L</code> bins)</h2>
+    <p class="sec-desc">
+      Live occupancy across the <code>2^L</code> dyadic cells for the currently selected <code>n</code>-window and <code>δ</code>. Horizontal dashed line = ideal uniform mean; lower <code>χ²</code> and higher Shannon entropy <code>H / L</code> indicate cleaner mixing with zero dead zones.
+    </p>
+    <div class="grid-4" id="histGrid"></div>
+  </section>
+
+  <!-- PANEL 3: MACRO/MICRO LIGHTCONE & #nTimeline DILATION INSPECTOR -->
+  <section>
+    <h2>3. Macro/Micro Lightcone &amp; <code>#nTimeline</code> Dilation Inspector</h2>
+    <p class="sec-desc">
+      Pick a tick <code>n</code>, candidate <code>Φ</code>, and spatial branch (<code>#0Timeline</code> vs tuned <code>#nTimeline</code> copies). See how coarse <code>Φ(n)</code> picks one of 16 macro wedges (<code>L = 4</code>), how tuning dilates that wedge into the branch wake <code>tune(Φ(n), base)</code>, and compare <b>Exact</b> (<code>base · modelWord</code>) vs <b>Perceptual</b> (lowest-period Lavaurs wakes + kneading/Schleicher address) micro-narrowing inside it.
+    </p>
+    <div class="controls">
+      <div class="ctrl">
+        <label for="lcScheme">Φ scheme:</label>
+        <select id="lcScheme"></select>
+      </div>
+      <div class="ctrl">
+        <label for="lcBranch">Branch <code>#nTimeline</code>:</label>
+        <select id="lcBranch"></select>
+      </div>
+      <div class="ctrl">
+        <label for="lcTick">Tick <code>n</code>:</label>
+        <input id="lcTick" type="range" min="1" max="2000" step="1" value="42" />
+        <output id="lcTickOut">42</output>
+      </div>
+      <div class="ctrl">
+        <button id="lcPrev">−1</button>
+        <button id="lcNext">+1</button>
+      </div>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title">Macro Cell on <code>[0, 1)</code> → Tuned Branch Wedge <code>tune(cell, base)</code></div>
+        <canvas id="lcCanvas" width="600" height="310"></canvas>
+        <div class="kv-list" id="lcMeta"></div>
+      </div>
+      <div class="card">
+        <div class="card-title">Micro Narrowing Inside the Cell (Exact vs. Perceptual)</div>
+        <div id="lcMicroBody"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PANEL 4: INVERSION SCALING & 256-BYTE HEATMAP -->
+  <section>
+    <h2>4. Inverse-Search (<code>findEraNear</code>) Scaling &amp; 256-Byte-Tip Heatmap</h2>
+    <p class="sec-desc">
+      Left: average steps required to hit a target cell as <code>L</code> grows from 4 to 12 (log Y-axis) — showing <code>weyl-phi</code>'s exact <code>O(2^L)</code> curve vs <code>bitrev-dyadic</code> AP-stepping staying flat at ~<code>0.5 ln p</code> Miller–Rabin tests inside the Bombieri–Vinogradov regime. Right: first-hit latency across all 256 byte tips (<code>0x00..0xFF</code>) starting at deep tick <code>n = 1000</code>.
+    </p>
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title">Scaling Curve across <code>L = 4, 6, 8, 10, 12</code> (start <code>n = 1000</code>)</div>
+        <canvas id="scalingCanvas" width="600" height="290"></canvas>
+        <div id="scalingTableWrap" style="margin-top:10px; overflow-x:auto;"></div>
+      </div>
+      <div class="card">
+        <div class="card-title">
+          <span>256-Byte-Tip First-Hit Heatmap (<code>n = 1000</code>)</span>
+          <span>
+            <select id="hmBucket">
+              <option value="deepL4">start n=1000, L=4 (16 cells)</option>
+              <option value="deepL6" selected>start n=1000, L=6 (64 cells)</option>
+              <option value="shallowL4">start n=1, L=4 (16 cells)</option>
+            </select>
+          </span>
+        </div>
+        <canvas id="heatmapCanvas" width="600" height="290"></canvas>
+        <div id="throughputWrap" style="margin-top:10px;"></div>
+      </div>
+    </div>
+  </section>
+
+  <script src="./phi-viz-data.js"></script>
+  <script>
+    (function () {
+      const DATA = window.AESA_PHI_VIZ;
+      if (!DATA) {
+        document.getElementById("metaLine").textContent =
+          "Missing phi-viz-data.js — run `npm run probe` inside mvp-0/ first.";
+        return;
+      }
+
+      const ORDER = ["ln-v1", "weyl-phi", "bitrev-dyadic", "farey"];
+      document.getElementById("metaLine").textContent =
+        `Generated ${DATA.generatedAt} · ${DATA.maxN} primes precomputed (p_${DATA.maxN} = ${DATA.primes[DATA.maxN - 1]}) · ${DATA.wakes.length} Lavaurs wakes (period ≤ 6)`;
+
+      // State
+      const state = {
+        winStart: 1,
+        winCount: 300,
+        L: 4,
+        deltaNum: 0, // out of 64
+        playing: false,
+        radialInward: true, // older ticks at exterior rim -> newer ticks descend toward center
+        lcScheme: "bitrev-dyadic",
+        lcBranch: "p2-basilica",
+        lcTick: 42,
+        hmBucket: "deepL6",
+      };
+
+      // Helpers
+      function mod1(x) {
+        const r = x % 1;
+        return r < 0 ? r + 1 : r;
+      }
+      function lerpColor(t) {
+        // cyan (#38bdf8) -> violet (#a78bfa) -> gold (#f59e0b)
+        const r = t < 0.5 ? 56 + (167 - 56) * (t * 2) : 167 + (245 - 167) * ((t - 0.5) * 2);
+        const g = t < 0.5 ? 189 + (139 - 189) * (t * 2) : 139 + (158 - 139) * ((t - 0.5) * 2);
+        const b = t < 0.5 ? 248 + (250 - 248) * (t * 2) : 250 + (11 - 250) * ((t - 0.5) * 2);
+        return `rgb(${Math.round(r)},${Math.round(g)},${Math.round(b)})`;
+      }
+      function angleXY(cx, cy, r, theta) {
+        const a = -2 * Math.PI * theta; // 0 at 3 o'clock, CCW so [0, 1/2) is upper semicircle
+        return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+      }
+
+      // Build Panel 1 & Panel 2 card DOM once
+      const wheelGrid = document.getElementById("wheelGrid");
+      const histGrid = document.getElementById("histGrid");
+      const wheelCanvases = {};
+      const wheelMetrics = {};
+      const histCanvases = {};
+      const histMetrics = {};
+
+      for (const id of ORDER) {
+        const c = DATA.candidates[id];
+        const wCard = document.createElement("div");
+        wCard.className = "card";
+        wCard.innerHTML = `
+          <div class="card-title">
+            <span><span class="dot" style="background:${c.color}"></span>${c.shortLabel}</span>
+            <span class="mono" style="font-size:11px;color:var(--muted)">${c.supportsDeltaNatively ? "δ-native" : "δ=0 native"}</span>
+          </div>
+          <div class="card-note">${c.note}</div>
+          <canvas width="280" height="280"></canvas>
+          <div class="metrics"></div>
+        `;
+        wheelGrid.appendChild(wCard);
+        wheelCanvases[id] = wCard.querySelector("canvas");
+        wheelMetrics[id] = wCard.querySelector(".metrics");
+
+        const hCard = document.createElement("div");
+        hCard.className = "card";
+        hCard.innerHTML = `
+          <div class="card-title">
+            <span><span class="dot" style="background:${c.color}"></span>${c.label}</span>
+          </div>
+          <canvas width="280" height="170"></canvas>
+          <div class="metrics"></div>
+        `;
+        histGrid.appendChild(hCard);
+        histCanvases[id] = hCard.querySelector("canvas");
+        histMetrics[id] = hCard.querySelector(".metrics");
+      }
+
+      // Populate Lightcone dropdowns
+      const lcSchemeEl = document.getElementById("lcScheme");
+      for (const id of ORDER) {
+        const opt = document.createElement("option");
+        opt.value = id;
+        opt.textContent = DATA.candidates[id].label;
+        if (id === state.lcScheme) opt.selected = true;
+        lcSchemeEl.appendChild(opt);
+      }
+      const lcBranchEl = document.getElementById("lcBranch");
+      for (const br of DATA.branches) {
+        const opt = document.createElement("option");
+        opt.value = br.id;
+        opt.textContent = br.label;
+        if (br.id === state.lcBranch) opt.selected = true;
+        lcBranchEl.appendChild(opt);
+      }
+
+      // ---------------------------------------------------------------------
+      // Render Panel 1 (Unit Circles) & Panel 2 (Histograms)
+      // ---------------------------------------------------------------------
+      function renderWheelsAndHists() {
+        const start = Math.min(state.winStart, DATA.maxN - state.winCount + 1);
+        const count = state.winCount;
+        const L = state.L;
+        const numBins = 1 << L;
+        const delta = state.deltaNum / 64;
+
+        for (const id of ORDER) {
+          const cand = DATA.candidates[id];
+          const wCanvas = wheelCanvases[id];
+          const ctx = wCanvas.getContext("2d");
+          const W = wCanvas.width, H = wCanvas.height;
+          const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.40;
+
+          ctx.clearRect(0, 0, W, H);
+
+          // Dyadic cell sector dividers
+          ctx.strokeStyle = "#1d273b";
+          ctx.lineWidth = 1;
+          for (let k = 0; k < numBins; k++) {
+            const [x1, y1] = angleXY(cx, cy, R * 0.32, k / numBins);
+            const [x2, y2] = angleXY(cx, cy, R * 1.05, k / numBins);
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.stroke();
+          }
+
+          // Main circle
+          ctx.strokeStyle = "#334361";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(cx, cy, R, 0, 2 * Math.PI);
+          ctx.stroke();
+
+          // Real-axis reference (0 and 1/2)
+          ctx.strokeStyle = "#2dd4bf55";
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          const [x0, y0] = angleXY(cx, cy, R, 0);
+          const [xh, yh] = angleXY(cx, cy, R, 0.5);
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(xh, yh);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Major Mandelbrot wakes: period 2 (1/3-2/3) & period 3 (1/7-2/7, 3/7-4/7, 5/7-6/7)
+          const majorWakes = [
+            { a: 1 / 3, b: 2 / 3, col: "#a78bfa99" },
+            { a: 1 / 7, b: 2 / 7, col: "#f472b688" },
+            { a: 3 / 7, b: 4 / 7, col: "#f472b688" },
+            { a: 5 / 7, b: 6 / 7, col: "#f472b688" },
+          ];
+          for (const mw of majorWakes) {
+            const [ax, ay] = angleXY(cx, cy, R, mw.a);
+            const [bx, by] = angleXY(cx, cy, R, mw.b);
+            ctx.strokeStyle = mw.col;
+            ctx.lineWidth = 1.25;
+            ctx.beginPath();
+            ctx.moveTo(ax, ay);
+            ctx.quadraticCurveTo(cx, cy, bx, by);
+            ctx.stroke();
+          }
+
+          // Labels 0, 1/4, 1/2, 3/4
+          ctx.fillStyle = "#8ea0bc";
+          ctx.font = "10px ui-monospace, monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          const labels = [
+            [0, "0"],
+            [0.25, "1/4"],
+            [0.5, "1/2"],
+            [0.75, "3/4"],
+          ];
+          for (const [th, txt] of labels) {
+            const [lx, ly] = angleXY(cx, cy, R + 15, th);
+            ctx.fillText(txt, lx, ly);
+          }
+
+          // Plot ticks in spiral radius (inner = early, outer = late) so overlaps stay visible
+          const bins = new Array(numBins).fill(0);
+          for (let i = 0; i < count; i++) {
+            const t = count > 1 ? i / (count - 1) : 0;
+            const raw = cand.angles[start - 1 + i];
+            const theta = mod1(raw + delta);
+            const bin = Math.min(numBins - 1, Math.floor(theta * numBins));
+            bins[bin]++;
+
+            const rr = state.radialInward
+              ? R * (0.98 - 0.56 * t)
+              : R * (0.42 + 0.56 * t);
+            const [px, py] = angleXY(cx, cy, rr, theta);
+            ctx.fillStyle = lerpColor(t);
+            ctx.beginPath();
+            ctx.arc(px, py, 2.2, 0, 2 * Math.PI);
+            ctx.fill();
+          }
+
+          // Stats
+          const mean = count / numBins;
+          let chi2 = 0, entropy = 0, min = Infinity, max = -Infinity, empty = 0;
+          for (const b of bins) {
+            chi2 += ((b - mean) ** 2) / mean;
+            if (b < min) min = b;
+            if (b > max) max = b;
+            if (b === 0) empty++;
+            if (b > 0) {
+              const prob = b / count;
+              entropy -= prob * Math.log2(prob);
+            }
+          }
+          const chiClass = chi2 < numBins * 1.8 ? "good" : chi2 > numBins * 5 ? "bad" : "";
+          wheelMetrics[id].innerHTML = `
+            <span>n=<b>${start}..${start + count - 1}</b></span>
+            <span>p=<b>${DATA.primes[start - 1]}..${DATA.primes[start + count - 2]}</b></span>
+            <span>χ²=<b class="${chiClass}">${chi2.toFixed(1)}</b></span>
+            <span>empty=<b>${empty}</b></span>
+          `;
+
+          // Render Panel 2 Histogram
+          const hCanvas = histCanvases[id];
+          const hctx = hCanvas.getContext("2d");
+          const hW = hCanvas.width, hH = hCanvas.height;
+          hctx.clearRect(0, 0, hW, hH);
+
+          const padL = 28, padR = 8, padT = 14, padB = 20;
+          const plotW = hW - padL - padR;
+          const plotH = hH - padT - padB;
+          const yMax = Math.max(max, Math.ceil(mean * 2));
+
+          // Ideal mean dashed line
+          const meanY = padT + plotH * (1 - mean / yMax);
+          hctx.strokeStyle = "#94a3b866";
+          hctx.setLineDash([4, 3]);
+          hctx.beginPath();
+          hctx.moveTo(padL, meanY);
+          hctx.lineTo(hW - padR, meanY);
+          hctx.stroke();
+          hctx.setLineDash([]);
+
+          // Bars
+          const barW = plotW / numBins;
+          for (let k = 0; k < numBins; k++) {
+            const val = bins[k];
+            const bh = (val / yMax) * plotH;
+            const x = padL + k * barW;
+            const y = padT + plotH - bh;
+            hctx.fillStyle = val === 0 ? "#ef444444" : cand.color;
+            hctx.fillRect(x + 0.5, y, Math.max(1, barW - 1), Math.max(val === 0 ? 2 : 0, bh));
+          }
+
+          // Axis labels
+          hctx.fillStyle = "#8ea0bc";
+          hctx.font = "10px ui-monospace, monospace";
+          hctx.textAlign = "right";
+          hctx.fillText(String(yMax), padL - 4, padT + 6);
+          hctx.fillText("0", padL - 4, padT + plotH);
+          hctx.textAlign = "left";
+          hctx.fillText("0", padL, hH - 5);
+          hctx.textAlign = "center";
+          hctx.fillText("1/2", padL + plotW / 2, hH - 5);
+          hctx.textAlign = "right";
+          hctx.fillText("1", hW - padR, hH - 5);
+
+          histMetrics[id].innerHTML = `
+            <span>min=<b>${min}</b></span>
+            <span>max=<b>${max}</b></span>
+            <span>mean=<b>${mean.toFixed(1)}</b></span>
+            <span>χ²=<b class="${chiClass}">${chi2.toFixed(2)}</b></span>
+            <span>H=<b>${entropy.toFixed(2)}/${L}</b></span>
+          `;
+        }
+      }
+
+      // ---------------------------------------------------------------------
+      // Render Panel 3 (Macro/Micro Lightcone & #nTimeline Dilation Inspector)
+      // ---------------------------------------------------------------------
+      function renderLightcone() {
+        const cand = DATA.candidates[state.lcScheme];
+        const branch = DATA.branches.find((b) => b.id === state.lcBranch);
+        const n = state.lcTick;
+        const prime = DATA.primes[n - 1];
+        const delta = state.deltaNum / 64;
+        const theta = mod1(cand.angles[n - 1] + delta);
+        const cellIdx = Math.min(15, Math.floor(theta * 16));
+        const cell = branch.tunedCellsL4[cellIdx];
+
+        const canvas = document.getElementById("lcCanvas");
+        const ctx = canvas.getContext("2d");
+        const W = canvas.width, H = canvas.height;
+        ctx.clearRect(0, 0, W, H);
+
+        const pad = 26;
+        const barW = W - pad * 2;
+
+        // Track 1: Full [0, 1) model circle with 16 coarse cells (L = 4)
+        const y1 = 36, h1 = 26;
+        ctx.fillStyle = "#8ea0bc";
+        ctx.font = "11px ui-monospace, monospace";
+        ctx.textAlign = "left";
+        ctx.fillText(`Model [0, 1) — Coarse Φ cell ${cell.prefix} (${cellIdx}/16 .. ${cellIdx + 1}/16)`, pad, y1 - 10);
+
+        ctx.fillStyle = "#101622";
+        ctx.fillRect(pad, y1, barW, h1);
+        ctx.strokeStyle = "#2b3854";
+        ctx.strokeRect(pad, y1, barW, h1);
+        for (let k = 1; k < 16; k++) {
+          const x = pad + (k / 16) * barW;
+          ctx.beginPath(); ctx.moveTo(x, y1); ctx.lineTo(x, y1 + h1); ctx.stroke();
+        }
+        // Highlight model cell
+        const mx0 = pad + (cellIdx / 16) * barW;
+        const mx1 = pad + ((cellIdx + 1) / 16) * barW;
+        ctx.fillStyle = cand.color + "55";
+        ctx.fillRect(mx0, y1, mx1 - mx0, h1);
+        ctx.strokeStyle = cand.color;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(mx0, y1, mx1 - mx0, h1);
+        ctx.lineWidth = 1;
+
+        // Exact θ_n marker on model bar
+        const tx = pad + theta * barW;
+        ctx.strokeStyle = "#ffffff";
+        ctx.beginPath(); ctx.moveTo(tx, y1 - 4); ctx.lineTo(tx, y1 + h1 + 4); ctx.stroke();
+
+        // Track 2: Full [0, 1) showing the branch wake & dilated tuned wedge tune(cell, base)
+        const y2 = 122, h2 = 26;
+        ctx.fillStyle = "#8ea0bc";
+        ctx.fillText(`Global [0, 1) — Branch wake [${branch.wakeInterval[0].toFixed(3)}, ${branch.wakeInterval[1].toFixed(3)}] & dilated tune(cell, base)`, pad, y2 - 10);
+
+        ctx.fillStyle = "#101622";
+        ctx.fillRect(pad, y2, barW, h2);
+        ctx.strokeStyle = "#2b3854";
+        ctx.strokeRect(pad, y2, barW, h2);
+
+        // Branch wake span
+        const wx0 = pad + branch.wakeInterval[0] * barW;
+        const wx1 = pad + branch.wakeInterval[1] * barW;
+        ctx.fillStyle = "#a78bfa26";
+        ctx.fillRect(wx0, y2, wx1 - wx0, h2);
+        ctx.strokeStyle = "#a78bfa88";
+        ctx.strokeRect(wx0, y2, wx1 - wx0, h2);
+
+        // Dilated tuned cell inside global [0, 1)
+        const gx0 = pad + cell.loFloat * barW;
+        const gx1 = pad + cell.hiFloat * barW;
+        ctx.fillStyle = cand.color + "77";
+        ctx.fillRect(gx0, y2, Math.max(2, gx1 - gx0), h2);
+        ctx.strokeStyle = cand.color;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(gx0, y2, Math.max(2, gx1 - gx0), h2);
+        ctx.lineWidth = 1;
+
+        // Connector trapezoid from Track 1 model cell -> Track 2 tuned cell
+        ctx.fillStyle = cand.color + "1c";
+        ctx.beginPath();
+        ctx.moveTo(mx0, y1 + h1);
+        ctx.lineTo(mx1, y1 + h1);
+        ctx.lineTo(Math.max(gx0 + 2, gx1), y2);
+        ctx.lineTo(gx0, y2);
+        ctx.closePath();
+        ctx.fill();
+
+        // Track 3: Zoomed-in view of the tuned cell [cell.lo, cell.hi] with micro landmarks
+        const y3 = 216, h3 = 44;
+        const span = Math.max(1e-9, cell.hiFloat - cell.loFloat);
+        ctx.fillStyle = "#8ea0bc";
+        ctx.fillText(
+          `Zoomed Lightcone Wedge [${cell.loFloat.toFixed(6)}, ${cell.hiFloat.toFixed(6)}] (width ${(span * 100).toFixed(3)}% of circle)`,
+          pad,
+          y3 - 10,
+        );
+
+        // Connector from Track 2 tuned cell -> Track 3 zoomed box
+        ctx.fillStyle = "#38bdf814";
+        ctx.beginPath();
+        ctx.moveTo(gx0, y2 + h2);
+        ctx.lineTo(Math.max(gx0 + 2, gx1), y2 + h2);
+        ctx.lineTo(pad + barW, y3);
+        ctx.lineTo(pad, y3);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = "#101622";
+        ctx.fillRect(pad, y3, barW, h3);
+        ctx.strokeStyle = "#38bdf866";
+        ctx.strokeRect(pad, y3, barW, h3);
+
+        // Draw contained perceptual wakes inside the zoomed wedge
+        for (const w of cell.containedPreview) {
+          const px0 = pad + ((w.loFloat - cell.loFloat) / span) * barW;
+          const px1 = pad + ((w.hiFloat - cell.loFloat) / span) * barW;
+          ctx.fillStyle = "#f472b644";
+          ctx.fillRect(px0, y3 + 2, Math.max(2, px1 - px0), h3 / 2 - 3);
+          ctx.strokeStyle = "#f472b6";
+          ctx.strokeRect(px0, y3 + 2, Math.max(2, px1 - px0), h3 / 2 - 3);
+        }
+
+        // Draw exact byte tips inside the zoomed wedge
+        for (const ex of cell.exactExamples) {
+          const exX = pad + ((ex.angleFloat - cell.loFloat) / span) * barW;
+          ctx.strokeStyle = "#34d399";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(exX, y3 + h3 / 2 + 2);
+          ctx.lineTo(exX, y3 + h3 - 2);
+          ctx.stroke();
+        }
+        ctx.lineWidth = 1;
+
+        // Midpoint seedTip line
+        const midX = pad + ((cell.midFloat - cell.loFloat) / span) * barW;
+        ctx.strokeStyle = "#fbbf24";
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(midX, y3 - 3);
+        ctx.lineTo(midX, y3 + h3 + 3);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Zoom legend
+        ctx.font = "10.5px ui-monospace, monospace";
+        ctx.fillStyle = "#f472b6";
+        ctx.fillText("■ Top half: Perceptual Lavaurs wakes", pad, y3 + h3 + 16);
+        ctx.fillStyle = "#34d399";
+        ctx.fillText("│ Bottom half: Exact byte tips (base·word)", pad + 240, y3 + h3 + 16);
+        ctx.fillStyle = "#fbbf24";
+        ctx.fillText("┆ seedTip", pad + 500, y3 + h3 + 16);
+
+        // Metadata KV
+        document.getElementById("lcMeta").innerHTML = `
+          <span class="k">Tick / Prime</span><span class="mono">n = ${n} → p_n = ${prime}</span>
+          <span class="k">Raw angle θ_n</span><span class="mono">${theta.toFixed(6)} (prefix <b>${cell.prefix}</b>, bin ${cellIdx}/16)</span>
+          <span class="k">Branch TimelineId</span><span class="mono">${branch.basesText}</span>
+          <span class="k">Tuned cell [lo, hi]</span><span class="mono">[${cell.loFloat.toFixed(6)}, ${cell.hiFloat.toFixed(6)}] (dilation ${(1 / (span * 16)).toFixed(2)}×)</span>
+        `;
+
+        // Micro panel HTML (Exact vs Perceptual side-by-side)
+        const percWakesHtml = cell.containedPreview.length
+          ? cell.containedPreview
+              .map(
+                (w) =>
+                  `<span class="pill">p=${w.period} (${w.loStr}, ${w.hiStr}) · ${w.internalAddress}</span>`,
+              )
+              .join("")
+          : `<span class="subtitle">No period ≤ 7 wake strictly contained inside this narrow tuned wedge (deep zoom!).</span>`;
+
+        const exactRows = cell.exactExamples
+          .map(
+            (e) =>
+              `<tr><td>${e.label}</td><td>${e.angleFloat.toFixed(6)}</td><td>${e.mateCount} ray${e.mateCount > 1 ? "s" : ""}</td><td>${e.wireBytes} B (flat ${e.flatBits}b)</td></tr>`,
+          )
+          .join("");
+
+        document.getElementById("lcMicroBody").innerHTML = `
+          <div style="margin-bottom:12px;">
+            <div style="font-weight:600;color:#f472b6;margin-bottom:4px;">Mode A — Perceptual / Stochastic (Lavaurs + Kneading)</div>
+            <div class="kv-list" style="margin-top:4px;">
+              <span class="k">Home wake (contains mid)</span>
+              <span class="mono">${
+                cell.homeWake
+                  ? `period ${cell.homeWake.period} (${cell.homeWake.loStr}–${cell.homeWake.hiStr}) · ${cell.homeWake.internalAddress}`
+                  : "Main cardioid / period > 7"
+              }</span>
+              <span class="k">Midpoint kneading (10b)</span>
+              <span class="mono">${cell.midpointKneading} → internal periods [${cell.midpointInternalPeriods.join(" → ")}]</span>
+              <span class="k">Contained wakes (p ≤ 7)</span>
+              <span>${cell.containedCount} total<div style="margin-top:4px;">${percWakesHtml}</div></span>
+            </div>
+          </div>
+          <div style="border-top:1px solid var(--border); padding-top:10px;">
+            <div style="font-weight:600;color:#34d399;margin-bottom:6px;">
+              Mode B — Exact Factorized Addressing (<code>base · modelWord</code>) — ${cell.exactTotalBytes} matching 1-byte tips
+            </div>
+            <table>
+              <thead><tr><th>Payload</th><th>Tuned Angle</th><th>Co-landing</th><th>Factorized Wire</th></tr></thead>
+              <tbody>${exactRows}</tbody>
+            </table>
+          </div>
+        `;
+      }
+
+      // ---------------------------------------------------------------------
+      // Render Panel 4 (Scaling Curve & 256-Byte Heatmap)
+      // ---------------------------------------------------------------------
+      function renderScaling() {
+        const rows = DATA.benchmarks.scalingCurve;
+        const canvas = document.getElementById("scalingCanvas");
+        const ctx = canvas.getContext("2d");
+        const W = canvas.width, H = canvas.height;
+        ctx.clearRect(0, 0, W, H);
+
+        const padL = 54, padR = 24, padT = 22, padB = 34;
+        const plotW = W - padL - padR;
+        const plotH = H - padT - padB;
+
+        const series = [
+          { key: "weyl-linear", label: "weyl-phi (linear scan)", color: "#3b82f6" },
+          { key: "bitrev-linear", label: "bitrev-dyadic (linear scan)", color: "#a78bfa" },
+          { key: "bitrev-ap", label: "bitrev-dyadic (AP-jump MR tests)", color: "#10b981" },
+          { key: "ln-v1-linear", label: "ln-v1 (capped 1500)", color: "#ef4444" },
+        ];
+
+        const minLog = 0; // 10^0 = 1
+        const maxLog = 4.2; // ~16000
+
+        // Y grid (powers of 10)
+        ctx.font = "10.5px ui-monospace, monospace";
+        for (let e = 0; e <= 4; e++) {
+          const y = padT + plotH * (1 - (e - minLog) / (maxLog - minLog));
+          ctx.strokeStyle = "#1e293b";
+          ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+          ctx.fillStyle = "#8ea0bc";
+          ctx.textAlign = "right";
+          ctx.fillText(String(10 ** e), padL - 6, y + 3);
+        }
+
+        // Theoretical 2^L reference line
+        ctx.strokeStyle = "#64748b66";
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        rows.forEach((r, idx) => {
+          const x = padL + (idx / (rows.length - 1)) * plotW;
+          const ly = Math.log10(r.numBins);
+          const y = padT + plotH * (1 - (ly - minLog) / (maxLog - minLog));
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // X ticks
+        rows.forEach((r, idx) => {
+          const x = padL + (idx / (rows.length - 1)) * plotW;
+          ctx.fillStyle = "#8ea0bc";
+          ctx.textAlign = "center";
+          ctx.fillText(`L=${r.L}`, x, H - 12);
+        });
+
+        // Plot series
+        for (const s of series) {
+          ctx.strokeStyle = s.color;
+          ctx.fillStyle = s.color;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          let started = false;
+          rows.forEach((r, idx) => {
+            const val = r.results[s.key]?.avgSteps;
+            if (!val) return;
+            const x = padL + (idx / (rows.length - 1)) * plotW;
+            const ly = Math.min(maxLog, Math.max(minLog, Math.log10(val)));
+            const y = padT + plotH * (1 - (ly - minLog) / (maxLog - minLog));
+            if (!started) { ctx.moveTo(x, y); started = true; }
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+
+          rows.forEach((r, idx) => {
+            const val = r.results[s.key]?.avgSteps;
+            if (!val) return;
+            const x = padL + (idx / (rows.length - 1)) * plotW;
+            const ly = Math.min(maxLog, Math.max(minLog, Math.log10(val)));
+            const y = padT + plotH * (1 - (ly - minLog) / (maxLog - minLog));
+            ctx.beginPath();
+            ctx.arc(x, y, 3.5, 0, 2 * Math.PI);
+            ctx.fill();
+          });
+        }
+        ctx.lineWidth = 1;
+
+        // Legend in top-left of canvas
+        series.forEach((s, i) => {
+          const lx = padL + 10;
+          const ly = padT + 10 + i * 15;
+          ctx.fillStyle = s.color;
+          ctx.fillRect(lx, ly - 5, 10, 4);
+          ctx.fillStyle = "#cbd5e1";
+          ctx.textAlign = "left";
+          ctx.fillText(s.label, lx + 15, ly);
+        });
+
+        // Summary table below canvas
+        const tRows = rows
+          .map((r) => {
+            const wl = r.results["weyl-linear"];
+            const bl = r.results["bitrev-linear"];
+            const ba = r.results["bitrev-ap"];
+            const ln = r.results["ln-v1-linear"];
+            return `<tr>
+              <td>L=${r.L} (${r.numBins})</td>
+              <td>${wl.avgSteps ?? "—"} (${wl.msPerQuery}ms)</td>
+              <td>${bl.avgSteps ?? "—"} (${bl.msPerQuery}ms)</td>
+              <td class="good"><b>${ba.avgSteps ?? "—"}</b> (${ba.msPerQuery}ms; π=${ba.avgOrdinalMs ?? "n/a"}ms)</td>
+              <td class="${ln.hits < ln.total ? "bad" : ""}">${ln.hits}/${ln.total} hits</td>
+            </tr>`;
+          })
+          .join("");
+        document.getElementById("scalingTableWrap").innerHTML = `
+          <table>
+            <thead>
+              <tr><th>L (bins)</th><th>weyl-lin avg</th><th>bitrev-lin avg</th><th>bitrev-AP MR tests</th><th>ln-v1 (cap 1500)</th></tr>
+            </thead>
+            <tbody>${tRows}</tbody>
+          </table>
+        `;
+      }
+
+      function renderHeatmap() {
+        const bucket = DATA.benchmarks.byteInversion[state.hmBucket];
+        const keys = ["ln-v1", "weyl-phi", "bitrev-dyadic", "bitrev-ap", "farey"];
+        const canvas = document.getElementById("heatmapCanvas");
+        const ctx = canvas.getContext("2d");
+        const W = canvas.width, H = canvas.height;
+        ctx.clearRect(0, 0, W, H);
+
+        const padL = 98, padR = 16, padT = 24, padB = 26;
+        const plotW = W - padL - padR;
+        const rowH = (H - padT - padB) / keys.length;
+        const cellW = plotW / 256;
+
+        ctx.font = "11px ui-monospace, monospace";
+        ctx.fillStyle = "#8ea0bc";
+        ctx.textAlign = "left";
+        ctx.fillText("Byte 0x00", padL, 14);
+        ctx.textAlign = "center";
+        ctx.fillText("0x80 (angle 1/2)", padL + plotW / 2, 14);
+        ctx.textAlign = "right";
+        ctx.fillText("0xFF", W - padR, 14);
+
+        keys.forEach((k, rowIdx) => {
+          const rec = bucket[k];
+          const y = padT + rowIdx * rowH;
+          ctx.fillStyle = "#e6edf7";
+          ctx.textAlign = "right";
+          ctx.fillText(k, padL - 8, y + rowH / 2 + 4);
+
+          if (!rec) return;
+          for (let b = 0; b < 256; b++) {
+            const v = rec.tipTicks[b];
+            if (v < 0) {
+              ctx.fillStyle = "#7f1d1d"; // miss!
+            } else {
+              // Log color scale: 1 (bright emerald) -> 20 -> 200 -> 2000 (red)
+              const t = Math.min(1, Math.log10(Math.max(1, v)) / 3.3);
+              const hue = 155 * (1 - t); // 155 (green) -> 0 (red)
+              ctx.fillStyle = `hsl(${hue}, 80%, 48%)`;
+            }
+            ctx.fillRect(padL + b * cellW, y + 4, Math.ceil(cellW), rowH - 10);
+          }
+
+          ctx.fillStyle = "#94a3b8";
+          ctx.font = "10px ui-monospace, monospace";
+          ctx.textAlign = "left";
+          ctx.fillText(
+            `hits ${rec.hits}/256 · avg ${rec.avgSteps ?? "—"} · max ${rec.maxSteps ?? "—"}`,
+            padL + 4,
+            y + rowH - 8,
+          );
+          ctx.font = "11px ui-monospace, monospace";
+        });
+
+        // Color scale key
+        ctx.fillStyle = "#8ea0bc";
+        ctx.font = "10px ui-monospace, monospace";
+        ctx.textAlign = "left";
+        ctx.fillText("Color: green = 1 step · yellow ≈ 40 · orange ≈ 300 · red ≥ 2000 · dark red = MISS", padL, H - 6);
+
+        // Forward throughput table below heatmap
+        const tp = DATA.benchmarks.throughput;
+        const tpRows = ORDER.map((id) => {
+          const r = tp[id];
+          return `<tr><td>${id}</td><td>${r.totalMs} ms</td><td>${r.usPerEval} µs/eval</td></tr>`;
+        }).join("");
+        document.getElementById("throughputWrap").innerHTML = `
+          <div style="font-size:12px;color:var(--muted);margin-bottom:4px;">Forward Throughput (1,000 exact pure-bigint evals at L = 6)</div>
+          <table>
+            <thead><tr><th>Candidate</th><th>Total (1k evals)</th><th>Per eval</th></tr></thead>
+            <tbody>${tpRows}</tbody>
+          </table>
+        `;
+      }
+
+      // ---------------------------------------------------------------------
+      // Event bindings
+      // ---------------------------------------------------------------------
+      const winStartEl = document.getElementById("winStart");
+      const winCountEl = document.getElementById("winCount");
+      const coarseLEl = document.getElementById("coarseL");
+      const deltaEl = document.getElementById("deltaSlider");
+      const lcTickEl = document.getElementById("lcTick");
+      const btnPlay = document.getElementById("btnPlay");
+
+      function syncOutputs() {
+        document.getElementById("winStartOut").textContent = String(state.winStart);
+        document.getElementById("winCountOut").textContent = String(state.winCount);
+        document.getElementById("coarseLOut").textContent = `${state.L} (${1 << state.L})`;
+        document.getElementById("deltaOut").textContent =
+          state.deltaNum === 0 ? "0" : `${state.deltaNum}/64`;
+        document.getElementById("lcTickOut").textContent = String(state.lcTick);
+      }
+
+      winStartEl.addEventListener("input", () => {
+        state.winStart = Number(winStartEl.value);
+        syncOutputs();
+        renderWheelsAndHists();
+      });
+      winCountEl.addEventListener("input", () => {
+        state.winCount = Number(winCountEl.value);
+        syncOutputs();
+        renderWheelsAndHists();
+      });
+      coarseLEl.addEventListener("input", () => {
+        state.L = Number(coarseLEl.value);
+        syncOutputs();
+        renderWheelsAndHists();
+      });
+      deltaEl.addEventListener("input", () => {
+        state.deltaNum = Number(deltaEl.value);
+        syncOutputs();
+        renderWheelsAndHists();
+        renderLightcone();
+      });
+      document.getElementById("btnShallow").addEventListener("click", () => {
+        state.winStart = 1; state.winCount = 500;
+        winStartEl.value = "1"; winCountEl.value = "500";
+        syncOutputs(); renderWheelsAndHists();
+      });
+      document.getElementById("btnDeep").addEventListener("click", () => {
+        state.winStart = 1000; state.winCount = 500;
+        winStartEl.value = "1000"; winCountEl.value = "500";
+        syncOutputs(); renderWheelsAndHists();
+      });
+
+      const btnRadial = document.getElementById("btnRadial");
+      btnRadial.addEventListener("click", () => {
+        state.radialInward = !state.radialInward;
+        btnRadial.textContent = state.radialInward
+          ? "Radial: Inward (old→rim, new→center)"
+          : "Radial: Outward (old→center, new→rim)";
+        renderWheelsAndHists();
+      });
+
+      let playTimer = null;
+      btnPlay.addEventListener("click", () => {
+        state.playing = !state.playing;
+        btnPlay.classList.toggle("active", state.playing);
+        btnPlay.textContent = state.playing ? "⏸ Pause" : "▶ Sweep n";
+        if (state.playing) {
+          playTimer = setInterval(() => {
+            state.winStart += 15;
+            if (state.winStart > 1500) state.winStart = 1;
+            winStartEl.value = String(state.winStart);
+            syncOutputs();
+            renderWheelsAndHists();
+          }, 90);
+        } else if (playTimer) {
+          clearInterval(playTimer);
+          playTimer = null;
+        }
+      });
+
+      lcSchemeEl.addEventListener("change", () => {
+        state.lcScheme = lcSchemeEl.value;
+        renderLightcone();
+      });
+      lcBranchEl.addEventListener("change", () => {
+        state.lcBranch = lcBranchEl.value;
+        renderLightcone();
+      });
+      lcTickEl.addEventListener("input", () => {
+        state.lcTick = Number(lcTickEl.value);
+        syncOutputs();
+        renderLightcone();
+      });
+      document.getElementById("lcPrev").addEventListener("click", () => {
+        state.lcTick = Math.max(1, state.lcTick - 1);
+        lcTickEl.value = String(state.lcTick);
+        syncOutputs(); renderLightcone();
+      });
+      document.getElementById("lcNext").addEventListener("click", () => {
+        state.lcTick = Math.min(DATA.maxN, state.lcTick + 1);
+        lcTickEl.value = String(state.lcTick);
+        syncOutputs(); renderLightcone();
+      });
+      document.getElementById("hmBucket").addEventListener("change", (e) => {
+        state.hmBucket = e.target.value;
+        renderHeatmap();
+      });
+
+      // Initial render
+      syncOutputs();
+      renderWheelsAndHists();
+      renderLightcone();
+      renderScaling();
+      renderHeatmap();
+    })();
+  </script>
+</body>
+</html>

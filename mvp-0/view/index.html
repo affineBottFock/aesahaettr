@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Æsahættr — #camSphere Hyperbolic Flight, Prüfer Spacetime &amp; Hopf S³</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<div class="app" id="appRoot">
+  <header>
+    <div class="brand">
+      <button class="btn small" id="toggleDrawerBtn" title="Toggle Dev Inspector Drawer">☰ Dev</button>
+      <span>Æsahættr</span>
+      <span class="pill">core v0.4</span>
+      <span class="pill violet">Prüfer Ẑ_odd</span>
+      <span class="pill green" id="engineBadge">#camSphere H³</span>
+    </div>
+    <div class="mode-switch" role="group" aria-label="View mode">
+      <button id="modeSkyBtn" class="active">Sky-Dome #camSphere</button>
+      <button id="modeBallBtn">Bulk Ball H³</button>
+      <button id="mode2dBtn">2D Plane</button>
+      <button id="modeHopfBtn">Hopf S³ GodMode</button>
+    </div>
+    <div class="header-meta">
+      <span id="hdrLens">⟨1,0| #0</span>
+      <span id="hdrContainer">Root M</span>
+      <span id="hdrZoom">ρ: 0.00</span>
+      <span id="hdrMints">mints: 0</span>
+    </div>
+  </header>
+
+  <aside>
+    <div class="tabs">
+      <button class="active" data-tab="space">Space</button>
+      <button data-tab="timeline">Prüfer</button>
+      <button data-tab="camera">Camera</button>
+      <button data-tab="resources">Resources</button>
+    </div>
+
+    <!-- TAB 1: SPACE, CONTAINER STACK, POPULATED BASES, MINTING -->
+    <div class="tab-pane active" id="tab-space">
+      <div class="card">
+        <h2>
+          <span>Spatial Lineage (WHERE · bases)</span>
+          <button class="btn small" id="stepOutBtn" disabled>Ascend ↑</button>
+        </h2>
+        <div class="breadcrumbs" id="breadcrumbs"></div>
+        <label for="populatedBaseSelect">Populated Bases (jump directly to active containers)</label>
+        <div class="row">
+          <select id="populatedBaseSelect"></select>
+          <button class="btn small shrink" id="focusContainerBtn">Focus</button>
+        </div>
+        <label for="presetSelect">Landmark Containers</label>
+        <select id="presetSelect"></select>
+        <div class="row" style="margin-top:7px;">
+          <button class="btn emerald" id="findLocalBtn">Find Local Minibrot Here</button>
+        </div>
+        <div class="local-hit-box" id="localHitBox">
+          <div style="font-weight:600;color:var(--emerald);" id="localHitLabel"></div>
+          <div class="mint-sub" id="localHitMeta"></div>
+          <div class="row" style="margin-top:6px;">
+            <button class="btn primary small" id="enterLocalBtn">Enter Container (Soft-Rebase)</button>
+            <button class="btn small shrink" id="focusLocalBtn">Focus</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Mint Molecule |p, a⟩ (WHAT)</span>
+          <span style="font-size:10px;color:var(--violet);" id="mintLensTag">⟨1,0| #0</span>
+        </h2>
+        <div class="row">
+          <div>
+            <label for="mintMode">Kind</label>
+            <select id="mintMode">
+              <option value="text">Leaf (UTF-8 → .w1)</option>
+              <option value="center">Center (Lavaurs root)</option>
+            </select>
+          </div>
+          <div style="display:flex;align-items:flex-end;padding-bottom:3px;">
+            <label style="display:flex;align-items:center;gap:5px;margin:0;color:var(--text);cursor:pointer;">
+              <input type="checkbox" id="explodeCharsChk" checked /> Explode chars
+            </label>
+          </div>
+        </div>
+
+        <div id="textModeInputs">
+          <label for="sideBaseLabel">Base Label (optional — empty = current lineage)</label>
+          <input type="text" id="sideBaseLabel" class="mono" placeholder="empty = continue current base (e.g. root, p2, custom)" />
+          <label for="mintText">UTF-8 Payload (Enter to mint · Shift+Enter newline)</label>
+          <textarea id="mintText" class="mono" placeholder="e.g. A, π, 🔥, 'Explode chars' for sequences"></textarea>
+        </div>
+        <div id="centerModeInputs" style="display:none;">
+          <div class="row">
+            <div>
+              <label for="centerPeriod">Period (1..8)</label>
+              <input type="number" id="centerPeriod" min="1" max="8" value="3" />
+            </div>
+            <div>
+              <label for="centerIndex">Index</label>
+              <input type="number" id="centerIndex" min="0" max="30" value="1" />
+            </div>
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label for="mintPStart">Search from p ≥</label>
+            <input type="text" id="mintPStart" class="mono" value="1009" />
+          </div>
+          <div style="flex:0 0 84px;">
+            <label for="mintSearchL">Search L</label>
+            <input type="number" id="mintSearchL" min="4" max="24" value="7" />
+          </div>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <button class="btn primary" id="mintBtn">CRT AP-Jump Mint |p, a⟩</button>
+        </div>
+        <div class="media-dropzone" id="mediaDropzone" title="Drop or click to ingest any image, audio, video, or binary file as a content-addressed CID leaf">
+          📎 Drop file or click to ingest media (image / audio / file → 36B CID leaf)
+          <input type="file" id="mediaFileInput" style="display:none;" />
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <input type="text" id="urlIngestInput" class="mono" placeholder="https://… ingest URL snapshot as CID leaf" />
+          <button class="btn emerald small shrink" id="urlIngestBtn">Ingest URL</button>
+        </div>
+        <div class="error-msg" id="mintErr"></div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Selected Molecule Inspector</span>
+          <span id="inspTimeline" class="badge tl">|p, a⟩</span>
+        </h2>
+        <div class="kv" id="inspectorKv">
+          <span class="k">Hint</span><span class="v">Click any mint (double-click to fly in) or glowing portal.</span>
+        </div>
+        <div class="insp-media-preview" id="inspMediaPreview"></div>
+        <div class="row" style="margin-top:7px;" id="inspActions">
+          <button class="btn small" id="inspCenterBtn" disabled>Center Active Mint</button>
+          <button class="btn small violet" id="inspRecoverBaseBtn" disabled>Enter Mint's Base</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: PRÜFER POLARIZER LENS ⟨Q, r| & SEQUENCE REPLAY -->
+    <div class="tab-pane" id="tab-timeline">
+      <div class="card">
+        <h2>
+          <span>Prüfer Polarizer Lens ⟨Q, r|</span>
+          <span id="lensMatchBadge" class="badge match">0/0 pass</span>
+        </h2>
+        <label for="lensPresetSelect">Preset Polarizer (highlights passing mints, keeps all visible)</label>
+        <select id="lensPresetSelect"></select>
+        <div class="row" style="margin-top:6px;">
+          <div>
+            <label for="lensModulus">Odd Modulus Q ≥ 1</label>
+            <input type="text" id="lensModulus" class="mono" value="1" />
+          </div>
+          <div>
+            <label for="lensResidue">Residue r (gcd=1)</label>
+            <input type="text" id="lensResidue" class="mono" value="0" />
+          </div>
+        </div>
+        <div class="row" style="margin-top:7px;">
+          <button class="btn primary small" id="applyLensBtn">Apply ⟨Q, r|</button>
+          <button class="btn emerald small" id="replayBtn">▶ Replay Lens</button>
+        </div>
+        <div class="kv" id="replayStatusKv" style="margin-top:6px;"></div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Φ v2 Lightcone Groove (Z₂ factor)</span>
+          <span id="grooveLBadge" style="color:var(--cyan);font-size:10.5px;">L=5</span>
+        </h2>
+        <div class="row">
+          <input type="text" id="primeInput" class="mono" value="1009" />
+          <button class="btn small shrink" id="prevPrimeBtn">◀</button>
+          <button class="btn small shrink" id="nextPrimeBtn">▶</button>
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <button class="btn small" id="jumpGenesisBtn">p=2</button>
+          <button class="btn small" id="jump1009Btn">p=1009</button>
+          <button class="btn small" id="jumpCosmicBtn">p≈10^25</button>
+          <select id="cellBitsSelect" style="flex:0 0 88px;">
+            <option value="auto">L auto</option>
+            <option value="4">L=4</option>
+            <option value="5" selected>L=5</option>
+            <option value="6">L=6</option>
+            <option value="8">L=8</option>
+          </select>
+        </div>
+        <div class="kv" id="grooveKv"></div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Molecules |p, a⟩ (all visible; ⟨Q,r| highlighted)</span>
+        </h2>
+        <div class="mint-list" id="mintList"></div>
+      </div>
+    </div>
+
+    <!-- TAB 3: CAMERA, HYPERBOLIC FLIGHT, M-WRAP SLIDERS -->
+    <div class="tab-pane" id="tab-camera">
+      <div class="card">
+        <h2><span>#camSphere Flight &amp; Overlays</span><span id="camLockBadge" class="badge ok">AUTO-FOCUS</span></h2>
+        <div class="checks">
+          <label><input type="checkbox" id="blackSkyChk" /> Black Sky (hide graphics)</label>
+          <label><input type="checkbox" id="treadmillChk" checked /> Ctrl+Zoom lineage discovery</label>
+          <label><input type="checkbox" id="emitVisitChk" /> Emit empty visit mint on base handoff</label>
+          <label><input type="checkbox" id="flipControlsChk" checked /> Flip controls (invert look/pan)</label>
+          <label><input type="checkbox" id="lockCameraChk" /> Lock camera</label>
+          <label><input type="checkbox" id="localFrameChk" checked /> Soft-rebase local frame</label>
+          <label><input type="checkbox" id="chkGroove" checked /> Φ v2 Groove wedge</label>
+          <label><input type="checkbox" id="chkWakes" /> Default landmarks (P2/P3/P4)</label>
+          <label><input type="checkbox" id="chkRays" checked /> Selected mint rays</label>
+          <label><input type="checkbox" id="chkWorldline" checked /> Lens ⟨Q,r| worldline</label>
+          <label><input type="checkbox" id="chkLabels" checked /> Place labels</label>
+          <label><input type="checkbox" id="chkDeclutterLabels" checked /> Declutter dense labels</label>
+          <label><input type="checkbox" id="chkHopfFibers" checked /> Hopf S¹ phase circles</label>
+          <label><input type="checkbox" id="forcePerturbChk" /> Force 2D perturbation</label>
+          <label><input type="checkbox" id="chkTelemetry" checked /> Telemetry HUD</label>
+          <label><input type="checkbox" id="chkOmniBar" checked /> Floating omnifield</label>
+        </div>
+        <div class="legend-inline">
+          <div class="leg-row"><span class="swatch" style="background:#38bdf8;"></span> Φ v2 Groove (Z₂)</div>
+          <div class="leg-row"><span class="swatch" style="background:#f59e0b;"></span> Passing ⟨Q, r|</div>
+          <div class="leg-row"><span class="swatch" style="background:#10b981;"></span> Active Leaf (.w1)</div>
+          <div class="leg-row"><span class="swatch" style="background:transparent;border:1.5px solid #a78bfa;"></span> Outer Ancestor / Portal</div>
+        </div>
+        <div class="row" style="margin-top:9px;">
+          <button class="btn small" id="resetViewBtn">Reset Root</button>
+          <button class="btn small violet" id="resetQuatBtn">Reset Flight</button>
+          <button class="btn small" id="fitMintsBtn">Fit Mints</button>
+        </div>
+        <div class="kv" id="camHudKv"></div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Stereographic M-Wrap Ratio Lab</span>
+          <button class="btn small" id="resetWrapBtn">Default (1.5)</button>
+        </h2>
+        <div class="slider-row">
+          <span>Wrap Radius (R)</span>
+          <strong id="wrapRadiusVal">1.50</strong>
+        </div>
+        <input type="range" id="wrapRadiusSlider" min="0.35" max="2.60" step="0.05" value="1.50" />
+
+        <div class="slider-row">
+          <span>Stereographic Center (Re)</span>
+          <strong id="wrapCenterReVal">-0.50</strong>
+        </div>
+        <input type="range" id="wrapCenterReSlider" min="-1.50" max="0.25" step="0.05" value="-0.50" />
+
+        <div class="row" style="margin-top:7px;">
+          <button class="btn small" id="wrapPresetClassicBtn">Classic (1.50)</button>
+          <button class="btn small emerald" id="wrapPresetEquatorBtn">Equator-Fit (0.85)</button>
+          <button class="btn small" id="wrapPresetWideBtn">Full-Wrap (0.60)</button>
+        </div>
+        <div class="kv" id="wrapStatsKv"></div>
+        <div class="bar-meter"><div class="bar-fill" id="wrapBalanceBar"></div></div>
+      </div>
+
+      <div class="card">
+        <h2><span>Keybindings &amp; 2D Perturbation</span></h2>
+        <div class="kbd-hint">
+          <kbd>←↑↓→</kbd> rotate `#camSphere` / pan 2D (invert via <em>Flip controls</em>) ·
+          <kbd>Space</kbd> hold to lock target feature onto crosshair while zooming ·
+          <kbd>Shift</kbd>+<kbd>←↑↓→</kbd> zoom in / fly forward within active base ·
+          <kbd>Alt</kbd>+<kbd>←↑↓→</kbd> zoom out / fly backward ·
+          <kbd>Wheel</kbd> smooth hyperbolic zoom inside active base (hold <kbd>Ctrl</kbd>+<kbd>Wheel</kbd> or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>↑</kbd> to discover &amp; descend into child bases; <kbd>Ctrl</kbd>+zoom-out at origin to ascend) ·
+          <kbd>Dbl-Click</kbd> fly smoothly to mint ·
+          <kbd>B</kbd> Black Sky · <kbd>M</kbd> Minimal UI.
+        </div>
+        <label for="maxIterInput">Max 2D Iterations</label>
+        <div class="row">
+          <input type="number" id="maxIterInput" min="64" max="4000" step="64" value="256" />
+          <button class="btn small shrink" id="reRenderBtn">Render</button>
+          <button class="btn primary small shrink" id="deepDemoBtn">2D @ 1e−16</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 4: RESOURCE MANAGER & LAYER-1 WITNESS DAG -->
+    <div class="tab-pane" id="tab-resources">
+      <div class="card">
+        <h2>
+          <span>Layer 1 Witness DAG (Append-Only)</span>
+          <span class="badge ok" id="dagStatusBadge">IPLD ✓</span>
+        </h2>
+        <div class="kv" id="dagSummaryKv"></div>
+        <label for="workspaceSelect">Local Workspace (switches head — never deletes CIDs)</label>
+        <div class="row">
+          <select id="workspaceSelect"></select>
+          <button class="btn small shrink" id="newWorkspaceBtn">+ New</button>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <button class="btn primary small" id="exportDagBtn">Export DAG Bundle</button>
+          <button class="btn small" id="refreshDagBtn">Refresh DAG</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Resource Manager</span>
+          <span class="badge ok" id="resTotalBadge">0 molecules</span>
+        </h2>
+        <div class="kv" id="resourceSummaryKv"></div>
+        <div class="row" style="margin-top:8px;">
+          <button class="btn primary small" id="exportJsonBtn">Export JSON</button>
+          <button class="btn small" id="copySummaryBtn">Copy Stats</button>
+          <button class="btn small" id="clearMintsBtn" title="Switch to a clean workspace (stored CIDs stay immutable on disk)">Clean Workspace</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2><span>Populated Containers (click to fly in)</span></h2>
+        <table class="res-table">
+          <thead>
+            <tr>
+              <th>Lineage</th>
+              <th>Depth</th>
+              <th>Mints</th>
+              <th>Wire</th>
+            </tr>
+          </thead>
+          <tbody id="resContainersBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </aside>
+
+  <main class="stage" id="stage" tabindex="0">
+    <canvas id="mandelCanvas"></canvas>
+    <canvas id="overlayCanvas"></canvas>
+
+    <div class="hud-top">
+      <button class="btn small" id="hudMinimalBtn" title="Toggle Minimalist / Prod UI (M)">✦ Minimal</button>
+      <button class="btn small" id="hudBlackSkyBtn" title="Toggle Black Sky — hide all backdrop graphics (B)">◼ Black Sky</button>
+      <button class="btn small" id="hudAscendBtn" disabled title="Ascend to parent container">↑ Ascend</button>
+      <button class="btn small" id="hudLockBtn">🔓 Auto</button>
+      <button class="btn small" id="hudCenterMintBtn">◎ Mint</button>
+      <button class="btn small" id="hudResetBtn">⌂ Root</button>
+    </div>
+
+    <!-- Minimalist floating base + payload omnifield (invisible until hover or typing) -->
+    <div class="omni-bar" id="omniBar">
+      <input
+        type="text"
+        id="omniBaseInput"
+        class="omni-base"
+        placeholder="base (empty = current)"
+        title="Optional base label / preset / URL (e.g. root, p2, https://...). Leave empty to continue current lineage."
+      />
+      <input
+        type="text"
+        id="omniPayloadInput"
+        class="omni-payload"
+        placeholder="type to mint |p, a⟩ (Enter to send · Esc to dismiss)…"
+      />
+    </div>
+
+    <div class="status-toast" id="toast"></div>
+
+    <div class="hud" id="hud">
+      <div><strong>crosshair</strong> = <span id="hudCursor">−0.500000 + 0.000000i</span></div>
+      <div><strong>lineage</strong>: <span id="hudCenter">Root M</span> · <span id="hudHalfW">|a|=0.00 (ρ=0.00)</span> · <span id="hudEngine">#camSphere H³</span></div>
+    </div>
+
+    <div class="minimap-box" id="minimapBox">
+      <div class="minimap-head">
+        <span id="minimapTitle">Orientation Cube</span>
+        <button class="btn small" id="minimapResetBtn" style="padding:1px 5px;font-size:10px;">Reset</button>
+      </div>
+      <canvas id="minimapCanvas" class="minimap-canvas" width="132" height="112"></canvas>
+    </div>
+  </main>
+</div>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>

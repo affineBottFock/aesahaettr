@@ -1,0 +1,12 @@
+aesahaettr:coin-genesis:v1
+
+Blind commitment to the official Æsahættr coin/token mint & treasury authority.
+
+commitmentAlgorithm: sha256
+commitmentDigest: e1a67061e4b4dc1c27898b535c1048a4f27129f2031a86f1cfa83d780081339e
+createdAt: 2026-12-06T13:28:54.761Z
+
+I, ABF (affineBottFock), commit that any future official Æsahættr cryptographic asset
+will open this commitment (or a successor commitment signed by my identity keys that
+explicitly supersedes this digest). Assets that cannot open a valid ABF commitment
+are not official.

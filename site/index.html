@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Æsahættr</title>
+  <meta name="description" content="Æsahættr — pure-integer combinatorial spacetime for content-addressed places, profinite timelines, and consensus-free mutual witnessing." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #07090c;
+      --ink: #d8dce0;
+      --muted: #7a8088;
+      --line: rgba(216, 220, 224, 0.14);
+      --hi: #5ee0a8;
+      --hi2: #d9a55a;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      color: var(--ink);
+      background: var(--bg);
+      min-height: 100%;
+    }
+    .stage {
+      position: fixed;
+      inset: 0;
+      background:
+        linear-gradient(105deg, rgba(7, 9, 12, 0.92) 0%, rgba(7, 9, 12, 0.72) 42%, rgba(7, 9, 12, 0.45) 100%),
+        url("bg.jpg") center / cover no-repeat;
+    }
+    main {
+      position: relative;
+      z-index: 1;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: clamp(1.5rem, 5vw, 3.5rem);
+      max-width: 44rem;
+    }
+    .brand {
+      font-size: clamp(2.4rem, 8vw, 3.6rem);
+      font-weight: 500;
+      line-height: 1.05;
+      letter-spacing: 0.02em;
+      margin: 0 0 1rem;
+      animation: rise 700ms ease-out both;
+    }
+    .brand span { color: var(--hi); }
+    .lede {
+      font-size: 0.9rem;
+      line-height: 1.6;
+      color: var(--muted);
+      max-width: 34rem;
+      margin: 0 0 1.75rem;
+      animation: rise 700ms ease-out 100ms both;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem 1.1rem;
+      margin-bottom: 2.5rem;
+      animation: rise 700ms ease-out 180ms both;
+    }
+    a.btn {
+      color: var(--bg);
+      background: var(--hi);
+      text-decoration: none;
+      padding: 0.55rem 0.9rem;
+      font-size: 0.78rem;
+      font-weight: 500;
+      border: 1px solid transparent;
+      transition: filter 140ms ease;
+    }
+    a.btn:hover { filter: brightness(1.08); }
+    a.link {
+      color: var(--ink);
+      text-decoration: none;
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 0.08rem;
+      font-size: 0.78rem;
+      align-self: center;
+    }
+    a.link:hover { color: var(--hi2); border-bottom-color: var(--hi2); }
+    .meta {
+      border-top: 1px solid var(--line);
+      padding-top: 1.1rem;
+      font-size: 0.68rem;
+      color: var(--muted);
+      line-height: 1.7;
+      animation: rise 700ms ease-out 260ms both;
+    }
+    .meta code {
+      color: var(--ink);
+      font-size: inherit;
+      font-family: inherit;
+    }
+    @keyframes rise {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .brand, .lede, .actions, .meta { animation: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="stage" aria-hidden="true"></div>
+  <main>
+    <h1 class="brand">Æsah<span>æ</span>ttr</h1>
+    <p class="lede">
+      The Subtle Knife — a pure-integer combinatorial spacetime for content-addressed places,
+      profinite prime timelines, and consensus-free mutual witnessing.
+    </p>
+    <div class="actions">
+      <a class="btn" href="https://github.com/affineBottFock/aesahaettr">View on GitHub</a>
+      <a class="link" href="https://github.com/affineBottFock/aesahaettr/blob/main/PAPER.md">Technical paper</a>
+      <a class="link" href="https://github.com/affineBottFock/aesahaettr/blob/main/docs/00-genesis.md">Genesis</a>
+    </div>
+    <p class="meta">
+      Layer&nbsp;0 is identity-free mathematics (<code>core/</code> v0.4).<br />
+      Authorship attestation: <code>identity/</code> · verify with
+      <code>node mvp-0/scripts/seal-identity.mjs --verify</code><br />
+      ABF · MIT License · reference implementation, not a token product
+    </p>
+  </main>
+</body>
+</html>
