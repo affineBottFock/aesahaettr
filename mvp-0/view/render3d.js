@@ -350,18 +350,32 @@ export function draw3DOverlay() {
 
   // 6. Worldline connecting passing mints in active container (or all passing in Hopf/Ball)
   const depth = state.baseSpecs.length;
-  const passing = state.mints
-    .filter((m) => passesActiveLens(m) && (!isSky || specsEqual(m.baseSpecs || [], state.baseSpecs)))
-    .sort((a, b) => (BigInt(a.p) < BigInt(b.p) ? -1 : 1));
-  if (document.getElementById("chkWorldline").checked && passing.length >= 2) {
-    const wlPts = passing.map((m) => getMintVecFor3D(m));
-    strokePolyline3D(wlPts, state.lensColor, 1.6, [6, 4]);
+  if (document.getElementById("chkWorldline").checked) {
+    const passing = state.mints
+      .filter((m) => passesActiveLens(m) && (!isSky || specsEqual(m.baseSpecs || [], state.baseSpecs)))
+      .sort((a, b) => (BigInt(a.p) < BigInt(b.p) ? -1 : 1));
+    if (passing.length >= 2) {
+      // Stride-sample ultra-dense worldlines to keep 60 FPS on multi-thousand-mint frames
+      const maxWlPts = 512;
+      const wlStep = passing.length > maxWlPts ? Math.ceil(passing.length / maxWlPts) : 1;
+      const wlPts = [];
+      for (let i = 0; i < passing.length; i += wlStep) {
+        wlPts.push(getMintVecFor3D(passing[i]));
+      }
+      if (wlStep > 1) wlPts.push(getMintVecFor3D(passing[passing.length - 1]));
+      strokePolyline3D(wlPts, state.lensColor, 1.6, [6, 4]);
+    }
   }
 
   // 7. Render all mints (outer-shell ancestors -> descendants -> active container -> hovered/selected)
-  //    Collect label candidates with priority & distance-to-crosshair for clean LOD decluttering!
+  //    Uses screen-space occupancy culling when mint count is dense (> 400) so dense frames stay 60 FPS.
   const labelQueue = [];
   const cx = w * 0.5, cy = h * 0.5;
+  const denseMode = state.mints.length > 400;
+  const cellSize = denseMode ? 5 : 0;
+  const occupiedCells = denseMode ? new Set() : null;
+  let culledDots = 0;
+  const maxLabelCandidates = 96;
 
   for (const m of state.mints) {
     const bs = m.baseSpecs || [];
@@ -374,10 +388,22 @@ export function draw3DOverlay() {
     const isRep = m.id === state.replayingId;
     const isSel = m.id === state.selectedMintId;
     const isHov = m.id === state.hoveredMintId;
+    const isPinned = isRep || isSel || isHov;
 
     const p = project3D(vec);
     if (!p) continue;
     if (p.sx < -40 || p.sx > w + 40 || p.sy < -40 || p.sy > h + 40) continue;
+
+    if (occupiedCells && !isPinned) {
+      const gx = (p.sx / cellSize) | 0;
+      const gy = (p.sy / cellSize) | 0;
+      const key = (gx << 16) ^ gy;
+      if (occupiedCells.has(key)) {
+        culledDots++;
+        continue;
+      }
+      occupiedCells.add(key);
+    }
 
     const activeHere = inCurrent && match;
     const radius = isRep
@@ -387,7 +413,7 @@ export function draw3DOverlay() {
         : isHov
           ? 5.8
           : activeHere
-            ? 4.8
+            ? (denseMode ? 3.8 : 4.8)
             : isDescendant
               ? 3.4
               : isOutsideAncestor
@@ -400,7 +426,7 @@ export function draw3DOverlay() {
     //   - Active container mints: crisp emerald/amber solid dot with dark rim
     //   - Child-portal descendants: violet dot
     //   - Outer-shell ancestors (r > r_camSphere): soft hollow violet ring (never confused with active!)
-    if (isSky && isOutsideAncestor && !isSel && !isRep && !isHov) {
+    if (isSky && isOutsideAncestor && !isPinned) {
       oCtx.beginPath();
       oCtx.arc(p.sx, p.sy, radius + 0.8, 0, Math.PI * 2);
       oCtx.strokeStyle = match ? "rgba(167, 139, 250, 0.55)" : "rgba(142, 163, 195, 0.24)";
@@ -423,24 +449,31 @@ export function draw3DOverlay() {
       oCtx.arc(p.sx, p.sy, radius, 0, Math.PI * 2);
       oCtx.fillStyle = col;
       oCtx.fill();
-      oCtx.strokeStyle = isSel || isRep || isHov ? "#ffffff" : "#070a10";
-      oCtx.lineWidth = isSel || isRep || isHov ? 2 : 1;
-      oCtx.stroke();
+      if (!denseMode || isPinned) {
+        oCtx.strokeStyle = isPinned ? "#ffffff" : "#070a10";
+        oCtx.lineWidth = isPinned ? 2 : 1;
+        oCtx.stroke();
+      }
     }
 
-    if (showLabels && (activeHere || isSel || isRep || isHov) && (isSky || p.depth > -0.25)) {
+    if (
+      showLabels &&
+      (activeHere || isPinned) &&
+      (isSky || p.depth > -0.25) &&
+      (isPinned || labelQueue.length < maxLabelCandidates)
+    ) {
       const distCenter = Math.hypot(p.sx - cx, p.sy - cy);
       // Compact label for dense constellations when zoomed inside a named container:
       // show full `label (p=...)` for selected/hovered/replaying, clean short token for neighbors
-      const shortLbl = (isSel || isRep || isHov)
+      const shortLbl = isPinned
         ? `${m.label} (p=${m.p})`
         : (depth > 0 && m.decodedUtf8 && m.decodedUtf8.length <= 8
           ? `"${m.decodedUtf8}" · p=${m.p}`
           : `${m.label} (p=${m.p})`);
       labelQueue.push({
         priority: isRep ? 1000 : isSel ? 900 : isHov ? 850 : Math.max(0, 500 - distCenter * 0.5),
-        force: isSel || isRep || isHov,
-        highlight: isSel || isRep || isHov,
+        force: isPinned,
+        highlight: isPinned,
         sx: p.sx + 7,
         sy: p.sy - 5,
         text: shortLbl,
@@ -469,11 +502,14 @@ export function draw3DOverlay() {
     }
   }
 
-  // Subtle indicator when dense cluster labels are decluttered (zoom in to reveal!)
-  if (isSky && hiddenLabelCount > 0 && !state.minimalMode) {
+  // Subtle indicator when dense cluster labels or overlapping dots are culled (zoom in to reveal!)
+  if (isSky && (hiddenLabelCount > 0 || culledDots > 0) && !state.minimalMode) {
     oCtx.font = "10px ui-monospace, monospace";
     oCtx.fillStyle = "rgba(142, 163, 195, 0.65)";
-    oCtx.fillText(`+${hiddenLabelCount} dense labels (zoom in or hover)`, w - 255, 24);
+    const parts = [];
+    if (culledDots > 0) parts.push(`${culledDots} overlapped`);
+    if (hiddenLabelCount > 0) parts.push(`+${hiddenLabelCount} labels`);
+    oCtx.fillText(`LOD: ${parts.join(" · ")} (zoom in)`, w - 265, 24);
   }
 
   // 8. Chiral poles + crosshair

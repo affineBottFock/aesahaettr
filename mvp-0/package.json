@@ -1,12 +1,21 @@
 {
-  "name": "aesahaettr-mvp-0",
-  "version": "0.1.0",
+  "name": "aesahaettr",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "Æsahættr mvp-0: pure-integer Mandelbrot spacetime core (v0.4), derived numerics/, Layer-1 IPLD Witness DAG, SO+(3,1) #camSphere viewer, REST/JSON-RPC API & CLI",
+  "description": "Æsahættr (core v0.4): pure-integer Mandelbrot spacetime core, derived numerics/, Layer-1 IPLD Witness DAG, CutProfile v1, bounded REST/JSON-RPC + 0x84 stream API, #camSphere viewer & CLI",
   "engines": {
     "node": ">=24"
+  },
+  "exports": {
+    ".": "./index.ts",
+    "./core": "./core/index.ts",
+    "./storage": "./storage/index.ts",
+    "./session": "./session/index.ts",
+    "./userland": "./userland/index.ts",
+    "./api": "./api/index.ts",
+    "./numerics": "./numerics/index.ts"
   },
   "scripts": {
     "pretest": "npm run typecheck && npm run check:boundary",
@@ -15,6 +24,7 @@
     "typecheck": "tsc --noEmit",
     "check:boundary": "node scripts/check-boundary.mjs",
     "probe": "node --experimental-strip-types scripts/phi-probe.mjs && node scripts/render-overview-svg.mjs",
+    "bench": "node --experimental-strip-types scripts/bench.ts",
     "view": "node --experimental-strip-types view/server.ts",
     "api": "node --experimental-strip-types api/server.ts",
     "aesa": "node --experimental-strip-types cli/aesa.ts"

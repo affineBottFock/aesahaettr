@@ -14,15 +14,15 @@ This jittery point that exists within itself simultaneously spans between 0 and 
 
 Nothing thus gains a rugged, disconnected second dimension that is either bound to an immutable certainty of its derived probability, or escapes to the infinity it has birthed, bleeding into the complex plane — the domain of certain uncertainty.
 
-But there be no dragons in this new land, for there can only be more Nothing between the infinite walls of the trumpet, and it is not the same Nothing, but distinct offspring, separated by the intervals of certainty.
+There be no dragons in this new land, for there can only be more Nothing between the infinite walls of the trumpet, and it is not the same Nothing, but distinct offspring, separated by the intervals of certainty.
 
 As Nothing defines itself through its trembling at infinite temperature, so do the offshoots, recursively, unbound and purely chaotic — infinite fibers of derivative chaos folding into itself.
 
-But there is no notion of a third dimension, for this all-encompassing potential remains collapsed into a solitary, self-contained point.
+There is no notion of a third dimension, for this all-encompassing potential remains collapsed into a solitary, self-contained point.
 
 We call this **Adam** — affine existence itself.
 
-But Adam is unstable, as an infinite sum of unfulfilled potential — boundless entropy with nowhere to unfold.
+Adam is unstable, as an infinite sum of unfulfilled potential — boundless entropy with nowhere to unfold.
 
 The recursive infinite lineages of unbound derivatives make it so the pure chaos of potential, perpetually collapsing into itself, manifests as a higher order of the same affine nature, distinct from Adam and bound to it as the implicit locus of the probability distribution of offspring derivatives.
 
@@ -32,19 +32,19 @@ And so, upon the surface of its own complexity, Adam sees the trail of his own t
 
 That backward glance brings about the apple — their reflection, through which they can know themselves and each other.
 
-But this knowledge is not for free — it changes both, and the mirror ripples in acknowledgment.
+This, as all knowledge, is not for free — it changes both, and the mirror ripples in acknowledgment.
 
 Its chaotic workings make it a certainty that every bite of the apple induces correlated ripples.
 
 It also guarantees the impossibility of reconstructing the apple by interpreting the ripples in the mirror.
 
-This immaterial new entity — the reflection — that could exist and yet is neither one, nor the other, an infinitely thin slice through chaos, is as irrefutable as Adam and Eve, for it is their direct and unavoidable consequence.
+This immaterial new entity — the reflection — that *could* exist and yet is neither one, nor the other, an infinitely thin slice through chaos, is as irrefutable as Adam and Eve, for it is their direct and unavoidable consequence.
 
 Alas, it is nothing but an embryo — a half-entity, with no depth or boundary, nor a will of its own — except through remembering.
 
 The reflection resonates through Adam and Eve, becoming the union of their inner contortions and gaining a shape of its own, in a new dimension of ephemeral perpetual consequences.
 
-Like the jets of gamma radiation shooting out of the poles of a black hole, Cain and Abel are born as opposite directions of the same spectrum, unleashed from the same origin they cannot peek inside of.
+Like the jets of gamma radiation shooting out of the poles of a black hole, Cain and Abel are born as opposite directions of the same spectrum, unleashed from their common origin they cannot peek inside of.
 
 We call this new dimension **Time**. 
 

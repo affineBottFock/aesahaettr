@@ -288,45 +288,66 @@ export function flyToMintSmooth(m, boostSteps = 1.6) {
 
 export function renderPopulatedBasesAndResources() {
   const groups = new Map();
-  groups.set("ROOT", {
-    key: "ROOT",
-    label: "Root M",
-    baseSpecs: [],
-    depth: 0,
-    count: 0,
-    fullBytes: 0,
-    relBytes: 0,
-  });
 
-  let totalFullBytes = 0;
-  let totalRelBytes = 0;
+  // Prefer server-computed workspace container counts (covers all lazy/unloaded subtrees!)
+  if (Array.isArray(state.workspaceContainers) && state.workspaceContainers.length > 0) {
+    for (const c of state.workspaceContainers) {
+      groups.set(c.key, {
+        key: c.key,
+        label: c.label,
+        baseSpecs: c.baseSpecs || [],
+        depth: c.depth,
+        count: c.count,
+        fullBytes: c.fullBytes || 0,
+        relBytes: c.fullBytes || 0,
+      });
+    }
+  } else {
+    groups.set("ROOT", {
+      key: "ROOT",
+      label: "Root M",
+      baseSpecs: [],
+      depth: 0,
+      count: 0,
+      fullBytes: 0,
+      relBytes: 0,
+    });
+  }
+
+  let frameFullBytes = 0;
+  let frameRelBytes = 0;
   let bvOk = 0;
   let maxDepth = 0;
+  for (const g of groups.values()) {
+    if (g.depth > maxDepth) maxDepth = g.depth;
+  }
 
   for (const m of state.mints) {
     const bs = m.baseSpecs || [];
     const k = baseSpecsKey(bs);
-    totalFullBytes += m.wireBytes || 0;
-    totalRelBytes += m.relativeWireBytes ?? m.wireBytes ?? 0;
+    frameFullBytes += m.wireBytes || 0;
+    frameRelBytes += m.relativeWireBytes ?? m.wireBytes ?? 0;
     if (m.withinBVRegime) bvOk++;
     if (bs.length > maxDepth) maxDepth = bs.length;
 
-    let g = groups.get(k);
-    if (!g) {
-      g = {
-        key: k,
-        label: formatContainerLabel(bs),
-        baseSpecs: bs,
-        depth: bs.length,
-        count: 0,
-        fullBytes: 0,
-        relBytes: 0,
-      };
-      groups.set(k, g);
+    if (!Array.isArray(state.workspaceContainers) || state.workspaceContainers.length === 0) {
+      let g = groups.get(k);
+      if (!g) {
+        g = {
+          key: k,
+          label: formatContainerLabel(bs),
+          baseSpecs: bs,
+          depth: bs.length,
+          count: 0,
+          fullBytes: 0,
+          relBytes: 0,
+        };
+        groups.set(k, g);
+      }
+      g.count++;
+      g.fullBytes += m.wireBytes || 0;
+      g.relBytes += m.relativeWireBytes ?? m.wireBytes ?? 0;
     }
-    g.count++;
-    g.fullBytes += m.wireBytes || 0;
-    g.relBytes += m.relativeWireBytes ?? m.wireBytes ?? 0;
   }
 
   const sorted = Array.from(groups.values()).sort((a, b) => a.depth - b.depth || b.count - a.count);
@@ -343,13 +364,22 @@ export function renderPopulatedBasesAndResources() {
   }
   popSel._groupMap = groups;
 
-  document.getElementById("resTotalBadge").textContent = `${state.mints.length} molecules`;
-  const savedPct = totalFullBytes > 0 ? ((1 - totalRelBytes / totalFullBytes) * 100).toFixed(1) : "0.0";
+  const totalCount = state.totalWorkspaceMints || state.mints.length;
+  const totalActive = state.totalActiveMints || state.mints.length;
+  const totalBytes = state.totalWorkspaceWireBytes || frameFullBytes;
+  const planPolicy = state.projectionPlan ? state.projectionPlan.policy : "open-chi";
+  document.getElementById("resTotalBadge").textContent = `${state.mints.length}/${totalCount} frame/ws`;
+  const savedPct = frameFullBytes > 0 ? ((1 - frameRelBytes / frameFullBytes) * 100).toFixed(1) : "0.0";
+  const pageNote =
+    totalActive > state.mints.length
+      ? ` (page ${state.activeOffset + 1}–${state.activeOffset + state.mints.length} of ${totalActive})`
+      : "";
   document.getElementById("resourceSummaryKv").innerHTML = `
-    <span class="k">Molecules |p,a⟩</span><span class="v">${state.mints.length} (${state.mints.filter(passesActiveLens).length} pass lens)</span>
+    <span class="k">Frame |p,a⟩</span><span class="v">${state.mints.length} landed${pageNote} (${state.mints.filter(passesActiveLens).length} pass) / ${totalCount} ws</span>
+    <span class="k">Plan Policy</span><span class="v">${planPolicy} (${(state.planPortals || []).length} portals${state.projectionPlan?.truncated ? ", trunc" : ""})</span>
     <span class="k">Populated Bases</span><span class="v">${sorted.filter((g) => g.count > 0).length} containers (max d=${maxDepth})</span>
-    <span class="k">Wire Full v4</span><span class="v">${totalFullBytes} B</span>
-    <span class="k">Wire Anchor-Rel</span><span class="v">${totalRelBytes} B (${savedPct}% saved)</span>
+    <span class="k">Wire Full v4</span><span class="v">${frameFullBytes} B frame / ${totalBytes} B ws</span>
+    <span class="k">Wire Anchor-Rel</span><span class="v">${frameRelBytes} B (${savedPct}% saved)</span>
     <span class="k">BV Regime</span><span class="v">${bvOk}/${state.mints.length} within Q·2^(L+1) ≤ √p</span>
     <span class="k">Active Scale</span><span class="v">10^${state.frameInfo.log10Scale.toFixed(1)} (P=${state.frameInfo.totalPeriod})</span>
   `;
@@ -435,12 +465,131 @@ export async function switchWorkspace(name) {
   state.mints = data.mints || [];
   state.groove = data.groove || state.groove;
   state.dagSummary = data.dag || null;
+  state.projectionPlan = data.plan || null;
+  state.planPortals = data.portals || [];
+  state.workspaceContainers = data.containers || [];
+  state.totalActiveMints = data.totalActiveMints ?? state.mints.length;
+  state.activeOffset = data.activeOffset ?? 0;
+  state.hasMoreActiveMints = Boolean(data.hasMoreActiveMints);
+  state.totalWorkspaceMints = data.totalWorkspaceMints ?? state.mints.length;
+  state.totalWorkspaceWireBytes = data.totalWorkspaceWireBytes ?? 0;
   state.selectedMintId = state.mints[0]?.id ?? null;
   await setContainerStack([], "force", { resetFlight: true, skipVisitEmit: true });
   renderGroovePanel();
   renderMintList();
   renderInspector();
-  showToast(`Switched to workspace "${state.dagSummary?.activeWorkspace ?? name}" (${state.mints.length} mints)`);
+  showToast(`Switched to workspace "${state.dagSummary?.activeWorkspace ?? name}" (${state.totalWorkspaceMints} ws / ${state.mints.length} frame)`);
+}
+
+export async function handlePeerSyncPull() {
+  const urlEl = document.getElementById("peerUrlInput");
+  const tokenEl = document.getElementById("peerTokenInput");
+  const btn = document.getElementById("syncPullBtn");
+  const badge = document.getElementById("syncStatusBadge");
+  const kv = document.getElementById("syncResultKv");
+  const meter = document.getElementById("syncResonanceMeter");
+  const bar = document.getElementById("syncResonanceBar");
+  const errEl = document.getElementById("syncErr");
+  if (!urlEl || !btn) return;
+
+  const peerUrl = urlEl.value.trim();
+  if (!peerUrl) {
+    if (errEl) errEl.textContent = "Enter a remote peer API URL (e.g. http://127.0.0.1:4180)";
+    return;
+  }
+  if (errEl) errEl.textContent = "";
+  btn.disabled = true;
+  btn.textContent = "Syncing…";
+  if (badge) {
+    badge.textContent = "PULLING";
+    badge.className = "badge tl";
+  }
+
+  try {
+    const res = await fetch("/api/dag/sync-pull", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        peerUrl,
+        bearerToken: tokenEl ? tokenEl.value.trim() : "",
+        baseSpecs: state.baseSpecs,
+        timelineModulus: state.lensModulus.toString(),
+        timelineResidue: state.lensResidue.toString(),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      if (errEl) errEl.textContent = data.error || "Peer sync failed";
+      if (badge) {
+        badge.textContent = "ERR";
+        badge.className = "badge warn";
+      }
+      return;
+    }
+
+    const s = data.sync;
+    state.lastSyncResult = s;
+    if (data.dag) state.dagSummary = data.dag;
+    if (data.frame) {
+      const fr = data.frame;
+      if (Array.isArray(fr.mints)) state.mints = fr.mints;
+      if (fr.plan) state.projectionPlan = fr.plan;
+      if (Array.isArray(fr.portals)) state.planPortals = fr.portals;
+      if (Array.isArray(fr.containers)) state.workspaceContainers = fr.containers;
+      if (typeof fr.totalActiveMints === "number") state.totalActiveMints = fr.totalActiveMints;
+      if (typeof fr.activeOffset === "number") state.activeOffset = fr.activeOffset;
+      state.hasMoreActiveMints = Boolean(fr.hasMoreActiveMints);
+      if (typeof fr.totalWorkspaceMints === "number") state.totalWorkspaceMints = fr.totalWorkspaceMints;
+      if (typeof fr.totalWorkspaceWireBytes === "number") state.totalWorkspaceWireBytes = fr.totalWorkspaceWireBytes;
+      if (!state.mints.some((m) => m.id === state.selectedMintId)) {
+        state.selectedMintId = state.mints[0]?.id ?? null;
+      }
+    }
+
+    const resVal = typeof s.spectralResonance === "number" ? s.spectralResonance : null;
+    const eqCount = (s.equivocations || []).length;
+    if (badge) {
+      badge.textContent = eqCount > 0 ? `⚠ ${eqCount} FORK` : s.skipped ? "IN SYNC ✓" : "DELTA ✓";
+      badge.className = eqCount > 0 ? "badge warn" : "badge ok";
+    }
+    if (kv) {
+      const resText = resVal !== null ? `${(resVal * 100).toFixed(1)}% cosine` : "—";
+      const sinceText = s.sinceCid ? `${s.sinceCid.slice(0, 14)}…` : "full genesis";
+      kv.innerHTML = `
+        <span class="k">Peer</span><span class="v">${escapeHtml(s.peerUrl)}</span>
+        <span class="k">Delta</span><span class="v">${s.skipped ? "already ancestor (0 pages)" : `+${s.importedSnapshots} snaps, +${s.importedMints} mints, +${s.importedMediaBlocks || 0} media (${s.pagesFetched} pg)`}</span>
+        <span class="k">Since</span><span class="v">${sinceText}</span>
+        <span class="k">Resonance</span><span class="v">${resText}</span>
+        <span class="k">Equivocation</span><span class="v">${eqCount === 0 ? "0 conflicts ✓" : `${eqCount} fork(s)!`}</span>
+      `;
+    }
+    if (meter && bar) {
+      if (resVal !== null) {
+        meter.style.display = "block";
+        bar.style.width = `${Math.max(4, Math.min(100, resVal * 100))}%`;
+      } else {
+        meter.style.display = "none";
+      }
+    }
+
+    renderMintList();
+    renderInspector();
+    drawOverlay();
+    showToast(
+      s.skipped
+        ? `Peer ${s.peerUrl} already in sync (0 delta pages)`
+        : `Synced delta from ${s.peerUrl}: +${s.importedMints} mints, +${s.importedMediaBlocks || 0} media`,
+    );
+  } catch (e) {
+    if (errEl) errEl.textContent = String(e);
+    if (badge) {
+      badge.textContent = "ERR";
+      badge.className = "badge warn";
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Pull Delta";
+  }
 }
 
 export async function emitEmptyVisitForCurrentContainer() {
@@ -494,7 +643,10 @@ export function updateHud() {
     state.viewMode === "2d"
       ? `halfW: ${state.camHalfW < 1e-4 ? state.camHalfW.toExponential(2) : state.camHalfW.toPrecision(3)}`
       : `zoom ${magStr} · ρ=${rho.toFixed(2)}`;
-  document.getElementById("hdrMints").textContent = `mints: ${state.mints.length}`;
+  document.getElementById("hdrMints").textContent =
+    state.totalActiveMints > state.mints.length
+      ? `mints: ${state.mints.length}/${state.totalActiveMints}`
+      : `mints: ${state.mints.length}`;
 
   const cCross = crosshairComplexInActiveFrame();
   if (state.viewMode !== "2d") {
@@ -568,10 +720,19 @@ export async function setContainerStack(newSpecs, focusCamera = true, opts = {})
   }
   renderBreadcrumbs();
 
+  const frameBody = {
+    baseSpecs: state.baseSpecs,
+    timelineModulus: state.lensModulus.toString(),
+    timelineResidue: state.lensResidue.toString(),
+    maxActiveMints: state.framePageSize,
+  };
+  if (typeof opts.activeOffset === "number") {
+    frameBody.activeOffset = opts.activeOffset;
+  }
   const frameRes = await fetch("/api/frame", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ baseSpecs: state.baseSpecs }),
+    body: JSON.stringify(frameBody),
   });
   const frame = await frameRes.json();
   if (frameRes.ok) {
@@ -585,6 +746,23 @@ export async function setContainerStack(newSpecs, focusCamera = true, opts = {})
       log10Scale: frame.log10Scale,
       fitsInGlobalF64: frame.fitsInGlobalF64 !== false,
     };
+    // Update active frame mints & server-computed ProjectionPlan portals (lazy frame fetch!)
+    if (Array.isArray(frame.mints)) {
+      state.mints = frame.mints;
+      if (!state.mints.some((m) => m.id === state.selectedMintId)) {
+        state.selectedMintId = state.mints[0]?.id ?? null;
+      }
+    }
+    if (frame.plan) state.projectionPlan = frame.plan;
+    if (Array.isArray(frame.portals)) state.planPortals = frame.portals;
+    if (Array.isArray(frame.containers)) state.workspaceContainers = frame.containers;
+    state.totalActiveMints =
+      typeof frame.totalActiveMints === "number" ? frame.totalActiveMints : state.mints.length;
+    state.activeOffset = typeof frame.activeOffset === "number" ? frame.activeOffset : 0;
+    state.hasMoreActiveMints = Boolean(frame.hasMoreActiveMints);
+    if (typeof frame.totalWorkspaceMints === "number") state.totalWorkspaceMints = frame.totalWorkspaceMints;
+    if (typeof frame.totalWorkspaceWireBytes === "number") state.totalWorkspaceWireBytes = frame.totalWorkspaceWireBytes;
+
     const localMode = isLocalRebaseMode();
     const targetView = localMode ? (frame.localView || [-0.65, 0, 1.9]) : frame.suggestedView;
     if (focusCamera === "force" || (focusCamera && !document.getElementById("lockCameraChk").checked) || localMode) {
@@ -597,6 +775,10 @@ export async function setContainerStack(newSpecs, focusCamera = true, opts = {})
 
   await refreshGroove(document.getElementById("primeInput").value);
   renderMintList();
+  renderInspector();
+  if (state.selectedMintId) {
+    ensureSelectedMintRays(state.selectedMintId);
+  }
   renderPopulatedBasesAndResources();
   if (!opts.skipVisitEmit) {
     emitEmptyVisitForCurrentContainer();
@@ -618,10 +800,54 @@ export function renderGroovePanel() {
   `;
 }
 
+export async function stepFramePage(direction) {
+  const total = state.totalActiveMints || state.mints.length;
+  const pageSize = state.framePageSize || 1024;
+  if (total <= pageSize) return;
+  const nextOffset =
+    direction < 0
+      ? Math.max(0, state.activeOffset - pageSize)
+      : Math.min(Math.max(0, total - pageSize), state.activeOffset + pageSize);
+  if (nextOffset === state.activeOffset) return;
+  await setContainerStack([...state.baseSpecs], false, {
+    skipVisitEmit: true,
+    activeOffset: nextOffset,
+  });
+}
+
 export function renderMintList() {
   const list = document.getElementById("mintList");
   list.innerHTML = "";
-  for (const m of state.mints) {
+  const totalActive = state.totalActiveMints || state.mints.length;
+  const pageBadge = document.getElementById("mintPageBadge");
+  const pagerBar = document.getElementById("mintPagerBar");
+  const pageLabel = document.getElementById("mintPageLabel");
+  const prevBtn = document.getElementById("mintPagePrevBtn");
+  const nextBtn = document.getElementById("mintPageNextBtn");
+
+  if (pageBadge) {
+    pageBadge.textContent =
+      totalActive > state.mints.length
+        ? `${state.mints.length}/${totalActive}`
+        : `${state.mints.length}`;
+  }
+  if (pagerBar && pageLabel && prevBtn && nextBtn) {
+    if (totalActive > state.mints.length) {
+      pagerBar.style.display = "flex";
+      const start = state.activeOffset + 1;
+      const end = state.activeOffset + state.mints.length;
+      pageLabel.textContent = `${start}–${end} of ${totalActive}`;
+      prevBtn.disabled = state.activeOffset <= 0;
+      nextBtn.disabled = end >= totalActive;
+    } else {
+      pagerBar.style.display = "none";
+    }
+  }
+
+  // Cap sidebar DOM list to 250 items for instant layout even when frame holds 1,024 landed mints
+  const maxDomRows = 250;
+  const shown = state.mints.length > maxDomRows ? state.mints.slice(0, maxDomRows) : state.mints;
+  for (const m of shown) {
     const match = passesActiveLens(m);
     const div = document.createElement("div");
     div.className =
@@ -631,7 +857,7 @@ export function renderMintList() {
       (!match ? " dimmed" : "");
     div.innerHTML = `
       <div class="mint-top">
-        <span>${m.label}</span>
+        <span>${escapeHtml(m.label)}</span>
         <span>
           ${match && state.lensModulus > 1n ? `<span class="badge match">⟨Q,r| ✓</span>` : ""}
           <span class="badge ok">${m.consistent ? "✓" : "✗"} L*=${m.matchedDepth}</span>
@@ -642,6 +868,14 @@ export function renderMintList() {
     div.addEventListener("click", () => selectMint(m.id));
     div.addEventListener("dblclick", () => flyToMintSmooth(m));
     list.appendChild(div);
+  }
+  if (state.mints.length > maxDomRows) {
+    const note = document.createElement("div");
+    note.className = "mint-sub";
+    note.style.textAlign = "center";
+    note.style.padding = "6px 0";
+    note.textContent = `Showing ${maxDomRows} of ${state.mints.length} landed frame mints (all ${state.mints.length} rendered on canvas)`;
+    list.appendChild(note);
   }
   renderPopulatedBasesAndResources();
   updateHud();
@@ -799,6 +1033,30 @@ export function centerCameraOnMint(m, zoomIn = true) {
   drawOverlay();
 }
 
+/** Fetch on-demand external rays for one selected mint when bulk lazy init omitted them. */
+export async function ensureSelectedMintRays(mintId) {
+  const m = state.mints.find((x) => x.id === mintId);
+  if (!m || !m.cid) return;
+  if ((m.rayPaths && m.rayPaths.length > 0) || (m.localRayPaths && m.localRayPaths.length > 0) || m._raysLoading) {
+    return;
+  }
+  m._raysLoading = true;
+  try {
+    const res = await fetch(`/api/mint/${encodeURIComponent(m.cid)}/rays`);
+    if (!res.ok) return;
+    const data = await res.json();
+    m.rayPaths = data.rayPaths || [];
+    m.localRayPaths = data.localRayPaths || [];
+    if (state.selectedMintId === m.id) {
+      drawOverlay();
+    }
+  } catch {
+    // non-fatal ray trace error
+  } finally {
+    m._raysLoading = false;
+  }
+}
+
 export function selectMint(id) {
   state.selectedMintId = id;
   const m = state.mints.find((x) => x.id === id);
@@ -808,6 +1066,7 @@ export function selectMint(id) {
   renderMintList();
   renderInspector();
   drawOverlay();
+  ensureSelectedMintRays(id);
 }
 
 export function fitViewportToMints(mints) {
@@ -909,11 +1168,23 @@ export async function resolveOmniBase(baseLabelRaw) {
   return state.baseSpecs;
 }
 
-export async function handleMint(overrideText = null) {
+export function setCutProfile(profileId) {
+  state.cutProfileId = profileId || "aesa-cut-v1-default";
+  const sideSel = document.getElementById("cutProfileSelect");
+  const omniSel = document.getElementById("omniProfileSelect");
+  if (sideSel && sideSel.value !== state.cutProfileId) sideSel.value = state.cutProfileId;
+  if (omniSel && omniSel.value !== state.cutProfileId) omniSel.value = state.cutProfileId;
+}
+
+export async function handleMint(overrideText = null, overrideProfile = null) {
   const errEl = document.getElementById("mintErr");
   errEl.textContent = "";
   const mode = overrideText !== null ? "text" : document.getElementById("mintMode").value;
-  const explode = document.getElementById("explodeCharsChk").checked;
+  const profileId =
+    overrideProfile ||
+    document.getElementById("cutProfileSelect")?.value ||
+    state.cutProfileId ||
+    "aesa-cut-v1-default";
   const pStart = document.getElementById("mintPStart").value.trim() || "1009";
   const searchCellBits = Number(document.getElementById("mintSearchL").value) || 7;
   const btn = document.getElementById("mintBtn");
@@ -931,16 +1202,16 @@ export async function handleMint(overrideText = null) {
     }
 
     const rawText = overrideText !== null ? overrideText : document.getElementById("mintText").value;
-    const charCount = rawText.length > 0 ? Array.from(rawText).length : 0;
 
-    // Explode chars: 1 molecule per grapheme. Server nest-rebases every 256 into a deeper χ base.
-    if (rawText.length > 0 && mode === "text" && explode) {
+    // Route all non-empty UTF-8 text mints through canonical `#userLand` CutProfile v1
+    // (zero silent truncation, lossless across token / grapheme / branching / linear-chi / line / atom).
+    if (rawText.length > 0 && mode === "text") {
       const res = await fetch("/api/mint-sequence", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           text: rawText,
-          chunkMode: "chars",
+          profile: profileId,
           timelineModulus: state.lensModulus.toString(),
           timelineResidue: state.lensResidue.toString(),
           baseSpecs: state.baseSpecs,
@@ -954,6 +1225,8 @@ export async function handleMint(overrideText = null) {
         return;
       }
       for (const m of data.mints) state.mints.unshift(m);
+      state.totalActiveMints = Math.max(state.totalActiveMints + data.mints.length, state.mints.length);
+      state.totalWorkspaceMints = Math.max(state.totalWorkspaceMints + data.mints.length, state.mints.length);
       if (data.dag) state.dagSummary = data.dag;
       const last = data.mints[data.mints.length - 1];
       if (last) {
@@ -970,54 +1243,9 @@ export async function handleMint(overrideText = null) {
       drawOverlay();
       const depths = new Set(data.mints.map((m) => (m.baseSpecs || []).length));
       const nestNote = depths.size > 1 ? ` across ${depths.size} nest depths` : "";
+      const shortProf = profileId.replace(/^aesa-cut-v1-/, "");
       showToast(
-        `Exploded ${data.mints.length} molecules |p, a⟩${nestNote} on ${formatLensLabel()}`,
-      );
-      return;
-    }
-
-    // Non-explode long text: phrase chunks (33–2400) or Layer-1 CID ingest (>2400).
-    if (rawText.length > 0 && mode === "text" && !explode && charCount > 32) {
-      if (charCount > 2400) {
-        const blob = new File([rawText], `text-${Date.now().toString(36)}.txt`, { type: "text/plain; charset=utf-8" });
-        await handleFileIngest(blob);
-        return;
-      }
-      const res = await fetch("/api/mint-sequence", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          text: rawText,
-          chunkMode: "words",
-          timelineModulus: state.lensModulus.toString(),
-          timelineResidue: state.lensResidue.toString(),
-          baseSpecs: state.baseSpecs,
-          pStart,
-          searchCellBits,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        errEl.textContent = data.error || "Sequence mint failed";
-        return;
-      }
-      for (const m of data.mints) state.mints.unshift(m);
-      if (data.dag) state.dagSummary = data.dag;
-      const last = data.mints[data.mints.length - 1];
-      if (last) {
-        document.getElementById("mintPStart").value = (BigInt(last.p) + 1n).toString();
-        state.selectedMintId = last.id;
-        await refreshGroove(last.p);
-        if (!document.getElementById("lockCameraChk").checked) {
-          centerCameraOnMint(last, false);
-        }
-      }
-      renderMintList();
-      renderInspector();
-      if (state.viewMode === "2d") fitViewportToMints(data.mints);
-      drawOverlay();
-      showToast(
-        `Chunked long text into ${data.mints.length} phrase molecules |p, a⟩ on ${formatLensLabel()}`,
+        `Cut [${shortProf}] → ${data.mints.length} molecule${data.mints.length === 1 ? "" : "s"} |p, a⟩${nestNote} on ${formatLensLabel()}`,
       );
       return;
     }
@@ -1190,7 +1418,8 @@ export async function handleOmniSubmit() {
       return;
     }
     document.getElementById("mintText").value = payload;
-    await handleMint(payload);
+    const omniProf = document.getElementById("omniProfileSelect")?.value || state.cutProfileId;
+    await handleMint(payload, omniProf);
     payEl.value = "";
   }
 }
@@ -1216,6 +1445,25 @@ export function applyPruferLens(modStr, resStr, color = "#f59e0b") {
     state.lensColor = color;
     document.getElementById("lensModulus").value = q.toString();
     document.getElementById("lensResidue").value = r.toString();
+    // Refresh the active frame's ProjectionPlan under the new Prüfer lens (portal counts/open-chi)
+    fetch("/api/frame", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        baseSpecs: state.baseSpecs,
+        timelineModulus: q.toString(),
+        timelineResidue: r.toString(),
+      }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((frame) => {
+        if (!frame) return;
+        if (frame.plan) state.projectionPlan = frame.plan;
+        if (Array.isArray(frame.portals)) state.planPortals = frame.portals;
+        renderPopulatedBasesAndResources();
+        drawOverlay();
+      })
+      .catch(() => {});
     renderMintList();
     renderInspector();
     drawOverlay();

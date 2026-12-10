@@ -32,16 +32,19 @@ import {
   buildGrooveState,
   buildInitialShowcase,
   buildPerturbationTilePacket,
-  describeContainerStack,
   findLocalMinibrotAtViewport,
   getLandmarkWakes,
   getPruferLensPresets,
   getTimelinePresets,
-  landPersistedMint,
   mintAndLandPlace,
   mintSequenceAndLand,
   toLandedMediaInfo,
 } from "./scene.ts";
+import { loadLazyFrame, loadMintRaysByCid } from "./frame-loader.ts";
+import {
+  DisposableLandingCache,
+  defaultCacheDirForStore,
+} from "./landing-cache.ts";
 import {
   type TimelineBall,
   ROOT_TIMELINE,
@@ -55,6 +58,7 @@ import {
   loadMediaManifest,
   storeMediaPayload,
 } from "../storage/index.ts";
+import { AesaNodeApi } from "../api/service.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const INDEX_PATH = join(__dirname, "index.html");
@@ -187,6 +191,9 @@ function parseTimelineBall(body: Record<string, unknown>): TimelineBall {
 
 const storeDir = parseStoreDir();
 const dagStore = new WitnessDagStore({ storeDir });
+const apiService = new AesaNodeApi(dagStore);
+/** Disposable sidecar landing & prefix-index cache beside `.aesa-store/` (never inside a CID). */
+const landingCache = new DisposableLandingCache(defaultCacheDirForStore(storeDir));
 
 /** Persist a freshly landed packet (or batch) into the Layer-1 DAG and cut a causal snapshot. */
 function persistLandedMints(
@@ -198,25 +205,27 @@ function persistLandedMints(
   const mintCids: string[] = [];
   const enriched: LandedMintPacket[] = [];
 
-  for (const pkt of packets) {
-    const wire = hexToBytes(pkt.wireHex);
-    const stored = dagStore.putMint(wire, {
-      label: pkt.label,
-      containerLabel: pkt.containerLabel,
-      presetId: pkt.presetId,
-      timelineModulus: pkt.timelineModulus,
-      timelineResidue: pkt.timelineResidue,
-      isVisit: isVisit || pkt.isVisit === true,
-      baseLabels: pkt.baseSpecs.map((b) => b.label),
-    });
-    mintCids.push(stored.cid);
-    enriched.push({ ...pkt, cid: stored.cid, isVisit: isVisit || pkt.isVisit === true });
-  }
+  const snap = dagStore.withIndexBatch(() => {
+    for (const pkt of packets) {
+      const wire = hexToBytes(pkt.wireHex);
+      const stored = dagStore.putMint(wire, {
+        label: pkt.label,
+        containerLabel: pkt.containerLabel,
+        presetId: pkt.presetId,
+        timelineModulus: pkt.timelineModulus,
+        timelineResidue: pkt.timelineResidue,
+        isVisit: isVisit || pkt.isVisit === true,
+        baseLabels: pkt.baseSpecs.map((b) => b.label),
+      });
+      mintCids.push(stored.cid);
+      enriched.push({ ...pkt, cid: stored.cid, isVisit: isVisit || pkt.isVisit === true });
+    }
 
-  const snap = dagStore.appendSnapshot({
-    trigger,
-    mintCIDs: mintCids,
-    ...(note !== undefined ? { note } : {}),
+    return dagStore.appendSnapshot({
+      trigger,
+      mintCIDs: mintCids,
+      ...(note !== undefined ? { note } : {}),
+    });
   });
 
   return { packets: enriched, snapshotCid: snap.cid };
@@ -230,25 +239,34 @@ function ensureDefaultWorkspaceSeeded(): void {
   }
 }
 
-/** Load all persisted mints reachable from the active workspace head, deterministically re-landed from v4 bytes. */
-function loadActiveWorkspaceInit() {
+/**
+ * Load ONLY the active root frame (`baseSpecs = []`) on boot — never ray-lands nested subtrees
+ * or ships heavy `rayPaths`/`localRayPaths` in bulk init.
+ */
+function loadActiveWorkspaceInit(opts: {
+  readonly baseSpecs?: readonly BasePairSpec[];
+  readonly timeline?: TimelineBall;
+  readonly maxPortals?: number;
+} = {}) {
   ensureDefaultWorkspaceSeeded();
   const presets = getTimelinePresets();
   const lensPresets = getPruferLensPresets();
   const wakes = getLandmarkWakes();
 
-  const storedMints = dagStore.collectReachableMints();
-  const mints: LandedMintPacket[] = storedMints.map((rec) => {
-    const meta = dagStore.getMintMeta(rec.cid);
-    return landPersistedMint(rec.wireBytes, {
-      cid: rec.cid,
-      ...meta,
-      resolveMediaManifest: (mCid) => loadMediaManifest(dagStore, mCid),
-    });
+  const lazy = loadLazyFrame(dagStore, {
+    activeBases: opts.baseSpecs ?? [],
+    timeline: opts.timeline ?? ROOT_TIMELINE,
+    ...(opts.maxPortals !== undefined ? { maxPortals: opts.maxPortals } : {}),
+    cache: landingCache,
   });
 
-  const anchorP = mints.length > 0 ? BigInt(mints[mints.length - 1]!.p) : 1009n;
-  const groove = buildGrooveState({ presetId: "root", p: anchorP, cellBits: 5 });
+  const anchorP = lazy.mints.length > 0 ? BigInt(lazy.mints[lazy.mints.length - 1]!.p) : 1009n;
+  const groove = buildGrooveState({
+    presetId: "root",
+    ...(lazy.activeBases.length > 0 ? { baseSpecs: lazy.activeBases } : {}),
+    p: anchorP,
+    cellBits: 5,
+  });
 
   return {
     serverVersion: "m8-v4",
@@ -256,7 +274,16 @@ function loadActiveWorkspaceInit() {
     lensPresets,
     wakes,
     groove,
-    mints,
+    mints: lazy.mints,
+    frame: lazy.frame,
+    plan: lazy.plan,
+    portals: lazy.portals,
+    containers: lazy.containers,
+    totalActiveMints: lazy.totalActiveMints,
+    activeOffset: lazy.activeOffset,
+    hasMoreActiveMints: lazy.hasMoreActiveMints,
+    totalWorkspaceMints: lazy.totalWorkspaceMints,
+    totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
     dag: dagStore.getSummary(),
   };
 }
@@ -340,6 +367,11 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/mint-sequence") {
       const body = await readJsonBody(req);
       const text = typeof body["text"] === "string" ? body["text"] : "";
+      const profileRaw = body["profile"];
+      const profile =
+        typeof profileRaw === "string" || (profileRaw && typeof profileRaw === "object")
+          ? (profileRaw as Parameters<typeof mintSequenceAndLand>[0]["profile"])
+          : undefined;
       const chunkModeRaw = body["chunkMode"];
       const chunkMode =
         chunkModeRaw === "chars" || chunkModeRaw === "words" || chunkModeRaw === "auto"
@@ -355,6 +387,7 @@ const server = createServer(async (req, res) => {
 
       const results = mintSequenceAndLand({
         text,
+        ...(profile !== undefined ? { profile } : {}),
         chunkMode,
         timeline,
         ...(presetId !== undefined ? { presetId } : {}),
@@ -597,6 +630,48 @@ const server = createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/api/dag/sync-pull") {
+      const body = await readJsonBody(req);
+      const peerUrl = typeof body["peerUrl"] === "string" ? body["peerUrl"].trim() : "";
+      if (!peerUrl) throw new Error("peerUrl is required (e.g. http://127.0.0.1:4180)");
+      const bearerToken =
+        typeof body["bearerToken"] === "string" && body["bearerToken"].trim()
+          ? body["bearerToken"].trim()
+          : undefined;
+      const note =
+        typeof body["note"] === "string" && body["note"].trim()
+          ? body["note"].trim()
+          : undefined;
+      const syncResult = await apiService.syncPullFromPeer(peerUrl, {
+        ...(bearerToken !== undefined ? { bearerToken } : {}),
+        ...(note !== undefined ? { note } : {}),
+      });
+      const baseSpecs = parseBaseSpecs(body["baseSpecs"]) ?? [];
+      const timeline = parseTimelineBall(body);
+      const frame = loadLazyFrame(dagStore, {
+        activeBases: baseSpecs,
+        timeline,
+        cache: landingCache,
+      });
+      sendJson(res, 200, {
+        sync: syncResult,
+        dag: dagStore.getSummary(),
+        frame: {
+          ...frame.frame,
+          plan: frame.plan,
+          portals: frame.portals,
+          mints: frame.mints,
+          containers: frame.containers,
+          totalActiveMints: frame.totalActiveMints,
+          activeOffset: frame.activeOffset,
+          hasMoreActiveMints: frame.hasMoreActiveMints,
+          totalWorkspaceMints: frame.totalWorkspaceMints,
+          totalWorkspaceWireBytes: frame.totalWorkspaceWireBytes,
+        },
+      });
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/api/local-minibrot") {
       const body = await readJsonBody(req);
       const centerRe = Number(body["centerRe"] ?? -0.5);
@@ -610,7 +685,55 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/frame") {
       const body = await readJsonBody(req);
       const baseSpecs = parseBaseSpecs(body["baseSpecs"]) ?? [];
-      sendJson(res, 200, describeContainerStack(baseSpecs));
+      const timeline = parseTimelineBall(body);
+      const maxPortalsRaw = body["maxPortals"];
+      const maxPortals =
+        typeof maxPortalsRaw === "number" && Number.isFinite(maxPortalsRaw)
+          ? maxPortalsRaw
+          : undefined;
+      const maxActiveRaw = body["maxActiveMints"];
+      const maxActiveMints =
+        typeof maxActiveRaw === "number" && Number.isFinite(maxActiveRaw)
+          ? maxActiveRaw
+          : undefined;
+      const offsetRaw = body["activeOffset"];
+      const activeOffset =
+        typeof offsetRaw === "number" && Number.isFinite(offsetRaw)
+          ? offsetRaw
+          : undefined;
+      const lazy = loadLazyFrame(dagStore, {
+        activeBases: baseSpecs,
+        timeline,
+        ...(maxPortals !== undefined ? { maxPortals } : {}),
+        ...(maxActiveMints !== undefined ? { maxActiveMints } : {}),
+        ...(activeOffset !== undefined ? { activeOffset } : {}),
+        cache: landingCache,
+      });
+      sendJson(res, 200, {
+        ...lazy.frame,
+        plan: lazy.plan,
+        portals: lazy.portals,
+        mints: lazy.mints,
+        containers: lazy.containers,
+        totalActiveMints: lazy.totalActiveMints,
+        activeOffset: lazy.activeOffset,
+        hasMoreActiveMints: lazy.hasMoreActiveMints,
+        totalWorkspaceMints: lazy.totalWorkspaceMints,
+        totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
+      });
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname.startsWith("/api/mint/") && url.pathname.endsWith("/rays")) {
+      const cid = decodeURIComponent(
+        url.pathname.slice("/api/mint/".length, -"/rays".length),
+      );
+      const traced = loadMintRaysByCid(dagStore, cid);
+      if (!traced) {
+        sendJson(res, 404, { error: "mint not found" });
+        return;
+      }
+      sendJson(res, 200, traced);
       return;
     }
 

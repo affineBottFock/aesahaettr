@@ -19,7 +19,15 @@
  *     only; stored CID blocks remain append-only and intact on disk.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   type Mint,
@@ -210,6 +218,11 @@ export class WitnessDagStore {
   private readonly identityPath: string | null;
   private readonly memBlocks = new Map<string, Uint8Array>();
   private index: HeadsIndexFile;
+  private readonly snapshotCidSet = new Set<string>();
+  private readonly mintCidSet = new Set<string>();
+  private readonly knownDiskBlocks = new Set<string>();
+  private batchDepth = 0;
+  private indexDirty = false;
   private author: AuthorKeyPair;
 
   constructor(
@@ -232,6 +245,8 @@ export class WitnessDagStore {
 
     this.author = opts.author ?? this.loadOrCreateIdentity(opts.algorithm ?? "ed25519");
     this.index = this.loadOrCreateIndex(defaultWs);
+    for (const cid of this.index.snapshotCids) this.snapshotCidSet.add(cid);
+    for (const cid of this.index.mintCids) this.mintCidSet.add(cid);
   }
 
   getAuthor(): AuthorKeyPair {
@@ -271,7 +286,7 @@ export class WitnessDagStore {
         publicKeyBase64: Buffer.from(fresh.publicKeyDer).toString("base64"),
         privateKeyBase64: Buffer.from(fresh.privateKeyDer).toString("base64"),
       };
-      writeFileSync(this.identityPath, JSON.stringify(file, null, 2) + "\n", "utf8");
+      this.atomicWriteFile(this.identityPath, JSON.stringify(file, null, 2) + "\n");
     }
     return fresh;
   }
@@ -300,20 +315,76 @@ export class WitnessDagStore {
     return fresh;
   }
 
-  private saveIndex(index: HeadsIndexFile = this.index): void {
-    if (!this.headsPath) return;
-    writeFileSync(this.headsPath, JSON.stringify(index, null, 2) + "\n", "utf8");
+  private atomicWriteFile(targetPath: string, data: string | Uint8Array): void {
+    const tmpPath = `${targetPath}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
+    try {
+      writeFileSync(tmpPath, data);
+      renameSync(tmpPath, targetPath);
+    } catch (err) {
+      try {
+        if (existsSync(tmpPath)) unlinkSync(tmpPath);
+      } catch {
+        // ignore cleanup errors
+      }
+      throw err;
+    }
   }
 
-  /** Write an immutable content-addressed block (idempotent — never overwrites differing bytes). */
+  /**
+   * Execute multiple store mutations (`putMint`, `registerExternalSnapshotCid`, `appendSnapshot`)
+   * and flush `heads.json` atomically **once** at the end of the outermost batch.
+   * Turns 1,500-mint writes from O(N^2) gigabytes of index rewrites into O(N) + 1 atomic rename.
+   */
+  withIndexBatch<T>(fn: () => T): T {
+    this.batchDepth++;
+    try {
+      return fn();
+    } finally {
+      this.batchDepth--;
+      if (this.batchDepth === 0 && this.indexDirty) {
+        this.indexDirty = false;
+        this.saveIndex(this.index, true);
+      }
+    }
+  }
+
+  private saveIndex(index: HeadsIndexFile = this.index, force = false): void {
+    if (!this.headsPath) return;
+    if (!force && this.batchDepth > 0) {
+      this.indexDirty = true;
+      return;
+    }
+    this.atomicWriteFile(this.headsPath, JSON.stringify(index, null, 2) + "\n");
+  }
+
+  private blockPathFor(cid: string): string {
+    return join(this.blocksDir!, `${cid}.bin`);
+  }
+
+  private addSnapshotCid(cid: string): boolean {
+    if (this.snapshotCidSet.has(cid)) return false;
+    this.snapshotCidSet.add(cid);
+    this.index.snapshotCids.push(cid);
+    return true;
+  }
+
+  private addMintCid(cid: string): boolean {
+    if (this.mintCidSet.has(cid)) return false;
+    this.mintCidSet.add(cid);
+    this.index.mintCids.push(cid);
+    return true;
+  }
+
+  /** Write an immutable content-addressed block (idempotent + crash-safe atomic rename). */
   putRawBlock(cid: string, bytes: Uint8Array): void {
     if (!isValidCidV1(cid)) throw new Error(`Invalid CIDv1: ${cid}`);
     this.memBlocks.set(cid, new Uint8Array(bytes));
-    if (this.blocksDir) {
-      const filePath = join(this.blocksDir, `${cid}.bin`);
+    if (this.blocksDir && !this.knownDiskBlocks.has(cid)) {
+      const filePath = this.blockPathFor(cid);
       if (!existsSync(filePath)) {
-        writeFileSync(filePath, bytes);
+        this.atomicWriteFile(filePath, bytes);
       }
+      this.knownDiskBlocks.add(cid);
     }
   }
 
@@ -322,10 +393,11 @@ export class WitnessDagStore {
     const cached = this.memBlocks.get(cid);
     if (cached) return new Uint8Array(cached);
     if (this.blocksDir) {
-      const filePath = join(this.blocksDir, `${cid}.bin`);
+      const filePath = this.blockPathFor(cid);
       if (existsSync(filePath)) {
         const bytes = new Uint8Array(readFileSync(filePath));
         this.memBlocks.set(cid, bytes);
+        this.knownDiskBlocks.add(cid);
         return new Uint8Array(bytes);
       }
     }
@@ -333,8 +405,12 @@ export class WitnessDagStore {
   }
 
   hasBlock(cid: string): boolean {
-    if (this.memBlocks.has(cid)) return true;
-    return this.blocksDir ? existsSync(join(this.blocksDir, `${cid}.bin`)) : false;
+    if (this.memBlocks.has(cid) || this.knownDiskBlocks.has(cid)) return true;
+    if (this.blocksDir && existsSync(this.blockPathFor(cid))) {
+      this.knownDiskBlocks.add(cid);
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -355,14 +431,26 @@ export class WitnessDagStore {
     const cid = computeCidV1(wireBytes, CODEC_RAW);
     this.putRawBlock(cid, wireBytes);
 
-    if (!this.index.mintCids.includes(cid)) {
-      this.index.mintCids.push(cid);
-    }
+    const added = this.addMintCid(cid);
     if (meta) {
       this.index.mintMeta[cid] = { ...this.index.mintMeta[cid], ...meta };
     }
-    this.saveIndex();
+    if (added || meta) {
+      this.saveIndex();
+    }
     return { cid, wireBytes, mint };
+  }
+
+  /**
+   * Persist a batch of raw `core/record` v4 `Mint` molecules with a single atomic `heads.json` flush.
+   */
+  putMintBatch(
+    items: readonly {
+      readonly mintOrWire: Mint | Uint8Array;
+      readonly meta?: HeadsIndexFile["mintMeta"][string];
+    }[],
+  ): StoredMintRecord[] {
+    return this.withIndexBatch(() => items.map((item) => this.putMint(item.mintOrWire, item.meta)));
   }
 
   getMint(cid: string): StoredMintRecord | null {
@@ -457,9 +545,7 @@ export class WitnessDagStore {
     const { cid, bytes, snapshot } = buildSignedSnapshot(body, signer);
 
     this.putRawBlock(cid, bytes);
-    if (!this.index.snapshotCids.includes(cid)) {
-      this.index.snapshotCids.push(cid);
-    }
+    this.addSnapshotCid(cid);
     this.index.heads[workspace] = cid;
     this.saveIndex();
 
@@ -488,36 +574,36 @@ export class WitnessDagStore {
       throw new Error(`Invalid witness signature on peer snapshot ${peerCid}`);
     }
 
-    // Verify and store all referenced raw mint blocks first (re-checking core/ grooves!)
-    for (const mCid of peerSnap.mintCIDs) {
-      if (this.hasBlock(mCid)) continue;
-      const raw = params.mintBlocks[mCid];
-      if (!raw) throw new Error(`Missing raw mint block ${mCid} in peer bundle`);
-      const actualCid = computeCidV1(raw, CODEC_RAW);
-      if (actualCid !== mCid) {
-        throw new Error(`CID mismatch for peer mint block: expected ${mCid}, got ${actualCid}`);
+    return this.withIndexBatch(() => {
+      // Verify and store all referenced raw mint blocks first (re-checking core/ grooves!)
+      for (const mCid of peerSnap.mintCIDs) {
+        if (this.hasBlock(mCid)) continue;
+        const raw = params.mintBlocks[mCid];
+        if (!raw) throw new Error(`Missing raw mint block ${mCid} in peer bundle`);
+        const actualCid = computeCidV1(raw, CODEC_RAW);
+        if (actualCid !== mCid) {
+          throw new Error(`CID mismatch for peer mint block: expected ${mCid}, got ${actualCid}`);
+        }
+        this.putMint(raw);
       }
-      this.putMint(raw);
-    }
 
-    this.putRawBlock(peerCid, params.snapshotBytes);
-    if (!this.index.snapshotCids.includes(peerCid)) {
-      this.index.snapshotCids.push(peerCid);
-    }
+      this.putRawBlock(peerCid, params.snapshotBytes);
+      this.addSnapshotCid(peerCid);
 
-    const localAbsorbSnapshot = this.appendSnapshot({
-      trigger: "witness-absorb",
-      mintCIDs: [],
-      extraPrevCIDs: [peerCid],
-      ...(params.workspace !== undefined ? { workspace: params.workspace } : {}),
-      note: params.note ?? `Witnessed peer snapshot ${peerCid.slice(0, 18)}…`,
+      const localAbsorbSnapshot = this.appendSnapshot({
+        trigger: "witness-absorb",
+        mintCIDs: [],
+        extraPrevCIDs: [peerCid],
+        ...(params.workspace !== undefined ? { workspace: params.workspace } : {}),
+        note: params.note ?? `Witnessed peer snapshot ${peerCid.slice(0, 18)}…`,
+      });
+
+      return {
+        peerCid,
+        peerSigValid: sigCheck.valid,
+        localAbsorbSnapshot,
+      };
     });
-
-    return {
-      peerCid,
-      peerSigValid: sigCheck.valid,
-      localAbsorbSnapshot,
-    };
   }
 
   /**
@@ -579,8 +665,7 @@ export class WitnessDagStore {
   /** Register an already-stored external snapshot CID in the local index (for bundle import & equivocation checks). */
   registerExternalSnapshotCid(cid: string): void {
     if (!this.hasBlock(cid)) throw new Error(`Cannot register missing snapshot block ${cid}`);
-    if (!this.index.snapshotCids.includes(cid)) {
-      this.index.snapshotCids.push(cid);
+    if (this.addSnapshotCid(cid)) {
       this.saveIndex();
     }
   }

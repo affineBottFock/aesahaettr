@@ -6,7 +6,7 @@ Layer 0 (`mvp-0/core/`) defines **objective spacetime states** $|p, a\rangle$ us
 
 ---
 
-## 1. Space: Exact Addresses on the Mandelbrot Set $M$
+## 1. Space: Exact Addresses on the Mandelbrot Set M
 
 Under the quadratic family $f_c(z) = z^2 + c$, external rays at rational angles $\theta \in [0, 1)$ under angle doubling $\theta \mapsto 2\theta \pmod 1$ partition $M$ combinatorially:
 
@@ -21,7 +21,7 @@ Under the quadratic family $f_c(z) = z^2 + c$, external rays at rational angles 
 
 ---
 
-## 2. Time & Coupling: Canonical Profinite Splitting $\widehat{\mathbb{Z}} \cong \mathbb{Z}_2 \times \widehat{\mathbb{Z}}_{\text{odd}}$
+## 2. Time & Coupling: Canonical Profinite Splitting
 
 Rather than using `prev` hash-pointers or a global block height, Æsahættr uses the **prime numbers $\mathbb{P}$ directly** as an eternal, observer-independent arithmetic axis (`#0Timeline`), verified locally in pure `bigint` via deterministic 12-base Miller–Rabin (exact for $p < 3.317 \times 10^{24}$) combined with a strong Lucas test (**strengthened Baillie–PSW**).
 
@@ -29,18 +29,18 @@ The profinite integers split canonically into two algebraically orthogonal facto
 
 $$\widehat{\mathbb{Z}} \;\cong\; \underbrace{\mathbb{Z}_2}_{\text{spatial groove }\Phi_L(p)} \;\times\; \underbrace{\widehat{\mathbb{Z}}_{\text{odd}}}_{\text{Prüfer temporal lenses } U(r, Q)}$$
 
-### 2.1 The $\mathbb{Z}_2$ Spatial Groove (`PHI_VERSION = 2`, `bitrev-dyadic`)
+### 2.1 The 2-Adic Spatial Groove (`PHI_VERSION = 2`, `bitrev-dyadic`)
 Every prime $p \ge 2$ opens a deterministic dyadic spatial cell of width $2^{-L}$ on $S^1$:
 - Genesis tick: $p = 2 \mapsto \Phi_L(2) = 0$.
 - Odd prime $p \ge 3$: $\Phi_L(p) = \mathrm{rev}_L\!\left(\frac{p - 1}{2}\right) \in \{0, \dots, 2^L - 1\}$.
-- **Protocol-pinned width (0 wire bytes):** $L(p) = \operatorname{clamp}(\lfloor \operatorname{bitLength}(p) / 4 \rfloor,\; 4,\; 12)$. Because $L(p)$ is derived strictly from $p$ rather than sent by the mint author, senders cannot spoof or inflate their lightcone cell.
+- **Protocol-pinned width (0 wire bytes):** $L(p) = \mathrm{clamp}(\lfloor \mathrm{bitLength}(p) / 4 \rfloor,\; 4,\; 12)$. Because $L(p)$ is derived strictly from $p$ rather than sent by the mint author, senders cannot spoof or inflate their lightcone cell.
 
-### 2.2 The $\widehat{\mathbb{Z}}_{\text{odd}}$ Prüfer Temporal Topology (`core/time/prufer.ts`)
+### 2.2 The Odd-Profinite Prüfer Temporal Topology (`core/time/prufer.ts`)
 A temporal lens is a clopen ball:
 $$U(r, Q) = \{p \in \mathbb{P} : p \equiv r \pmod Q\}, \qquad Q \ge 1 \text{ odd},\; \gcd(r, Q) = 1$$
 - **Root `#0Timeline`:** $U(0, 1)$ (all primes).
 - **Strictly disjoint forks:** Distinct residues $r_1 \not\equiv r_2 \pmod q$ for the same odd prime $q$ share **zero** primes.
-- **Synchronous meeting channels:** Coprime lenses $U(r_A, Q_A)$ and $U(r_B, Q_B)$ intersect infinitely often (by CRT + Dirichlet) at $U(r_{AB}, \operatorname{lcm}(Q_A, Q_B))$.
+- **Synchronous meeting channels:** Coprime lenses $U(r_A, Q_A)$ and $U(r_B, Q_B)$ intersect infinitely often (by CRT + Dirichlet) at $U(r_{AB}, \mathrm{lcm}(Q_A, Q_B))$.
 - **Hierarchy & natural dilation:** Divisibility $Q_1 \mid Q_2$ nests timelines hierarchically and dilates local tick density by $1/\varphi(Q)$.
 - **CRT space–time orthogonality:** Because $\gcd(Q, 2^{L+1}) = 1$ for every odd $Q$, any temporal lens $U(r, Q)$ and any spatial groove cell $\Phi_L(p)$ combine into a unique arithmetic progression modulo $Q \cdot 2^{L+1}$ (`findEraNear`).
 

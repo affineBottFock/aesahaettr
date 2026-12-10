@@ -6,10 +6,11 @@
  *       GET  /v1/health             — node status, core version, store summary
  *       POST /v1/mint               — mint text / raw bytes / Lavaurs center into DAG + cut snapshot
  *       POST /v1/verify             — verify standalone v4 wire bytes (hex/base64) + optional Prüfer lens
- *       GET  /v1/query              — query persisted mints filtered by Prüfer lens ⟨Q, r|, base depth/label, text, or kind
- *       GET  /v1/spectrum           — current wave header (`SpectralDigest`) + optional cosine comparison
- *       GET  /v1/snapshots          — list causal witness snapshots (`prevCIDs`, `mintCIDs`, `spectrum`, `witnessSig`)
- *       GET  /v1/export             — export portable self-verifying `aesa-dag-bundle-v1`
+ *       GET  /v1/query              — query persisted mints (cursor, limit, max bytes, max depth)
+ *       GET  /v1/spectrum           — current wave header + optional peer digest (`pullBodies`)
+ *       GET  /v1/snapshots          — paged causal witness snapshots
+ *       GET  /v1/export             — paged `aesa-dag-page-v1` (cursor, since); sync reassembles a bundle
+ *       GET  /v1/frame              — projection plan for the active frame (no mint text, no author key)
  *       POST /v1/import             — import & verify a full `aesa-dag-bundle-v1` (with causal pinning + equivocation check!)
  *       POST /v1/sync/pull          — pull & causally witness a remote Æsahættr peer's head snapshot over HTTP!
  *       GET  /v1/equivocations      — list any cryptographically proven offline history forks
@@ -31,9 +32,11 @@ import { bytesFromWord, rationalToString } from "../core/codec/index.ts";
 import {
   type Mint,
   type TimelineBall,
+  RELATIVE_MINT_TAG,
   ROOT_TIMELINE,
   createMint,
   deserializeMint,
+  deserializeRelativeMint,
   serializeMint,
   serializeRelativeMint,
   verifyMintGroove,
@@ -52,15 +55,39 @@ import {
   CODEC_DAG_JSON,
   CODEC_RAW,
   type EquivocationProof,
+  type MediaManifest,
   type SpectralDigest,
   WitnessDagStore,
   computeCidV1,
   decodeMediaLeafPointer,
   isEmptyVisitMint,
+  loadMediaContent,
   loadMediaManifest,
   spectralSimilarity,
   verifyWitnessSnapshotSignature,
 } from "../storage/index.ts";
+import { clampLimit, clampMaxBytes, pageByCursor } from "../session/bounds.ts";
+import { DEFAULT_GATEKEEPER, gatekeeperAllowsEgress } from "../session/gatekeeper.ts";
+import {
+  type FrameStep,
+  type ProjectionLens,
+  clampMaxPortals,
+  projectFrame,
+} from "../session/projection.ts";
+import {
+  BUILTIN_CUT_PROFILES,
+  type CutProfileV1,
+  computeCutProfileCid,
+  cutPayload,
+  materializeMediaCut,
+} from "../userland/cut.ts";
+import {
+  type SealKeyMaterial,
+  decodeVaultKey,
+  isEncryptedPayload,
+  openPayloadText,
+  sealPayload,
+} from "../userland/crypto.ts";
 
 export const API_VERSION = "v1" as const;
 
@@ -70,6 +97,67 @@ export type ApiBaseSpec = {
   readonly label?: string;
 };
 
+/** Content-Type for `0x84` anchor-relative binary stream on `#v1` (`GET /v1/export?format=0x84`). */
+export const RELATIVE_STREAM_CONTENT_TYPE = "application/vnd.aesa.relative-mint-stream" as const;
+
+export type RelativeMintStreamResult = {
+  readonly bytes: Uint8Array;
+  readonly headCid: string | null;
+  readonly workspace: string;
+  readonly anchorBases: readonly ApiBaseSpec[];
+  readonly count: number;
+  readonly totalInFrame: number;
+  readonly nextCursor: string | null;
+};
+
+/** Encode an unsigned base-128 LEB128 varint (standard framing length prefix for `0x84` stream). */
+function encodeVarUint(n: number): Uint8Array {
+  const out: number[] = [];
+  let v = n >>> 0;
+  while (v >= 0x80) {
+    out.push((v & 0x7f) | 0x80);
+    v >>>= 7;
+  }
+  out.push(v);
+  return new Uint8Array(out);
+}
+
+/**
+ * Decode a length-prefixed `0x84` relative-mint binary stream produced by `exportRelativeStream()`
+ * against the known `anchorBases`. Returns full canonical v4 `Mint` objects!
+ */
+export function decodeRelativeMintStream(
+  buf: Uint8Array,
+  anchorBases: readonly Alphabet[],
+): { readonly mints: readonly Mint[]; readonly frames: readonly Uint8Array[] } {
+  const mints: Mint[] = [];
+  const frames: Uint8Array[] = [];
+  let offset = 0;
+  while (offset < buf.length) {
+    let frameLen = 0;
+    let shift = 0;
+    while (true) {
+      if (offset >= buf.length) throw new Error("Truncated varuint frame length in 0x84 stream");
+      const b = buf[offset++]!;
+      frameLen |= (b & 0x7f) << shift;
+      if ((b & 0x80) === 0) break;
+      shift += 7;
+      if (shift > 28) throw new Error("Frame length overflow in 0x84 stream");
+    }
+    if (offset + frameLen > buf.length) {
+      throw new Error(`Truncated 0x84 frame: need ${frameLen} bytes, have ${buf.length - offset}`);
+    }
+    const frame = buf.subarray(offset, offset + frameLen);
+    offset += frameLen;
+    if (frame.length === 0 || frame[0] !== RELATIVE_MINT_TAG) {
+      throw new Error(`Expected RELATIVE_MINT_TAG 0x84, got 0x${(frame[0] ?? 0).toString(16)}`);
+    }
+    frames.push(frame);
+    mints.push(deserializeRelativeMint(frame, anchorBases));
+  }
+  return { mints, frames };
+}
+
 export type ApiMintSummary = {
   readonly cid: string;
   readonly p: string;
@@ -77,6 +165,7 @@ export type ApiMintSummary = {
   readonly depth: number;
   readonly bases: readonly ApiBaseSpec[];
   readonly decodedUtf8: string | null;
+  readonly encrypted: boolean;
   readonly isVisit: boolean;
   readonly mediaManifestCid: string | null;
   readonly wireBytes: number;
@@ -96,18 +185,60 @@ export type DagBundleV1 = {
   readonly workspace: string;
   readonly snapshots: Readonly<Record<string, string>>;
   readonly mints: Readonly<Record<string, string>>;
+  /** Optional Layer-1 content-addressed media blocks (`MediaManifest` dag-json + `CODEC_RAW` chunks). */
+  readonly media?: Readonly<Record<string, string>>;
+};
+
+export type DagPageV1 = {
+  readonly version: 1;
+  readonly format: "aesa-dag-page-v1";
+  readonly headCid: string | null;
+  readonly workspace: string;
+  readonly since: string | null;
+  readonly totalBlocks: number;
+  readonly cursor: string | null;
+  readonly nextCursor: string | null;
+  readonly snapshots: Readonly<Record<string, string>>;
+  readonly mints: Readonly<Record<string, string>>;
+  readonly media?: Readonly<Record<string, string>>;
+};
+
+type ExportBlock = {
+  readonly kind: "snapshot" | "mint" | "media";
+  readonly cid: string;
+  readonly b64: string;
 };
 
 export type ImportBundleResult = {
   readonly importedSnapshots: number;
   readonly importedMints: number;
+  readonly importedMediaBlocks: number;
   readonly headCid: string | null;
   readonly witnessSnapshotCid: string | null;
   readonly equivocations: readonly EquivocationProof[];
 };
 
+export type AesaApiServerOptions = {
+  /** Optional Bearer token protecting mutating & private endpoints (GET /v1/health stays public). */
+  readonly bearerToken?: string;
+  /** Optional CORS `Access-Control-Allow-Origin` header value (e.g. `"*"` or `"https://app.example.com"`). */
+  readonly corsOrigin?: string;
+};
+
 function bytesToHex(b: Uint8Array): string {
   return Buffer.from(b).toString("hex");
+}
+
+function spectraEqual(a: SpectralDigest, b: SpectralDigest): boolean {
+  return (
+    a.version === b.version &&
+    a.bins === b.bins &&
+    a.mintCount === b.mintCount &&
+    a.emptyVisitFraction === b.emptyVisitFraction &&
+    a.power.length === b.power.length &&
+    a.power.every((value, i) => value === b.power[i]) &&
+    a.depthProfile.every((value, i) => value === b.depthProfile[i])
+  );
 }
 
 function decodeWireBytes(input: { readonly wireHex?: string; readonly wireBase64?: string }): Uint8Array {
@@ -129,12 +260,57 @@ function parseBases(specs?: readonly ApiBaseSpec[]): Alphabet[] {
   return specs.map((s) => alphabetFromRootPair(s.B0, s.B1));
 }
 
+function parseOptionalNonNegInt(raw: string | null, name: string): number | undefined {
+  if (raw === null) return undefined;
+  if (!/^\d+$/.test(raw.trim())) throw new Error(`Invalid integer parameter "${name}"`);
+  return Number(raw.trim());
+}
+
+function parseFrameBases(raw: unknown): FrameStep[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw new Error("bases must be an array");
+  return raw.map((item) => {
+    if (!item || typeof item !== "object") throw new Error("Invalid base spec");
+    const rec = item as Record<string, unknown>;
+    if (typeof rec["B0"] !== "string" || typeof rec["B1"] !== "string") {
+      throw new Error("Base spec requires string B0 and B1");
+    }
+    const alpha = alphabetFromRootPair(rec["B0"], rec["B1"]);
+    const label = typeof rec["label"] === "string" && rec["label"].length > 0 ? rec["label"] : undefined;
+    return { B0: alpha.B0, B1: alpha.B1, ...(label ? { label } : {}) };
+  });
+}
+
 function parseTimeline(modulusRaw?: string | number | bigint, residueRaw?: string | number | bigint): TimelineBall {
-  if (modulusRaw === undefined || modulusRaw === "" || modulusRaw === null) return ROOT_TIMELINE;
+  if (modulusRaw === undefined || modulusRaw === "" || modulusRaw === null) {
+    if (residueRaw !== undefined && residueRaw !== "" && residueRaw !== null) {
+      throw new Error("residue requires modulus");
+    }
+    return ROOT_TIMELINE;
+  }
   const q = BigInt(modulusRaw);
   if (q <= 1n) return ROOT_TIMELINE;
   const r = residueRaw === undefined || residueRaw === "" ? 1n : BigInt(residueRaw);
   return createTimelineBall(q, r);
+}
+
+function resolveSealKeyMaterial(params?: {
+  readonly encryptKey?: string | Uint8Array;
+  readonly passphrase?: string;
+}): SealKeyMaterial | null {
+  if (!params) return null;
+  if (params.encryptKey !== undefined && params.encryptKey !== "") {
+    return {
+      key:
+        params.encryptKey instanceof Uint8Array
+          ? params.encryptKey
+          : decodeVaultKey(params.encryptKey),
+    };
+  }
+  if (params.passphrase !== undefined && params.passphrase !== "") {
+    return { passphrase: params.passphrase };
+  }
+  return null;
 }
 
 /** Build a deterministic machine-readable summary for any stored `Mint`. */
@@ -143,6 +319,7 @@ export function summarizeStoredMint(
   cid: string,
   mint: Mint,
   wireBytes: Uint8Array,
+  decryptMaterial?: SealKeyMaterial | null,
 ): ApiMintSummary {
   const verify = verifyMintGroove(mint);
   const exact = resolveExactMicro(verify.cell, mint.place);
@@ -151,12 +328,22 @@ export function summarizeStoredMint(
 
   let decodedUtf8: string | null = null;
   let mediaManifestCid: string | null = null;
+  let encrypted = false;
   if (mint.place.kind !== "center") {
     try {
       const raw = bytesFromWord(mint.place.modelWord);
       const ptr = decodeMediaLeafPointer(raw);
       if (ptr) {
         mediaManifestCid = ptr.manifestCid;
+      } else if (isEncryptedPayload(raw)) {
+        encrypted = true;
+        if (decryptMaterial) {
+          try {
+            decodedUtf8 = openPayloadText(raw, decryptMaterial);
+          } catch {
+            decodedUtf8 = null;
+          }
+        }
       } else {
         decodedUtf8 = new TextDecoder().decode(raw);
       }
@@ -176,6 +363,7 @@ export function summarizeStoredMint(
       ...(meta?.baseLabels?.[i] !== undefined ? { label: meta.baseLabels[i]! } : {}),
     })),
     decodedUtf8,
+    encrypted,
     isVisit: isEmptyVisitMint(mint),
     mediaManifestCid,
     wireBytes: wireBytes.length,
@@ -226,6 +414,10 @@ export class AesaNodeApi {
     readonly searchCellBits?: number;
     readonly note?: string;
     readonly workspace?: string;
+    /** Optional `#userLand` AES-256-GCM symmetric key (32 bytes / hex / base64url) to seal leaf bytes. */
+    readonly encryptKey?: string | Uint8Array;
+    /** Optional `#userLand` passphrase (scrypt + AES-256-GCM) to seal leaf bytes. */
+    readonly passphrase?: string;
   }): {
     readonly mint: ApiMintSummary;
     readonly snapshotCid: string;
@@ -237,6 +429,7 @@ export class AesaNodeApi {
     const pStart = params.pStart !== undefined ? BigInt(params.pStart) : 1009n;
     const minL = defaultCellBits(pStart < 2n ? 2n : pStart);
     const cellBits = Math.max(minL, params.searchCellBits ?? minL);
+    const sealMat = resolveSealKeyMaterial(params);
 
     let place: Address;
     let label: string;
@@ -250,14 +443,20 @@ export class AesaNodeApi {
           : addressFromModelWord("center", baseCenter.modelWord, bases);
       label = `Center p=${period}#${idx}`;
     } else if (mode === "bytes") {
-      const raw = new Uint8Array(Buffer.from(params.bytesBase64 ?? "", "base64"));
+      const plain = new Uint8Array(Buffer.from(params.bytesBase64 ?? "", "base64"));
+      const raw = sealMat ? sealPayload(plain, sealMat) : plain;
       place = bases.length === 0 ? modelLeafFromBytes(raw) : tunedLeafFromBytes(raw, bases);
-      label = `[${raw.length}B]`;
+      label = sealMat ? `🔒 [${raw.length}B]` : `[${raw.length}B]`;
     } else {
       const text = params.text ?? "";
-      const raw = new TextEncoder().encode(text);
+      const plain = new TextEncoder().encode(text);
+      const raw = sealMat ? sealPayload(plain, sealMat) : plain;
       place = bases.length === 0 ? modelLeafFromBytes(raw) : tunedLeafFromBytes(raw, bases);
-      label = text.length === 0 ? "∅ (visit)" : `"${text}"`;
+      label = sealMat
+        ? `🔒 [${raw.length}B]`
+        : text.length === 0
+          ? "∅ (visit)"
+          : `"${text}"`;
     }
 
     const era = findEraNear(place, pStart < 2n ? 2n : pStart, { cellBits, timeline });
@@ -295,12 +494,180 @@ export class AesaNodeApi {
     };
   }
 
+  /** List built-in `#userLand` `CutProfile` v1 presets along with their deterministic `cutProfileCid`. */
+  cutProfiles() {
+    return Object.values(BUILTIN_CUT_PROFILES).map((profile) => ({
+      profile,
+      profileCid: computeCutProfileCid(profile),
+    }));
+  }
+
+  /**
+   * Cut a payload via `#userLand` `CutProfile` v1, mint every resulting piece with strictly
+   * increasing prime ticks `p` on the chosen Prüfer lens `⟨Q, r|`, persist all lossless bytes
+   * to the DAG, and append one signed `mint-close` snapshot referencing the batch.
+   *
+   * Zero silent truncation: all pieces (or the 36-byte Layer-1 `MediaManifest` pointer leaf)
+   * are minted and returned.
+   */
+  mintCut(params: {
+    readonly text?: string;
+    readonly bytesBase64?: string;
+    readonly profile?: CutProfileV1 | string;
+    readonly bases?: readonly ApiBaseSpec[];
+    readonly modulus?: string | number | bigint;
+    readonly residue?: string | number | bigint;
+    readonly pStart?: string | number | bigint;
+    readonly searchCellBits?: number;
+    readonly note?: string;
+    readonly workspace?: string;
+    readonly mimeType?: string;
+    readonly filename?: string;
+    /** Optional `#userLand` AES-256-GCM symmetric key (32 bytes / hex / base64url) to seal each piece/media blob. */
+    readonly encryptKey?: string | Uint8Array;
+    /** Optional `#userLand` passphrase (scrypt + AES-256-GCM) to seal each piece/media blob. */
+    readonly passphrase?: string;
+  }): {
+    readonly profileId: string;
+    readonly profileCid: string;
+    readonly kind: "mints" | "media";
+    readonly manifestCid: string | null;
+    readonly mints: readonly ApiMintSummary[];
+    readonly snapshotCid: string;
+    readonly timeline: string;
+  } {
+    const sealMat = resolveSealKeyMaterial(params);
+    const payload: string | Uint8Array =
+      params.bytesBase64 !== undefined
+        ? new Uint8Array(Buffer.from(params.bytesBase64, "base64"))
+        : (params.text ?? "");
+    const anchorBases = (params.bases ?? []).map((b) => ({
+      B0: b.B0,
+      B1: b.B1,
+      ...(b.label !== undefined ? { label: b.label } : {}),
+    }));
+    const plan = cutPayload({
+      payload,
+      ...(params.profile !== undefined ? { profile: params.profile } : {}),
+      anchorBases,
+    });
+
+    const timeline = parseTimeline(params.modulus, params.residue);
+    let cursor = params.pStart !== undefined ? BigInt(params.pStart) : 1009n;
+    if (cursor < 2n) cursor = 2n;
+
+    let manifestCid: string | null = null;
+    const pieces =
+      plan.kind === "media"
+        ? (() => {
+            const mediaPlan = sealMat
+              ? {
+                  ...plan,
+                  bytes: sealPayload(plan.bytes, sealMat),
+                }
+              : plan;
+            const mat = materializeMediaCut({
+              store: this.store,
+              plan: mediaPlan,
+              ...(params.mimeType !== undefined
+                ? { mimeType: sealMat ? "application/vnd.aesa.encrypted+octet-stream" : params.mimeType }
+                : sealMat
+                  ? { mimeType: "application/vnd.aesa.encrypted+octet-stream" }
+                  : {}),
+              ...(params.filename !== undefined ? { filename: params.filename } : {}),
+            });
+            manifestCid = mat.manifestCid;
+            return [mat.piece];
+          })()
+        : sealMat
+          ? plan.pieces.map((piece) => {
+              const sealedBytes = sealPayload(piece.leafBytes, sealMat);
+              const pieceBases = piece.baseSteps.map((s) => alphabetFromRootPair(s.B0, s.B1));
+              const address =
+                pieceBases.length === 0
+                  ? modelLeafFromBytes(sealedBytes)
+                  : tunedLeafFromBytes(sealedBytes, pieceBases);
+              return {
+                ...piece,
+                leafBytes: sealedBytes,
+                text: null,
+                address,
+              };
+            })
+          : plan.pieces;
+
+    const storedMints: ApiMintSummary[] = [];
+    const mintCIDs: string[] = [];
+
+    const snap = this.store.withIndexBatch(() => {
+      for (const piece of pieces) {
+        const minL = defaultCellBits(cursor);
+        const cellBits = Math.max(minL, params.searchCellBits ?? minL);
+        const era = findEraNear(piece.address, cursor, { cellBits, timeline });
+        if (!era) {
+          throw new Error(
+            `No matching prime era found from p=${cursor} on ${formatTimelineBall(timeline)}`,
+          );
+        }
+        const m = createMint({ p: era.cell.p, place: piece.address });
+        const wire = serializeMint(m);
+        const containerLabel =
+          piece.baseSteps.length === 0
+            ? "Root M"
+            : piece.baseSteps.map((b) => b.label ?? `P${b.B0.length}`).join(" → ");
+        const label =
+          manifestCid !== null
+            ? `${sealMat ? "🔒 " : ""}Media ${params.filename ?? manifestCid.slice(0, 14)}`
+            : sealMat
+              ? `🔒 [${piece.leafBytes.length}B]`
+              : piece.text !== null
+                ? piece.text.length === 0
+                  ? "∅ (visit)"
+                  : `"${piece.text}"`
+                : `[${piece.leafBytes.length}B]`;
+
+        const stored = this.store.putMint(wire, {
+          label,
+          containerLabel,
+          timelineModulus: timeline.modulus.toString(),
+          timelineResidue: timeline.residue.toString(),
+          isVisit: isEmptyVisitMint(m),
+          baseLabels: piece.baseSteps.map((b) => b.label),
+        });
+        mintCIDs.push(stored.cid);
+        storedMints.push(summarizeStoredMint(this.store, stored.cid, stored.mint, stored.wireBytes));
+        cursor = era.cell.p + 1n;
+      }
+
+      return this.store.appendSnapshot({
+        trigger: "mint-close",
+        mintCIDs,
+        ...(params.workspace !== undefined ? { workspace: params.workspace } : {}),
+        note:
+          params.note ??
+          `CutProfile ${plan.profile.id} (${plan.profileCid.slice(0, 14)}…, ${storedMints.length} mints)`,
+      });
+    });
+
+    return {
+      profileId: plan.profile.id,
+      profileCid: plan.profileCid,
+      kind: plan.kind,
+      manifestCid,
+      mints: storedMints,
+      snapshotCid: snap.cid,
+      timeline: formatTimelineBall(timeline),
+    };
+  }
+
   /** Verify standalone raw v4 wire bytes (with optional Prüfer lens check and media-manifest lookup). */
   verify(params: {
     readonly wireHex?: string;
     readonly wireBase64?: string;
     readonly modulus?: string | number | bigint;
     readonly residue?: string | number | bigint;
+    readonly decryptKey?: string | Uint8Array;
+    readonly passphrase?: string;
   }): {
     readonly valid: boolean;
     readonly cid: string | null;
@@ -310,11 +677,16 @@ export class AesaNodeApi {
     readonly p: string | null;
     readonly matchedDepth: number | null;
     readonly decodedUtf8: string | null;
+    readonly encrypted: boolean;
     readonly mediaManifestCid: string | null;
     readonly mediaPresentLocally: boolean;
     readonly error?: string;
   } {
     const timeline = parseTimeline(params.modulus, params.residue);
+    const decryptMat = resolveSealKeyMaterial({
+      ...(params.decryptKey !== undefined ? { encryptKey: params.decryptKey } : {}),
+      ...(params.passphrase !== undefined ? { passphrase: params.passphrase } : {}),
+    });
     try {
       const wire = decodeWireBytes(params);
       const cid = computeCidV1(wire, CODEC_RAW);
@@ -325,11 +697,24 @@ export class AesaNodeApi {
 
       let decodedUtf8: string | null = null;
       let mediaManifestCid: string | null = null;
+      let encrypted = false;
       if (mint.place.kind !== "center") {
         const raw = bytesFromWord(mint.place.modelWord);
         const ptr = decodeMediaLeafPointer(raw);
-        if (ptr) mediaManifestCid = ptr.manifestCid;
-        else decodedUtf8 = new TextDecoder().decode(raw);
+        if (ptr) {
+          mediaManifestCid = ptr.manifestCid;
+        } else if (isEncryptedPayload(raw)) {
+          encrypted = true;
+          if (decryptMat) {
+            try {
+              decodedUtf8 = openPayloadText(raw, decryptMat);
+            } catch {
+              decodedUtf8 = null;
+            }
+          }
+        } else {
+          decodedUtf8 = new TextDecoder().decode(raw);
+        }
       }
 
       return {
@@ -341,6 +726,7 @@ export class AesaNodeApi {
         p: mint.p.toString(),
         matchedDepth: exact.matchedDepth,
         decodedUtf8,
+        encrypted,
         mediaManifestCid,
         mediaPresentLocally: mediaManifestCid ? loadMediaManifest(this.store, mediaManifestCid) !== null : false,
       };
@@ -354,6 +740,7 @@ export class AesaNodeApi {
         p: null,
         matchedDepth: null,
         decodedUtf8: null,
+        encrypted: false,
         mediaManifestCid: null,
         mediaPresentLocally: false,
         error: err instanceof Error ? err.message : String(err),
@@ -367,19 +754,33 @@ export class AesaNodeApi {
     readonly modulus?: string | number | bigint;
     readonly residue?: string | number | bigint;
     readonly depth?: number;
+    readonly maxDepth?: number;
     readonly kind?: Address["kind"];
     readonly textContains?: string;
     readonly includeVisits?: boolean;
+    readonly cursor?: string;
+    readonly limit?: number;
+    readonly maxBytes?: number;
+    /** Optional `#userLand` AES-256-GCM symmetric key to decrypt `AENC` leaves on read. */
+    readonly decryptKey?: string | Uint8Array;
+    /** Optional `#userLand` passphrase to decrypt `AENC` leaves on read. */
+    readonly passphrase?: string;
   } = {}): {
     readonly workspace: string;
     readonly timeline: string;
     readonly total: number;
+    readonly limit: number;
+    readonly nextCursor: string | null;
     readonly mints: readonly ApiMintSummary[];
   } {
     const workspace = params.workspace ?? this.store.getActiveWorkspace();
     const headCid = this.store.getHeadCid(workspace);
     const timeline = parseTimeline(params.modulus, params.residue);
     const needle = params.textContains?.toLowerCase();
+    const decryptMat = resolveSealKeyMaterial({
+      ...(params.decryptKey !== undefined ? { encryptKey: params.decryptKey } : {}),
+      ...(params.passphrase !== undefined ? { passphrase: params.passphrase } : {}),
+    });
 
     const stored = this.store.collectReachableMints(headCid);
     const out: ApiMintSummary[] = [];
@@ -387,10 +788,11 @@ export class AesaNodeApi {
     for (const rec of stored) {
       if (!inTimelineBall(rec.mint.p, timeline)) continue;
       if (params.depth !== undefined && rec.mint.place.bases.length !== params.depth) continue;
+      if (params.maxDepth !== undefined && rec.mint.place.bases.length > params.maxDepth) continue;
       if (params.kind !== undefined && rec.mint.place.kind !== params.kind) continue;
       if (params.includeVisits === false && isEmptyVisitMint(rec.mint)) continue;
 
-      const summary = summarizeStoredMint(this.store, rec.cid, rec.mint, rec.wireBytes);
+      const summary = summarizeStoredMint(this.store, rec.cid, rec.mint, rec.wireBytes, decryptMat);
       if (needle) {
         const hay = `${summary.decodedUtf8 ?? ""} ${summary.label ?? ""} ${summary.containerLabel ?? ""}`.toLowerCase();
         if (!hay.includes(needle)) continue;
@@ -398,14 +800,34 @@ export class AesaNodeApi {
       out.push(summary);
     }
 
-    // Sort by ascending prime p (canonical Prüfer replay order)
-    out.sort((a, b) => (BigInt(a.p) < BigInt(b.p) ? -1 : BigInt(a.p) > BigInt(b.p) ? 1 : 0));
+    // Sort by ascending prime p (canonical Prüfer replay order), tie-broken deterministically by CID
+    out.sort((a, b) =>
+      BigInt(a.p) < BigInt(b.p)
+        ? -1
+        : BigInt(a.p) > BigInt(b.p)
+          ? 1
+          : a.cid < b.cid
+            ? -1
+            : a.cid > b.cid
+              ? 1
+              : 0,
+    );
+
+    const page = pageByCursor(out, {
+      cursor: params.cursor,
+      limit: clampLimit(params.limit),
+      maxBytes: clampMaxBytes(params.maxBytes),
+      cursorOf: (mint) => mint.cid,
+      byteSize: (mint) => mint.wireBytes,
+    });
 
     return {
       workspace,
       timeline: formatTimelineBall(timeline),
-      total: out.length,
-      mints: out,
+      total: page.total,
+      limit: page.limit,
+      nextCursor: page.nextCursor,
+      mints: page.items,
     };
   }
 
@@ -414,27 +836,363 @@ export class AesaNodeApi {
     readonly headCid: string | null;
     readonly spectrum: SpectralDigest | null;
     readonly similarity?: number;
+    /** Exact digest match. Cosine similarity is lossy and is not this bit. */
+    readonly pullBodies?: boolean;
   } {
     const summary = this.store.getSummary();
     const spec = summary.latestSpectrum;
+    const compared = spec && compareWith ? compareWith : undefined;
     return {
       headCid: summary.headCid,
       spectrum: spec,
-      ...(spec && compareWith ? { similarity: spectralSimilarity(spec, compareWith) } : {}),
+      ...(spec && compared
+        ? {
+            similarity: spectralSimilarity(spec, compared),
+            pullBodies: !spectraEqual(spec, compared),
+          }
+        : {}),
     };
   }
 
-  exportBundle(cid?: string): DagBundleV1 {
-    return this.store.exportBundle(cid ?? this.store.getHeadCid());
+  exportBundle(cid?: string, opts: { readonly includeMedia?: boolean } = {}): DagBundleV1 {
+    const headCid = cid ?? this.store.getHeadCid();
+    const base = this.store.exportBundle(headCid);
+    if (opts.includeMedia === false) return base;
+    const blocks = this.listExportBlocks(headCid, undefined, true);
+    const media: Record<string, string> = {};
+    for (const b of blocks) {
+      if (b.kind === "media") media[b.cid] = b.b64;
+    }
+    return Object.keys(media).length > 0 ? { ...base, media } : base;
+  }
+
+  /**
+   * One page of an export. HTTP and JSON-RPC return this. `exportBundle` stays
+   * the in-process full assemble used by the local CLI file writer.
+   */
+  exportPage(params: {
+    readonly cid?: string;
+    readonly since?: string;
+    readonly cursor?: string;
+    readonly limit?: number;
+    readonly maxBytes?: number;
+    readonly includeMedia?: boolean;
+  } = {}): DagPageV1 {
+    const headCid = params.cid ?? this.store.getHeadCid();
+    const blocks = this.listExportBlocks(headCid, params.since, params.includeMedia !== false);
+    const page = pageByCursor(blocks, {
+      cursor: params.cursor,
+      limit: clampLimit(params.limit),
+      maxBytes: clampMaxBytes(params.maxBytes),
+      cursorOf: (block) => `${block.kind}:${block.cid}`,
+      byteSize: (block) => block.b64.length,
+    });
+    const snapshots: Record<string, string> = {};
+    const mints: Record<string, string> = {};
+    const media: Record<string, string> = {};
+    for (const block of page.items) {
+      if (block.kind === "snapshot") snapshots[block.cid] = block.b64;
+      else if (block.kind === "mint") mints[block.cid] = block.b64;
+      else media[block.cid] = block.b64;
+    }
+    return {
+      version: 1,
+      format: "aesa-dag-page-v1",
+      headCid,
+      workspace: this.store.getActiveWorkspace(),
+      since: params.since ?? null,
+      totalBlocks: page.total,
+      cursor: params.cursor ?? null,
+      nextCursor: page.nextCursor,
+      snapshots,
+      mints,
+      ...(Object.keys(media).length > 0 ? { media } : {}),
+    };
+  }
+
+  /** Read a verified Layer-1 media manifest and reassembled bytes by `manifestCid`. */
+  getMedia(manifestCid: string): { readonly manifest: MediaManifest; readonly bytes: Uint8Array } | null {
+    return loadMediaContent(this.store, manifestCid);
+  }
+
+  /** Read a verified Layer-1 media manifest metadata block by `manifestCid`. */
+  getMediaManifest(manifestCid: string): MediaManifest | null {
+    return loadMediaManifest(this.store, manifestCid);
+  }
+
+  /**
+   * Cut 4 — Optional anchor-relative `0x84` binary stream for one frame (`GET /v1/export?format=0x84`).
+   * Uses `serializeRelativeMint` (`RELATIVE_MINT_TAG = 0x84`) directly from `core/record` with
+   * LEB128 varuint length prefix per frame: `[varUint(len) | 0x84 relativeMintBytes]...`
+   *
+   * - Filters to the active `bases` frame (or entire subtree if `includeSubtree: true`),
+   *   optionally filtered by Prüfer lens (`modulus`, `residue`) and bounded by `cursor` / `limit` / `maxBytes`.
+   * - Every frame stays O(1) wire bytes regardless of anchor nesting depth!
+   * - JSON export (`exportPage`) remains the default whenever `format=0x84` is omitted.
+   */
+  exportRelativeStream(params: {
+    readonly workspace?: string;
+    readonly cid?: string;
+    readonly bases?: readonly ApiBaseSpec[];
+    readonly includeSubtree?: boolean;
+    readonly modulus?: string | number | bigint;
+    readonly residue?: string | number | bigint;
+    readonly cursor?: string;
+    readonly limit?: number;
+    readonly maxBytes?: number;
+  } = {}): RelativeMintStreamResult {
+    const workspace = params.workspace ?? this.store.getActiveWorkspace();
+    const headCid = params.cid ?? this.store.getHeadCid(workspace);
+    const anchorAlphabets = parseBases(params.bases);
+    const anchorSpecs: ApiBaseSpec[] = anchorAlphabets.map((a, i) => ({
+      B0: a.B0,
+      B1: a.B1,
+      ...(params.bases?.[i]?.label !== undefined ? { label: params.bases[i]!.label! } : {}),
+    }));
+    const timeline = parseTimeline(params.modulus, params.residue);
+    const stored = this.store.collectReachableMints(headCid);
+
+    const matching: Array<{ readonly cid: string; readonly mint: Mint; readonly frame: Uint8Array }> = [];
+    for (const rec of stored) {
+      if (!inTimelineBall(rec.mint.p, timeline)) continue;
+      const mBases = rec.mint.place.bases;
+      if (params.includeSubtree) {
+        if (mBases.length < anchorAlphabets.length) continue;
+        let ok = true;
+        for (let i = 0; i < anchorAlphabets.length; i++) {
+          if (mBases[i]!.B0 !== anchorAlphabets[i]!.B0 || mBases[i]!.B1 !== anchorAlphabets[i]!.B1) {
+            ok = false;
+            break;
+          }
+        }
+        if (!ok) continue;
+      } else {
+        if (mBases.length !== anchorAlphabets.length) continue;
+        let ok = true;
+        for (let i = 0; i < anchorAlphabets.length; i++) {
+          if (mBases[i]!.B0 !== anchorAlphabets[i]!.B0 || mBases[i]!.B1 !== anchorAlphabets[i]!.B1) {
+            ok = false;
+            break;
+          }
+        }
+        if (!ok) continue;
+      }
+      const frame = serializeRelativeMint(rec.mint, anchorAlphabets);
+      matching.push({ cid: rec.cid, mint: rec.mint, frame });
+    }
+
+    // Deterministic canonical Prüfer replay order (ascending prime p, tie-broken by CID)
+    matching.sort((a, b) =>
+      a.mint.p < b.mint.p ? -1 : a.mint.p > b.mint.p ? 1 : a.cid < b.cid ? -1 : a.cid > b.cid ? 1 : 0,
+    );
+
+    const page = pageByCursor(matching, {
+      cursor: params.cursor,
+      limit: clampLimit(params.limit),
+      maxBytes: clampMaxBytes(params.maxBytes),
+      cursorOf: (item) => item.cid,
+      byteSize: (item) => item.frame.length + 4,
+    });
+
+    const parts: Uint8Array[] = [];
+    let totalLen = 0;
+    for (const item of page.items) {
+      const lenPrefix = encodeVarUint(item.frame.length);
+      parts.push(lenPrefix, item.frame);
+      totalLen += lenPrefix.length + item.frame.length;
+    }
+    const bytes = new Uint8Array(totalLen);
+    let offset = 0;
+    for (const part of parts) {
+      bytes.set(part, offset);
+      offset += part.length;
+    }
+
+    return {
+      bytes,
+      headCid,
+      workspace,
+      anchorBases: anchorSpecs,
+      count: page.items.length,
+      totalInFrame: page.total,
+      nextCursor: page.nextCursor,
+    };
+  }
+
+  snapshots(params: {
+    readonly workspace?: string;
+    readonly cursor?: string;
+    readonly limit?: number;
+    readonly maxBytes?: number;
+  } = {}) {
+    const workspace = params.workspace ?? this.store.getActiveWorkspace();
+    const all = this.store.listSnapshots(workspace);
+    const page = pageByCursor(all, {
+      cursor: params.cursor,
+      limit: clampLimit(params.limit),
+      maxBytes: clampMaxBytes(params.maxBytes),
+      cursorOf: (rec) => rec.cid,
+      byteSize: (rec) => rec.cid.length + JSON.stringify(rec.snapshot).length,
+    });
+    return {
+      workspace,
+      total: page.total,
+      limit: page.limit,
+      nextCursor: page.nextCursor,
+      snapshots: page.items,
+    };
+  }
+
+  /**
+   * Frame summary for the local mediator. Counts and portal keys only.
+   * No ray landing, no mint text, no author key.
+   */
+  frame(params: {
+    readonly workspace?: string;
+    readonly bases?: readonly ApiBaseSpec[];
+    readonly maxPortals?: number;
+    readonly modulus?: string | number | bigint;
+    readonly residue?: string | number | bigint;
+  } = {}) {
+    const workspace = params.workspace ?? this.store.getActiveWorkspace();
+    const headCid = this.store.getHeadCid(workspace);
+    const head = headCid ? this.store.getSnapshot(headCid) : null;
+    const activeBases = parseFrameBases(params.bases);
+    const hasMod = params.modulus !== undefined && params.modulus !== "";
+    const hasRes = params.residue !== undefined && params.residue !== "";
+    const timeline = parseTimeline(params.modulus, params.residue);
+    const stored = this.store.collectReachableMints(headCid);
+    const mints = [];
+    for (const rec of stored) {
+      if (!inTimelineBall(rec.mint.p, timeline)) continue;
+      const labels = this.store.getMintMeta(rec.cid)?.baseLabels;
+      mints.push({
+        bases: rec.mint.place.bases.map((alphabet, i) => {
+          const label = labels?.[i];
+          return {
+            B0: alphabet.B0,
+            B1: alphabet.B1,
+            ...(typeof label === "string" && label.length > 0 ? { label } : {}),
+          };
+        }),
+      });
+    }
+    const lens: ProjectionLens | null =
+      hasMod || hasRes
+        ? { modulus: timeline.modulus.toString(), residue: timeline.residue.toString() }
+        : null;
+    return {
+      workspace,
+      headCid,
+      spectrum: head?.snapshot.spectrum ?? null,
+      egress: gatekeeperAllowsEgress() ? "open" : DEFAULT_GATEKEEPER,
+      plan: projectFrame({
+        activeBases,
+        mints,
+        maxPortals: clampMaxPortals(params.maxPortals),
+        lens,
+      }),
+    };
+  }
+
+  private listExportBlocks(
+    headCid: string | null,
+    since?: string,
+    includeMedia = true,
+  ): ExportBlock[] {
+    if (!headCid) return [];
+    const headAnc = this.store.collectAncestorSnapshotCids(headCid);
+    if (since && !headAnc.has(since)) {
+      throw new Error("since is not an ancestor of head");
+    }
+    const skip = since ? this.store.collectAncestorSnapshotCids(since) : new Set<string>();
+    const orderedIds: string[] = [];
+    const seenSnap = new Set<string>();
+    for (const rec of this.store.listSnapshots()) {
+      if (headAnc.has(rec.cid) && !seenSnap.has(rec.cid)) {
+        seenSnap.add(rec.cid);
+        orderedIds.push(rec.cid);
+      }
+    }
+    for (const cid of Array.from(headAnc).sort()) {
+      if (!seenSnap.has(cid)) {
+        seenSnap.add(cid);
+        orderedIds.push(cid);
+      }
+    }
+    const skipMints = new Set<string>();
+    if (since) {
+      for (const cid of skip) {
+        const rec = this.store.getSnapshot(cid);
+        if (!rec) continue;
+        for (const mintCid of rec.snapshot.mintCIDs) skipMints.add(mintCid);
+      }
+    }
+    const blocks: ExportBlock[] = [];
+    const seenMints = new Set<string>();
+    const seenMedia = new Set<string>();
+    for (const cid of orderedIds) {
+      if (skip.has(cid)) continue;
+      const rec = this.store.getSnapshot(cid);
+      if (!rec) continue;
+      const raw = this.store.getRawBlock(cid);
+      if (raw) {
+        blocks.push({ kind: "snapshot", cid, b64: Buffer.from(raw).toString("base64") });
+      }
+      for (const mintCid of rec.snapshot.mintCIDs) {
+        if (seenMints.has(mintCid) || skipMints.has(mintCid)) continue;
+        seenMints.add(mintCid);
+        const mintRaw = this.store.getRawBlock(mintCid);
+        if (mintRaw) {
+          blocks.push({ kind: "mint", cid: mintCid, b64: Buffer.from(mintRaw).toString("base64") });
+          if (includeMedia) {
+            try {
+              const mint = deserializeMint(mintRaw);
+              if (mint.place.kind !== "center") {
+                const ptr = decodeMediaLeafPointer(bytesFromWord(mint.place.modelWord));
+                if (ptr && !seenMedia.has(ptr.manifestCid)) {
+                  const manifestRaw = this.store.getRawBlock(ptr.manifestCid);
+                  const manifest = loadMediaManifest(this.store, ptr.manifestCid);
+                  if (manifestRaw && manifest) {
+                    seenMedia.add(ptr.manifestCid);
+                    blocks.push({
+                      kind: "media",
+                      cid: ptr.manifestCid,
+                      b64: Buffer.from(manifestRaw).toString("base64"),
+                    });
+                    for (const chunkCid of manifest.chunks) {
+                      if (seenMedia.has(chunkCid)) continue;
+                      const chunkRaw = this.store.getRawBlock(chunkCid);
+                      if (chunkRaw) {
+                        seenMedia.add(chunkCid);
+                        blocks.push({
+                          kind: "media",
+                          cid: chunkCid,
+                          b64: Buffer.from(chunkRaw).toString("base64"),
+                        });
+                      }
+                    }
+                  }
+                }
+              }
+            } catch {
+              // ignore non-media leaves
+            }
+          }
+        }
+      }
+    }
+    return blocks;
   }
 
   /**
    * Import a portable `aesa-dag-bundle-v1` (from file or peer HTTP export):
    *   1. Integrity-checks every raw v4 mint block CID + `verifyMintGroove`.
-   *   2. Integrity-checks every `dag-json` snapshot CID + verifies its cryptographic signature.
-   *   3. Pins the imported `headCid` into our local causal DAG via a `witness-absorb` snapshot
+   *   2. Integrity-checks every optional Layer-1 media block (dag-json manifests + raw chunks).
+   *   3. Integrity-checks every `dag-json` snapshot CID + verifies its cryptographic signature.
+   *   4. Pins the imported `headCid` into our local causal DAG via a `witness-absorb` snapshot
    *      (unless `pinAsWitness === false` or `headCid` is already our ancestor).
-   *   4. Runs `detectEquivocation()` across the merged DAG so any offline history fork by a
+   *   5. Runs `detectEquivocation()` across the merged DAG so any offline history fork by a
    *      remote author is surfaced immediately!
    */
   importBundle(
@@ -447,67 +1205,86 @@ export class AesaNodeApi {
 
     let importedMints = 0;
     let importedSnapshots = 0;
-
-    // 1. Import & verify all raw v4 mint blocks first
-    for (const [cid, b64] of Object.entries(bundle.mints)) {
-      const raw = new Uint8Array(Buffer.from(b64, "base64"));
-      const actualCid = computeCidV1(raw, CODEC_RAW);
-      if (actualCid !== cid) {
-        throw new Error(`Mint block CID mismatch: expected ${cid}, got ${actualCid}`);
-      }
-      if (!this.store.hasBlock(cid)) {
-        this.store.putMint(raw);
-        importedMints++;
-      }
-    }
-
-    // 2. Import & verify all snapshot blocks (CID + witness signature)
-    const snapEntries: Array<{ cid: string; bytes: Uint8Array }> = [];
-    for (const [cid, b64] of Object.entries(bundle.snapshots)) {
-      const raw = new Uint8Array(Buffer.from(b64, "base64"));
-      const actualCid = computeCidV1(raw, CODEC_DAG_JSON);
-      if (actualCid !== cid) {
-        throw new Error(`Snapshot block CID mismatch: expected ${cid}, got ${actualCid}`);
-      }
-      const parsed = JSON.parse(new TextDecoder().decode(raw));
-      const sig = verifyWitnessSnapshotSignature(parsed);
-      if (sig.signed && !sig.valid) {
-        throw new Error(`Invalid witness signature on imported snapshot ${cid}`);
-      }
-      snapEntries.push({ cid, bytes: raw });
-    }
-
-    // Write snapshots into blockstore and register them in DAG index via absorb/put
-    for (const entry of snapEntries) {
-      if (!this.store.hasBlock(entry.cid)) {
-        this.store.putRawBlock(entry.cid, entry.bytes);
-        importedSnapshots++;
-      }
-      // Ensure snapshot CID is indexed for equivocation detection & listing
-      this.registerSnapshotInIndex(entry.cid);
-    }
-
+    let importedMediaBlocks = 0;
     let witnessSnapshotCid: string | null = null;
-    const pinAsWitness = opts.pinAsWitness !== false;
-    if (pinAsWitness && bundle.headCid && this.store.hasBlock(bundle.headCid)) {
-      const localHead = this.store.getHeadCid(opts.workspace);
-      const alreadyAncestor =
-        localHead !== null && this.store.collectAncestorSnapshotCids(localHead).has(bundle.headCid);
-      if (!alreadyAncestor) {
-        const snap = this.store.appendSnapshot({
-          trigger: "witness-absorb",
-          mintCIDs: [],
-          extraPrevCIDs: [bundle.headCid],
-          ...(opts.workspace !== undefined ? { workspace: opts.workspace } : {}),
-          note: opts.note ?? `Witnessed imported bundle head ${bundle.headCid.slice(0, 18)}…`,
-        });
-        witnessSnapshotCid = snap.cid;
+
+    this.store.withIndexBatch(() => {
+      // 1. Import & verify all raw v4 mint blocks first
+      for (const [cid, b64] of Object.entries(bundle.mints)) {
+        const raw = new Uint8Array(Buffer.from(b64, "base64"));
+        const actualCid = computeCidV1(raw, CODEC_RAW);
+        if (actualCid !== cid) {
+          throw new Error(`Mint block CID mismatch: expected ${cid}, got ${actualCid}`);
+        }
+        if (!this.store.hasBlock(cid)) {
+          this.store.putMint(raw);
+          importedMints++;
+        }
       }
-    }
+
+      // 2. Import & integrity-check optional Layer-1 media blocks (manifests + raw chunks)
+      if (bundle.media) {
+        for (const [cid, b64] of Object.entries(bundle.media)) {
+          const raw = new Uint8Array(Buffer.from(b64, "base64"));
+          const rawCid = computeCidV1(raw, CODEC_RAW);
+          const dagCid = computeCidV1(raw, CODEC_DAG_JSON);
+          if (rawCid !== cid && dagCid !== cid) {
+            throw new Error(`Media block CID mismatch: expected ${cid}`);
+          }
+          if (!this.store.hasBlock(cid)) {
+            this.store.putRawBlock(cid, raw);
+            importedMediaBlocks++;
+          }
+        }
+      }
+
+      // 3. Import & verify all snapshot blocks (CID + witness signature)
+      const snapEntries: Array<{ cid: string; bytes: Uint8Array }> = [];
+      for (const [cid, b64] of Object.entries(bundle.snapshots)) {
+        const raw = new Uint8Array(Buffer.from(b64, "base64"));
+        const actualCid = computeCidV1(raw, CODEC_DAG_JSON);
+        if (actualCid !== cid) {
+          throw new Error(`Snapshot block CID mismatch: expected ${cid}, got ${actualCid}`);
+        }
+        const parsed = JSON.parse(new TextDecoder().decode(raw));
+        const sig = verifyWitnessSnapshotSignature(parsed);
+        if (sig.signed && !sig.valid) {
+          throw new Error(`Invalid witness signature on imported snapshot ${cid}`);
+        }
+        snapEntries.push({ cid, bytes: raw });
+      }
+
+      // Write snapshots into blockstore and register them in DAG index via absorb/put
+      for (const entry of snapEntries) {
+        if (!this.store.hasBlock(entry.cid)) {
+          this.store.putRawBlock(entry.cid, entry.bytes);
+          importedSnapshots++;
+        }
+        this.registerSnapshotInIndex(entry.cid);
+      }
+
+      const pinAsWitness = opts.pinAsWitness !== false;
+      if (pinAsWitness && bundle.headCid && this.store.hasBlock(bundle.headCid)) {
+        const localHead = this.store.getHeadCid(opts.workspace);
+        const alreadyAncestor =
+          localHead !== null && this.store.collectAncestorSnapshotCids(localHead).has(bundle.headCid);
+        if (!alreadyAncestor) {
+          const snap = this.store.appendSnapshot({
+            trigger: "witness-absorb",
+            mintCIDs: [],
+            extraPrevCIDs: [bundle.headCid],
+            ...(opts.workspace !== undefined ? { workspace: opts.workspace } : {}),
+            note: opts.note ?? `Witnessed imported bundle head ${bundle.headCid.slice(0, 18)}…`,
+          });
+          witnessSnapshotCid = snap.cid;
+        }
+      }
+    });
 
     return {
       importedSnapshots,
       importedMints,
+      importedMediaBlocks,
       headCid: bundle.headCid,
       witnessSnapshotCid,
       equivocations: this.store.detectEquivocation({ acrossWorkspaces: true }),
@@ -515,38 +1292,144 @@ export class AesaNodeApi {
   }
 
   private registerSnapshotInIndex(cid: string): void {
-    // WitnessDagStore tracks snapshots in listSnapshots(); if absent, use internal index via absorb or helper
-    const known = this.store.listSnapshots().some((s) => s.cid === cid);
-    if (!known) {
-      this.store.registerExternalSnapshotCid(cid);
+    this.store.registerExternalSnapshotCid(cid);
+  }
+
+  private async pullExportPages(
+    fetchFn: typeof fetch,
+    base: string,
+    opts: {
+      readonly pinnedHeadCid?: string | null;
+      readonly since?: string | null;
+      readonly headers?: Record<string, string>;
+    } = {},
+  ): Promise<{ readonly bundle: DagBundleV1; readonly pagesFetched: number }> {
+    const snapshots: Record<string, string> = {};
+    const mints: Record<string, string> = {};
+    const media: Record<string, string> = {};
+    let headCid: string | null = opts.pinnedHeadCid ?? null;
+    let workspace = "default";
+    let cursor: string | null = null;
+    let pagesFetched = 0;
+
+    for (let page = 0; page < 10_000; page++) {
+      const url = new URL(`${base}/v1/export`);
+      if (headCid) url.searchParams.set("cid", headCid);
+      if (opts.since) url.searchParams.set("since", opts.since);
+      if (cursor) url.searchParams.set("cursor", cursor);
+      const expRes = await fetchFn(url, opts.headers ? { headers: opts.headers } : undefined);
+      if (!expRes.ok) {
+        throw new Error(`Peer export failed with HTTP ${expRes.status}`);
+      }
+      pagesFetched++;
+      const body = (await expRes.json()) as DagBundleV1 | DagPageV1;
+      if (body.format === "aesa-dag-bundle-v1") return { bundle: body, pagesFetched };
+      if (body.format !== "aesa-dag-page-v1") {
+        throw new Error("Unsupported export format");
+      }
+      Object.assign(snapshots, body.snapshots);
+      Object.assign(mints, body.mints);
+      if (body.media) Object.assign(media, body.media);
+      headCid = body.headCid;
+      workspace = body.workspace;
+      if (!body.nextCursor) {
+        return {
+          bundle: {
+            version: 1,
+            format: "aesa-dag-bundle-v1",
+            headCid,
+            workspace,
+            snapshots,
+            mints,
+            ...(Object.keys(media).length > 0 ? { media } : {}),
+          },
+          pagesFetched,
+        };
+      }
+      if (body.nextCursor === cursor) throw new Error("export cursor did not advance");
+      cursor = body.nextCursor;
+    }
+    throw new Error("export page limit exceeded");
+  }
+
+  /**
+   * Find the newest snapshot CID on `peer` that we ALREADY hold locally, so `syncPullFromPeer`
+   * can pass `?since=<commonAncestorCid>` and pull ONLY the delta!
+   */
+  private async findRemoteCommonAncestor(
+    fetchFn: typeof fetch,
+    base: string,
+    headers?: Record<string, string>,
+  ): Promise<string | null> {
+    try {
+      const res = await fetchFn(
+        `${base}/v1/snapshots?limit=256`,
+        headers ? { headers } : undefined,
+      );
+      if (!res.ok) return null;
+      const body = (await res.json()) as {
+        snapshots?: ReadonlyArray<{ readonly cid?: string }>;
+      };
+      if (!Array.isArray(body.snapshots)) return null;
+      // Snapshots are oldest -> newest; scan backwards for the latest common ancestor we already possess
+      for (let i = body.snapshots.length - 1; i >= 0; i--) {
+        const cid = body.snapshots[i]?.cid;
+        if (typeof cid === "string" && this.store.hasBlock(cid)) {
+          return cid;
+        }
+      }
+      return null;
+    } catch {
+      return null;
     }
   }
 
   /**
-   * Pull a remote Æsahættr peer's wave spectrum & DAG bundle over HTTP (`GET <peerUrl>/v1/export`),
-   * verify all v4 mints & signatures, causally pin their head in our DAG, and report spectral
-   * resonance + any detected equivocation!
+   * Pull a remote Æsahættr peer's wave spectrum & incremental DAG delta over HTTP:
+   *   1. Gossip-probes `GET /v1/spectrum` first:
+   *      - If peer's `headCid` is already an ancestor of our active head, short-circuits (`skipped: true`, 0 pages)!
+   *   2. Negotiates the newest common snapshot CID via `GET /v1/snapshots` and passes `?since=<cid>&cid=<peerHeadCid>`
+   *      so only NEW snapshots, NEW mints, and NEW media blocks cross the wire.
+   *   3. Verifies every block CID + core groove + witness signature, pins peer head, and reports
+   *      spectral resonance + any detected equivocation.
    */
   async syncPullFromPeer(
     peerBaseUrl: string,
-    opts: { readonly fetchFn?: typeof fetch; readonly note?: string } = {},
+    opts: {
+      readonly fetchFn?: typeof fetch;
+      readonly note?: string;
+      readonly bearerToken?: string;
+      readonly workspace?: string;
+    } = {},
   ): Promise<
     ImportBundleResult & {
       readonly peerUrl: string;
       readonly peerHeadCid: string | null;
       readonly spectralResonance: number | null;
+      readonly sinceCid: string | null;
+      readonly skipped: boolean;
+      readonly pagesFetched: number;
     }
   > {
     const fetchFn = opts.fetchFn ?? fetch;
     const base = peerBaseUrl.replace(/\/+$/, "");
+    const headers = opts.bearerToken
+      ? { authorization: `Bearer ${opts.bearerToken}` }
+      : undefined;
 
-    // Gossip check: compare wave spectrum before pulling blocks (lightweight wave header)
+    // 1. Gossip check: compare wave spectrum & peer head before pulling any blocks
+    const localHeadBefore = this.store.getHeadCid(opts.workspace);
     const localSpecBefore = this.store.getSummary().latestSpectrum;
     let spectralResonance: number | null = null;
+    let peerHeadCid: string | null = null;
     try {
-      const specRes = await fetchFn(`${base}/v1/spectrum`);
+      const specRes = await fetchFn(`${base}/v1/spectrum`, headers ? { headers } : undefined);
       if (specRes.ok) {
-        const peerSpecBody = (await specRes.json()) as { spectrum?: SpectralDigest | null };
+        const peerSpecBody = (await specRes.json()) as {
+          headCid?: string | null;
+          spectrum?: SpectralDigest | null;
+        };
+        peerHeadCid = peerSpecBody.headCid ?? null;
         if (localSpecBefore && peerSpecBody.spectrum) {
           spectralResonance = spectralSimilarity(localSpecBefore, peerSpecBody.spectrum);
         }
@@ -555,21 +1438,69 @@ export class AesaNodeApi {
       // non-fatal gossip probe
     }
 
-    const expRes = await fetchFn(`${base}/v1/export`);
-    if (!expRes.ok) {
-      throw new Error(`Peer export failed with HTTP ${expRes.status}`);
+    // Short-circuit if peer head is already causally witnessed in our DAG
+    if (
+      peerHeadCid &&
+      localHeadBefore &&
+      this.store.collectAncestorSnapshotCids(localHeadBefore).has(peerHeadCid)
+    ) {
+      return {
+        importedSnapshots: 0,
+        importedMints: 0,
+        importedMediaBlocks: 0,
+        headCid: peerHeadCid,
+        witnessSnapshotCid: null,
+        equivocations: this.store.detectEquivocation({ acrossWorkspaces: true }),
+        peerUrl: base,
+        peerHeadCid,
+        spectralResonance,
+        sinceCid: peerHeadCid,
+        skipped: true,
+        pagesFetched: 0,
+      };
     }
-    const bundle = (await expRes.json()) as DagBundleV1;
-    const imported = this.importBundle(bundle, {
+
+    // 2. Negotiate delta `since` anchor (if we share prior snapshots with the peer)
+    const sinceCid =
+      localHeadBefore !== null
+        ? await this.findRemoteCommonAncestor(fetchFn, base, headers)
+        : null;
+
+    let pulled: { readonly bundle: DagBundleV1; readonly pagesFetched: number };
+    let effectiveSince = sinceCid;
+    try {
+      pulled = await this.pullExportPages(fetchFn, base, {
+        pinnedHeadCid: peerHeadCid,
+        since: effectiveSince,
+        ...(headers ? { headers } : {}),
+      });
+    } catch (err) {
+      // Fallback to full pull if `since` was not an ancestor on peer's current head (e.g., peer switched branch)
+      if (effectiveSince) {
+        effectiveSince = null;
+        pulled = await this.pullExportPages(fetchFn, base, {
+          pinnedHeadCid: peerHeadCid,
+          ...(headers ? { headers } : {}),
+        });
+      } else {
+        throw err;
+      }
+    }
+
+    const imported = this.importBundle(pulled.bundle, {
       pinAsWitness: true,
-      note: opts.note ?? `Synced peer ${base} (${bundle.headCid?.slice(0, 16) ?? "empty"})`,
+      ...(opts.workspace !== undefined ? { workspace: opts.workspace } : {}),
+      note: opts.note ?? `Synced peer ${base} (${pulled.bundle.headCid?.slice(0, 16) ?? "empty"})`,
     });
 
     return {
       ...imported,
       peerUrl: base,
-      peerHeadCid: bundle.headCid,
+      peerHeadCid: pulled.bundle.headCid,
       spectralResonance,
+      sinceCid: effectiveSince,
+      skipped: false,
+      pagesFetched: pulled.pagesFetched,
     };
   }
 
@@ -595,6 +1526,12 @@ export class AesaNodeApi {
         case "aesa.mint":
           result = this.mint(p as Parameters<AesaNodeApi["mint"]>[0]);
           break;
+        case "aesa.mintCut":
+          result = this.mintCut(p as Parameters<AesaNodeApi["mintCut"]>[0]);
+          break;
+        case "aesa.cutProfiles":
+          result = { profiles: this.cutProfiles() };
+          break;
         case "aesa.verify":
           result = this.verify(p as Parameters<AesaNodeApi["verify"]>[0]);
           break;
@@ -605,7 +1542,56 @@ export class AesaNodeApi {
           result = this.spectrum(p["compareWith"] as SpectralDigest | undefined);
           break;
         case "aesa.export":
-          result = this.exportBundle(typeof p["cid"] === "string" ? p["cid"] : undefined);
+          result = this.exportPage({
+            ...(typeof p["cid"] === "string" ? { cid: p["cid"] } : {}),
+            ...(typeof p["since"] === "string" ? { since: p["since"] } : {}),
+            ...(typeof p["cursor"] === "string" ? { cursor: p["cursor"] } : {}),
+            ...(p["limit"] !== undefined ? { limit: Number(p["limit"]) } : {}),
+            ...(p["maxBytes"] !== undefined ? { maxBytes: Number(p["maxBytes"]) } : {}),
+          });
+          break;
+        case "aesa.exportRelative": {
+          const stream = this.exportRelativeStream({
+            ...(typeof p["workspace"] === "string" ? { workspace: p["workspace"] } : {}),
+            ...(typeof p["cid"] === "string" ? { cid: p["cid"] } : {}),
+            ...(Array.isArray(p["bases"]) ? { bases: p["bases"] as ApiBaseSpec[] } : {}),
+            ...(typeof p["includeSubtree"] === "boolean" ? { includeSubtree: p["includeSubtree"] } : {}),
+            ...(p["modulus"] !== undefined ? { modulus: p["modulus"] as string | number } : {}),
+            ...(p["residue"] !== undefined ? { residue: p["residue"] as string | number } : {}),
+            ...(typeof p["cursor"] === "string" ? { cursor: p["cursor"] } : {}),
+            ...(p["limit"] !== undefined ? { limit: Number(p["limit"]) } : {}),
+            ...(p["maxBytes"] !== undefined ? { maxBytes: Number(p["maxBytes"]) } : {}),
+          });
+          result = {
+            format: "0x84",
+            contentType: RELATIVE_STREAM_CONTENT_TYPE,
+            headCid: stream.headCid,
+            workspace: stream.workspace,
+            anchorBases: stream.anchorBases,
+            count: stream.count,
+            totalInFrame: stream.totalInFrame,
+            nextCursor: stream.nextCursor,
+            streamBase64: Buffer.from(stream.bytes).toString("base64"),
+            byteLength: stream.bytes.length,
+          };
+          break;
+        }
+        case "aesa.frame":
+          result = this.frame({
+            ...(typeof p["workspace"] === "string" ? { workspace: p["workspace"] } : {}),
+            ...(Array.isArray(p["bases"]) ? { bases: p["bases"] as ApiBaseSpec[] } : {}),
+            ...(p["maxPortals"] !== undefined ? { maxPortals: Number(p["maxPortals"]) } : {}),
+            ...(p["modulus"] !== undefined ? { modulus: p["modulus"] as string | number } : {}),
+            ...(p["residue"] !== undefined ? { residue: p["residue"] as string | number } : {}),
+          });
+          break;
+        case "aesa.snapshots":
+          result = this.snapshots({
+            ...(typeof p["workspace"] === "string" ? { workspace: p["workspace"] } : {}),
+            ...(typeof p["cursor"] === "string" ? { cursor: p["cursor"] } : {}),
+            ...(p["limit"] !== undefined ? { limit: Number(p["limit"]) } : {}),
+            ...(p["maxBytes"] !== undefined ? { maxBytes: Number(p["maxBytes"]) } : {}),
+          });
           break;
         case "aesa.import":
           result = this.importBundle(p["bundle"] as DagBundleV1, {
@@ -613,8 +1599,24 @@ export class AesaNodeApi {
             ...(typeof p["note"] === "string" ? { note: p["note"] } : {}),
           });
           break;
+        case "aesa.media": {
+          const manifestCid = String(p["cid"] ?? p["manifestCid"] ?? "").trim();
+          if (!manifestCid) throw new Error("cid is required");
+          const media = this.getMedia(manifestCid);
+          if (!media) throw new Error(`Media not found: ${manifestCid}`);
+          result = {
+            manifestCid,
+            manifest: media.manifest,
+            bytesBase64: Buffer.from(media.bytes).toString("base64"),
+          };
+          break;
+        }
         case "aesa.syncPull":
-          result = await this.syncPullFromPeer(String(p["peerUrl"] ?? ""));
+          result = await this.syncPullFromPeer(String(p["peerUrl"] ?? ""), {
+            ...(typeof p["note"] === "string" ? { note: p["note"] } : {}),
+            ...(typeof p["bearerToken"] === "string" ? { bearerToken: p["bearerToken"] } : {}),
+            ...(typeof p["workspace"] === "string" ? { workspace: p["workspace"] } : {}),
+          });
           break;
         case "aesa.equivocations":
           result = { equivocations: this.store.detectEquivocation({ acrossWorkspaces: true }) };
@@ -640,10 +1642,16 @@ export class AesaNodeApi {
   }
 }
 
-function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+function sendJson(
+  res: ServerResponse,
+  status: number,
+  payload: unknown,
+  extraHeaders: Record<string, string> = {},
+): void {
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
+    ...extraHeaders,
   });
   res.end(JSON.stringify(payload));
 }
@@ -662,29 +1670,101 @@ async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> 
 }
 
 /** Create a standalone headless Æsahættr REST v1 + JSON-RPC 2.0 HTTP server. */
-export function createAesaApiServer(api: AesaNodeApi): Server {
+export function createAesaApiServer(
+  api: AesaNodeApi,
+  opts: AesaApiServerOptions = {},
+): Server {
+  const corsHeaders: Record<string, string> = opts.corsOrigin
+    ? {
+        "access-control-allow-origin": opts.corsOrigin,
+        "access-control-allow-methods": "GET, POST, OPTIONS",
+        "access-control-allow-headers": "content-type, authorization, accept",
+      }
+    : {};
+
   return createServer(async (req, res) => {
     try {
+      if (req.method === "OPTIONS" && opts.corsOrigin) {
+        res.writeHead(204, corsHeaders);
+        res.end();
+        return;
+      }
+
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
 
       if (req.method === "GET" && url.pathname === "/v1/health") {
-        sendJson(res, 200, api.health());
+        sendJson(res, 200, api.health(), corsHeaders);
         return;
       }
+
+      if (opts.bearerToken) {
+        const auth = String(req.headers.authorization ?? "");
+        if (auth !== `Bearer ${opts.bearerToken}`) {
+          sendJson(
+            res,
+            401,
+            { error: "Unauthorized (missing or invalid Bearer token)" },
+            { "www-authenticate": 'Bearer realm="aesa-v1"', ...corsHeaders },
+          );
+          return;
+        }
+      }
+
       if (req.method === "POST" && url.pathname === "/v1/mint") {
         const body = await readBody(req);
-        sendJson(res, 200, api.mint(body as Parameters<AesaNodeApi["mint"]>[0]));
+        sendJson(res, 200, api.mint(body as Parameters<AesaNodeApi["mint"]>[0]), corsHeaders);
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/v1/mint/cut") {
+        const body = await readBody(req);
+        sendJson(res, 200, api.mintCut(body as Parameters<AesaNodeApi["mintCut"]>[0]), corsHeaders);
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/v1/cut-profiles") {
+        sendJson(res, 200, { profiles: api.cutProfiles() }, corsHeaders);
+        return;
+      }
+      if (req.method === "GET" && url.pathname.startsWith("/v1/media/")) {
+        const rest = url.pathname.slice("/v1/media/".length);
+        if (rest.endsWith("/manifest")) {
+          const cid = decodeURIComponent(rest.slice(0, -"/manifest".length));
+          const manifest = api.getMediaManifest(cid);
+          if (!manifest) {
+            sendJson(res, 404, { error: "media manifest not found" }, corsHeaders);
+            return;
+          }
+          sendJson(res, 200, { manifestCid: cid, manifest }, corsHeaders);
+          return;
+        }
+        const cid = decodeURIComponent(rest);
+        const media = api.getMedia(cid);
+        if (!media) {
+          sendJson(res, 404, { error: "media not found" }, corsHeaders);
+          return;
+        }
+        res.writeHead(200, {
+          "content-type": media.manifest.mimeType || "application/octet-stream",
+          "content-length": String(media.bytes.length),
+          "cache-control": "public, max-age=31536000, immutable",
+          "x-aesa-media-cid": cid,
+          "x-aesa-media-sha256": media.manifest.sha256Hex,
+          ...corsHeaders,
+        });
+        res.end(Buffer.from(media.bytes));
         return;
       }
       if (req.method === "POST" && url.pathname === "/v1/verify") {
         const body = await readBody(req);
-        sendJson(res, 200, api.verify(body as Parameters<AesaNodeApi["verify"]>[0]));
+        sendJson(res, 200, api.verify(body as Parameters<AesaNodeApi["verify"]>[0]), corsHeaders);
         return;
       }
       if (req.method === "GET" && url.pathname === "/v1/query") {
         const qMod = url.searchParams.get("modulus") ?? undefined;
         const qRes = url.searchParams.get("residue") ?? undefined;
-        const qDepth = url.searchParams.get("depth");
+        const qDepth = parseOptionalNonNegInt(url.searchParams.get("depth"), "depth");
+        const qMaxDepth = parseOptionalNonNegInt(url.searchParams.get("maxDepth"), "maxDepth");
+        const qLimit = parseOptionalNonNegInt(url.searchParams.get("limit"), "limit");
+        const qMaxBytes = parseOptionalNonNegInt(url.searchParams.get("maxBytes"), "maxBytes");
         const qKind = url.searchParams.get("kind") as Address["kind"] | null;
         const qText = url.searchParams.get("text") ?? undefined;
         const qWs = url.searchParams.get("workspace") ?? undefined;
@@ -695,34 +1775,137 @@ export function createAesaApiServer(api: AesaNodeApi): Server {
             ...(qWs ? { workspace: qWs } : {}),
             ...(qMod ? { modulus: qMod } : {}),
             ...(qRes ? { residue: qRes } : {}),
-            ...(qDepth !== null ? { depth: Number(qDepth) } : {}),
+            ...(qDepth !== undefined ? { depth: qDepth } : {}),
+            ...(qMaxDepth !== undefined ? { maxDepth: qMaxDepth } : {}),
             ...(qKind ? { kind: qKind } : {}),
             ...(qText ? { textContains: qText } : {}),
+            ...(url.searchParams.get("cursor")
+              ? { cursor: url.searchParams.get("cursor")! }
+              : {}),
+            ...(qLimit !== undefined ? { limit: qLimit } : {}),
+            ...(qMaxBytes !== undefined ? { maxBytes: qMaxBytes } : {}),
           }),
+          corsHeaders,
         );
         return;
       }
       if (req.method === "GET" && url.pathname === "/v1/spectrum") {
-        sendJson(res, 200, api.spectrum());
+        const peer = url.searchParams.get("peer");
+        const compareWith = peer ? (JSON.parse(peer) as SpectralDigest) : undefined;
+        sendJson(res, 200, api.spectrum(compareWith), corsHeaders);
         return;
       }
       if (req.method === "GET" && url.pathname === "/v1/snapshots") {
         const ws = url.searchParams.get("workspace") ?? undefined;
-        sendJson(res, 200, {
-          workspace: ws ?? api.store.getActiveWorkspace(),
-          snapshots: api.store.listSnapshots(ws),
-        });
+        const qLimit = parseOptionalNonNegInt(url.searchParams.get("limit"), "limit");
+        const qMaxBytes = parseOptionalNonNegInt(url.searchParams.get("maxBytes"), "maxBytes");
+        sendJson(
+          res,
+          200,
+          api.snapshots({
+            ...(ws ? { workspace: ws } : {}),
+            ...(url.searchParams.get("cursor")
+              ? { cursor: url.searchParams.get("cursor")! }
+              : {}),
+            ...(qLimit !== undefined ? { limit: qLimit } : {}),
+            ...(qMaxBytes !== undefined ? { maxBytes: qMaxBytes } : {}),
+          }),
+          corsHeaders,
+        );
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/v1/frame") {
+        const basesRaw = url.searchParams.get("bases");
+        const bases = basesRaw ? (JSON.parse(basesRaw) as ApiBaseSpec[]) : undefined;
+        const qMod = url.searchParams.get("modulus");
+        const qRes = url.searchParams.get("residue");
+        const qMaxPortals = parseOptionalNonNegInt(url.searchParams.get("maxPortals"), "maxPortals");
+        sendJson(
+          res,
+          200,
+          api.frame({
+            ...(url.searchParams.get("workspace")
+              ? { workspace: url.searchParams.get("workspace")! }
+              : {}),
+            ...(bases !== undefined ? { bases } : {}),
+            ...(qMaxPortals !== undefined ? { maxPortals: qMaxPortals } : {}),
+            ...(qMod !== null ? { modulus: qMod } : {}),
+            ...(qRes !== null ? { residue: qRes } : {}),
+          }),
+          corsHeaders,
+        );
         return;
       }
       if (req.method === "GET" && url.pathname === "/v1/equivocations") {
-        sendJson(res, 200, {
-          equivocations: api.store.detectEquivocation({ acrossWorkspaces: true }),
-        });
+        sendJson(
+          res,
+          200,
+          { equivocations: api.store.detectEquivocation({ acrossWorkspaces: true }) },
+          corsHeaders,
+        );
         return;
       }
       if (req.method === "GET" && url.pathname === "/v1/export") {
+        const format = (url.searchParams.get("format") ?? "").toLowerCase();
+        const accept = String(req.headers.accept ?? "").toLowerCase();
+        const wantRelative =
+          format === "0x84" ||
+          format === "relative" ||
+          (format === "" && accept.includes(RELATIVE_STREAM_CONTENT_TYPE));
+
         const cid = url.searchParams.get("cid") ?? undefined;
-        sendJson(res, 200, api.exportBundle(cid));
+        const cursor = url.searchParams.get("cursor") ?? undefined;
+        const qLimit = parseOptionalNonNegInt(url.searchParams.get("limit"), "limit");
+        const qMaxBytes = parseOptionalNonNegInt(url.searchParams.get("maxBytes"), "maxBytes");
+
+        if (wantRelative) {
+          const basesRaw = url.searchParams.get("bases");
+          const bases = basesRaw ? (JSON.parse(basesRaw) as ApiBaseSpec[]) : undefined;
+          const qMod = url.searchParams.get("modulus");
+          const qRes = url.searchParams.get("residue");
+          const qWs = url.searchParams.get("workspace") ?? undefined;
+          const includeSubtree = url.searchParams.get("subtree") === "1" || url.searchParams.get("subtree") === "true";
+          const stream = api.exportRelativeStream({
+            ...(qWs ? { workspace: qWs } : {}),
+            ...(cid ? { cid } : {}),
+            ...(bases !== undefined ? { bases } : {}),
+            includeSubtree,
+            ...(qMod !== null ? { modulus: qMod } : {}),
+            ...(qRes !== null ? { residue: qRes } : {}),
+            ...(cursor ? { cursor } : {}),
+            ...(qLimit !== undefined ? { limit: qLimit } : {}),
+            ...(qMaxBytes !== undefined ? { maxBytes: qMaxBytes } : {}),
+          });
+          const headers: Record<string, string> = {
+            "content-type": RELATIVE_STREAM_CONTENT_TYPE,
+            "cache-control": "no-store",
+            "x-aesa-format": "0x84",
+            "x-aesa-frame-count": String(stream.count),
+            "x-aesa-frame-total": String(stream.totalInFrame),
+            ...corsHeaders,
+          };
+          if (stream.headCid) headers["x-aesa-head-cid"] = stream.headCid;
+          if (stream.nextCursor) headers["x-aesa-next-cursor"] = stream.nextCursor;
+          res.writeHead(200, headers);
+          res.end(Buffer.from(stream.bytes));
+          return;
+        }
+
+        const since = url.searchParams.get("since") ?? undefined;
+        const includeMedia = url.searchParams.get("media") !== "0" && url.searchParams.get("media") !== "false";
+        sendJson(
+          res,
+          200,
+          api.exportPage({
+            ...(cid ? { cid } : {}),
+            ...(since ? { since } : {}),
+            ...(cursor ? { cursor } : {}),
+            ...(qLimit !== undefined ? { limit: qLimit } : {}),
+            ...(qMaxBytes !== undefined ? { maxBytes: qMaxBytes } : {}),
+            includeMedia,
+          }),
+          corsHeaders,
+        );
         return;
       }
       if (req.method === "POST" && url.pathname === "/v1/import") {
@@ -737,6 +1920,7 @@ export function createAesaApiServer(api: AesaNodeApi): Server {
               : {}),
             ...(typeof body["note"] === "string" ? { note: body["note"] } : {}),
           }),
+          corsHeaders,
         );
         return;
       }
@@ -749,19 +1933,21 @@ export function createAesaApiServer(api: AesaNodeApi): Server {
           200,
           await api.syncPullFromPeer(peerUrl, {
             ...(typeof body["note"] === "string" ? { note: body["note"] } : {}),
+            ...(typeof body["bearerToken"] === "string" ? { bearerToken: body["bearerToken"] } : {}),
           }),
+          corsHeaders,
         );
         return;
       }
       if (req.method === "POST" && url.pathname === "/v1/rpc") {
         const body = await readBody(req);
-        sendJson(res, 200, await api.handleJsonRpc(body));
+        sendJson(res, 200, await api.handleJsonRpc(body), corsHeaders);
         return;
       }
 
-      sendJson(res, 404, { error: "not found" });
+      sendJson(res, 404, { error: "not found" }, corsHeaders);
     } catch (err) {
-      sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+      sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) }, corsHeaders);
     }
   });
 }

@@ -35,6 +35,7 @@ import {
   attemptLineageAscent,
   centerCameraOnMint,
   drawOverlay,
+  ensureSelectedMintRays,
   findCrosshairTarget,
   fitViewportToMints,
   flyHyperbolic,
@@ -43,6 +44,7 @@ import {
   handleFindLocalMinibrot,
   handleMint,
   handleOmniSubmit,
+  handlePeerSyncPull,
   handleReplay,
   handleUrlIngest,
   keepLockedTargetCentered,
@@ -56,7 +58,9 @@ import {
   resize,
   selectMint,
   setContainerStack,
+  setCutProfile,
   setViewMode,
+  stepFramePage,
   switchWorkspace,
   toggleBlackSky,
   toggleDrawer,
@@ -552,7 +556,35 @@ document.getElementById("mintMode").addEventListener("change", () => {
   const isCenter = document.getElementById("mintMode").value === "center";
   document.getElementById("textModeInputs").style.display = isCenter ? "none" : "block";
   document.getElementById("centerModeInputs").style.display = isCenter ? "block" : "none";
+  const cutWrap = document.getElementById("cutProfileWrap");
+  if (cutWrap) cutWrap.style.opacity = isCenter ? "0.4" : "1";
 });
+const cutProfileSel = document.getElementById("cutProfileSelect");
+const omniProfileSel = document.getElementById("omniProfileSelect");
+if (cutProfileSel) {
+  cutProfileSel.addEventListener("change", (e) => setCutProfile(e.target.value));
+}
+if (omniProfileSel) {
+  omniProfileSel.addEventListener("change", (e) => setCutProfile(e.target.value));
+}
+
+const syncPullBtn = document.getElementById("syncPullBtn");
+const peerUrlInput = document.getElementById("peerUrlInput");
+if (syncPullBtn) syncPullBtn.addEventListener("click", handlePeerSyncPull);
+if (peerUrlInput) {
+  peerUrlInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      handlePeerSyncPull();
+    }
+  });
+}
+
+const mintPagePrevBtn = document.getElementById("mintPagePrevBtn");
+const mintPageNextBtn = document.getElementById("mintPageNextBtn");
+if (mintPagePrevBtn) mintPagePrevBtn.addEventListener("click", () => stepFramePage(-1));
+if (mintPageNextBtn) mintPageNextBtn.addEventListener("click", () => stepFramePage(1));
+
 document.getElementById("mintBtn").addEventListener("click", () => handleMint());
 document.getElementById("replayBtn").addEventListener("click", handleReplay);
 
@@ -791,6 +823,22 @@ async function init() {
   state.groove = data.groove || null;
   state.mints = data.mints || [];
   state.dagSummary = data.dag || null;
+  state.projectionPlan = data.plan || null;
+  state.planPortals = data.portals || [];
+  state.workspaceContainers = data.containers || [];
+  state.totalActiveMints = data.totalActiveMints ?? state.mints.length;
+  state.activeOffset = data.activeOffset ?? 0;
+  state.hasMoreActiveMints = Boolean(data.hasMoreActiveMints);
+  state.totalWorkspaceMints = data.totalWorkspaceMints ?? state.mints.length;
+  state.totalWorkspaceWireBytes = data.totalWorkspaceWireBytes ?? 0;
+  if (data.frame) {
+    state.frameInfo = {
+      depth: data.frame.depth ?? 0,
+      totalPeriod: data.frame.totalPeriod || String(data.frame.period ?? "1"),
+      log10Scale: data.frame.log10Scale ?? Math.log10(0.25),
+      fitsInGlobalF64: data.frame.fitsInGlobalF64 !== false,
+    };
+  }
   state.selectedMintId = state.mints[1]?.id ?? state.mints[0]?.id ?? null;
 
   const sel = document.getElementById("presetSelect");
@@ -821,6 +869,9 @@ async function init() {
   renderMintList();
   renderInspector();
   renderPopulatedBasesAndResources();
+  if (state.selectedMintId) {
+    ensureSelectedMintRays(state.selectedMintId);
+  }
   resize();
 }
 

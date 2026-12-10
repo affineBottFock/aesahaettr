@@ -15,7 +15,7 @@ Decentralized spatial and archival systems routinely couple three concerns that 
 
 We present **Æsahættr**, a strictly layered architecture that separates **mathematical immutability (Layer 0)** from **derived geometric visualization** and **historical social immutability (Layer 1)**. Layer 0 (`core/`, v0.4) is a zero-dependency, pure arbitrary-precision integer (`bigint`) specification that maps arbitrary finite byte strings and nested containers onto exact combinatorial addresses of the quadratic Mandelbrot set $M$ via Lavaurs characteristic root-ray pairs and associative tuning. Time is anchored directly to the prime numbers $\mathbb{P}$ without `prev` hash-chains or global ordinals; the canonical profinite splitting $\widehat{\mathbb{Z}} \cong \mathbb{Z}_2 \times \widehat{\mathbb{Z}}_{\text{odd}}$ couples each prime $p$ to a deterministic spatial groove cell $\Phi_L(p)$ in $\mathbb{Z}_2$ while reserving $\widehat{\mathbb{Z}}_{\text{odd}}$ for orthogonal **Prüfer temporal lenses** $U(r, Q)$ that provide disjoint forks, hierarchical time dilation, and Chinese Remainder Theorem (CRT) meeting channels. Standalone `v4` molecules $|p, a\rangle$ carry zero owner identity and zero timeline tags on wire.
 
-Above this frozen core, we construct: (i) a derived geometric engine (`numerics/`) and interactive first-person celestial viewer (`#camSphere`) driven by the exact group isomorphism $\mathrm{Isom}^+(\mathbb{H}^3) \cong \mathrm{PSL}(2,\mathbb{C}) \cong \mathrm{SO}^+(3,1)$ paired with `FrameStack` soft-rebasing for unbounded fractal depth; and (ii) a Layer-1 content-addressed IPLD Witness DAG (`storage/` & `userland/`) supporting cost-of-observation causal pinning, cryptographically provable offline equivocation detection without global consensus, post-quantum observer envelopes (`ML-DSA-44`, `ML-DSA-65`, `SLH-DSA`), compact 32-bin DFT wave headers for $O(1)$ gossip similarity, and 36-byte deterministic media indirection pointers. We evaluate the complete TypeScript reference implementation (`mvp-0`), verified by a mechanically enforced purity boundary (`13` core files, zero external/numeric imports) and `21` automated test suites (`95` passing tests) including live **two-node localhost HTTP** witness sync and equivocation proofs. Wide-area / IPFS / libp2p transport is Future Work built on this protocol groundwork.
+Above this frozen core, we construct: (i) a derived geometric engine (`numerics/`) and interactive first-person celestial viewer (`#camSphere`) driven by the exact group isomorphism $\mathrm{Isom}^+(\mathbb{H}^3) \cong \mathrm{PSL}(2,\mathbb{C}) \cong \mathrm{SO}^+(3,1)$ paired with `FrameStack` soft-rebasing for unbounded fractal depth; and (ii) a Layer-1 content-addressed IPLD Witness DAG (`storage/` & `userland/`) supporting cost-of-observation causal pinning, cryptographically provable offline equivocation detection without global consensus, post-quantum observer envelopes (`ML-DSA-44`, `ML-DSA-65`, `SLH-DSA`), compact 32-bin DFT wave headers for $O(1)$ gossip similarity, and 36-byte deterministic media indirection pointers. We evaluate the complete TypeScript reference implementation (`mvp-0`), verified by a mechanically enforced purity boundary (`13` core files, zero external/numeric imports) and `26` automated test suites (`119` passing tests) including crash-safe batched storage, `CutProfile` v1 deterministic cutting, `AES-256-GCM` / `scrypt` AEAD payload vaults, `0x84` anchor-relative wire streams, and live **two-node HTTP** incremental `?since=` delta sync with media replication and equivocation proofs. Wide-area / IPFS / libp2p discovery remains Future Work built on this protocol groundwork.
 
 ---
 
@@ -57,7 +57,7 @@ $$a = \bigl(\text{kind} \in \{\text{model-leaf},\, \text{center},\, \text{tuned-
 
 Containment, wake membership, and cross-base equivalence operate directly on the factorized representation via lazy bit-stream comparison without ever flattening deep chains.
 
-### 2.3 Direct Prime Axis and Profinite Splitting $\widehat{\mathbb{Z}} \cong \mathbb{Z}_2 \times \widehat{\mathbb{Z}}_{\text{odd}}$
+### 2.3 Direct Prime Axis and Profinite Splitting
 
 Rather than tracking a global ordinal $n = \pi(p)$ or embedding `prev` hash links in `core/`, ticks are prime integers $p \ge 2$ directly (`#0Timeline`). Local primality (`core/time/primes.ts`) is enforced via deterministic 12-base Miller–Rabin (provably exact for all $p < 3.317 \times 10^{24} \approx 2^{81}$) combined with a strong Lucas probable-prime test (**strengthened Baillie–PSW**) for all $p \ge 2^{81}$.
 
@@ -68,7 +68,7 @@ $$\widehat{\mathbb{Z}} \;=\; \varprojlim_n \mathbb{Z}/n\mathbb{Z} \;\cong\; \und
 1. **Spatial Groove $\Phi_L(p)$ in $\mathbb{Z}_2$ (`PHI_VERSION = 2`, `bitrev-dyadic`):**
    $$\Phi_L(2) = 0, \qquad \Phi_L(p) = \mathrm{rev}_L\!\left(\frac{p - 1}{2}\right) \in \{0, \dots, 2^L - 1\} \quad (p \ge 3)$$
    where $\mathrm{rev}_L$ reverses the lowest $L$ bits. The groove is strictly prefix-nested across $L$, and the protocol pins the cell width deterministically from $p$ with **zero wire overhead**:
-   $$L(p) = \operatorname{clamp}\!\left(\left\lfloor \frac{\operatorname{bitLength}(p)}{4} \right\rfloor,\; 4,\; 12\right)$$
+   $$L(p) = \mathrm{clamp}\!\left(\left\lfloor \frac{\mathrm{bitLength}(p)}{4} \right\rfloor,\; 4,\; 12\right)$$
    Pinning $L(p)$ eliminates sender-controlled lightcone inflation: an adversary cannot claim a looser cell width on wire to forge groove consistency.
 
 2. **Prüfer Temporal Lenses in $\widehat{\mathbb{Z}}_{\text{odd}}$ (`core/time/prufer.ts`):**
@@ -77,7 +77,7 @@ $$\widehat{\mathbb{Z}} \;=\; \varprojlim_n \mathbb{Z}/n\mathbb{Z} \;\cong\; \und
    with `ROOT_TIMELINE` $= U(0, 1)$. This topology yields four algebraic properties with zero protocol special-casing:
    - **CRT space–time orthogonality:** Because $\gcd(Q, 2^{L+1}) = 1$ for every odd $Q$, any temporal lens $U(r, Q)$ and spatial groove cell $\Phi_L(p)$ combine into a unique arithmetic progression modulo $Q \cdot 2^{L+1}$, guaranteeing infinitely many valid primes by Dirichlet's theorem (`findEraNear`).
    - **Disjoint forks:** Distinct residues $r_1 \not\equiv r_2 \pmod q$ modulo the same odd prime $q$ share zero primes.
-   - **Synchronous meeting channels:** Coprime lenses $U(r_A, Q_A)$ and $U(r_B, Q_B)$ intersect infinitely often at $U(r_{AB}, \operatorname{lcm}(Q_A, Q_B))$.
+   - **Synchronous meeting channels:** Coprime lenses $U(r_A, Q_A)$ and $U(r_B, Q_B)$ intersect infinitely often at $U(r_{AB}, \mathrm{lcm}(Q_A, Q_B))$.
    - **Hierarchical dilation:** Divisibility $Q_1 \mid Q_2$ nests sub-timelines and naturally dilates tick density by $1/\varphi(Q)$ (checked against the Bombieri–Vinogradov equidistribution regime $Q \cdot 2^{L+1} \le \sqrt{p}$).
 
 ### 2.4 Wire Format (`RECORD_VERSION = 4`) and Local Anti-Spoofing
@@ -112,7 +112,7 @@ $$\text{pixel} \;=\; \underbrace{\langle H, q \mid}_{\text{\#camSphere frustum}}
 - **Green's potential & 3D lifts:** Maps escape potential $G_M(c)$ and local scale altitude into the Poincaré Bulk Ball $B^3 \cong \mathbb{H}^3$ and Hopf fibration $S^3 \to S^2$.
 - **Soft-rebasing (`FrameStack`):** Descending into a baby copy $M_A$ resets the local straightened coordinate frame to `halfW = 1.9`, eliminating `f64` underflow across arbitrary nesting depths. For deep 2D boundary zooms past `halfW < 1e-13`, BigInt reference-orbit perturbation (`perturbation/`) renders smooth escape tiles cleanly.
  
-### 3.3 Exact $\mathrm{SL}(2,\mathbb{C})$ Double-Cover Lorentz Sky Camera (`#camSphere`)
+### 3.3 Exact SL(2, ℂ) Double-Cover Lorentz Sky Camera (`#camSphere`)
 
 Early 3D prototypes that placed mints on an interior ball shell ($r \approx 0.75$) and translated the camera via gyrovector Möbius addition (`mobiusAddB3`) encountered two fundamental failures: (i) the observer flew *past* the interior shell at $\approx 3\times$ zoom, flipping tight sibling constellations behind the camera before they could separate; and (ii) composing boosts as $a \in B^3$ suffered catastrophic $1 - |a|^2 \to 0$ `f64` cancellation past rapidity $\rho \approx 15$ alongside Wigner–Thomas rotation drift.
 
@@ -124,7 +124,7 @@ while storing the camera in the **numerically stabler double-cover representatio
 
 Active-container molecules, child portals, groove rays, and the stereographically wrapped Mandelbrot boundary live on the celestial boundary $S^2 = \partial\mathbb{H}^3$ as unit directions $\mathbf{s}$. Projection lifts $\mathbf{s}$ to a spinor $u \in \mathbb{C}^2$, applies $v = M u$, and recovers the camera direction via the Hopf map (with a Doppler / conformal stretch factor from the same evaluation):
 
-$$\mathbf{d}_{\text{cam}} = \frac{\bigl(2\operatorname{Re}(\bar v_0 v_1),\; 2\operatorname{Im}(\bar v_0 v_1),\; |v_0|^2 - |v_1|^2\bigr)}{|v_0|^2 + |v_1|^2}$$
+$$\mathbf{d}_{\text{cam}} = \frac{\bigl(2\mathrm{Re}(\bar v_0 v_1),\; 2\mathrm{Im}(\bar v_0 v_1),\; |v_0|^2 - |v_1|^2\bigr)}{|v_0|^2 + |v_1|^2}$$
 
 Head rotations left-multiply by $\mathrm{SU}(2)$ elements (unit quaternions), forward/backward flight left-multiplies by Hermitian boosts $B_z(\Delta\rho)$, and floating-point drift is corrected by the exact renormalization $M \leftarrow M / \sqrt{\det M}$ (inverse is the ordinary $\mathrm{SL}(2,\mathbb{C})$ inverse). Flying into a constellation produces exact **relativistic aberration of starlight** — conformal magnification $e^{+\rho}$ ahead with zero FOV distortion — verified jitter-free through $\rho \approx 32$ ($\sim 10^{14}\times$ in `f64`) before `FrameStack` hands off to deeper containers. Exact polar decomposition $M = U\cdot B$ with $U \in \mathrm{SU}(2)$ recovers pure head orientation $q_{\text{cam}}$ to render parent/outer-lineage molecules on a concentric outer ancestor shell so spatial context never disappears.
 
@@ -156,13 +156,13 @@ Lossless v4 blocks act as the *particle* layer. Alongside them, every snapshot c
 
 Embedding raw megabyte media directly as external angles would create millions of dyadic bits. Instead, Layer 1 splits arbitrary files, images, audio, video, or fetched URL snapshots into deterministic **256 KiB `raw` chunks** indexed by a canonical `dag-json` `MediaManifest`, and mints a fixed **36-byte deterministic leaf payload** into `core/`:
 
-$$\text{leaf} = \underbrace{\texttt{0x41 0x45 0x53 0x41}}_{\text{magic }\texttt{"AESA"}} \;\|\; \operatorname{SHA-256}(\text{canonical } \text{MediaManifest bytes})$$
+$$\text{leaf} = \underbrace{\texttt{0x41 0x45 0x53 0x41}}_{\text{magic }\texttt{"AESA"}} \;\|\; \mathrm{SHA\text{-}256}(\text{canonical } \text{MediaManifest bytes})$$
 
 The resulting `core/` v4 wire record stays **~53 bytes**, while any peer deterministically reconstructs the exact `MediaManifest` CIDv1 (`decodeMediaLeafPointer`) and reassembles the full payload byte-for-byte.
 
-### 4.5 Transport Scope in `mvp-0` (Groundwork, Not a Finished Mesh)
+### 4.5 Transport Scope in `mvp-0` (Hardened HTTP Groundwork, Not Yet a WAN Mesh)
 
-The witness *protocol* (CIDv1 blocks, signed snapshots, spectral gossip headers, export/import bundles, `/v1/sync/pull`, equivocation proofs) is implemented and tested end-to-end. The *transport* in this first public cut is intentionally minimal: `api/` and `view/` HTTP servers bind to **`127.0.0.1`**, expose **no authentication**, and store node signing material in plaintext under `.aesa-store/`. The automated “2-node P2P” suite therefore means **two local processes exchanging HTTP**, not a wide-area discovery/gossip network. That local loop is the required groundwork; WAN / IPFS / libp2p deployment is Future Work (§6).
+The witness *protocol* (atomic batched CIDv1 blocks, signed snapshots, spectral gossip headers, incremental `?since=` delta export/import with media chunk replication, `/v1/sync/pull`, `0x84` anchor-relative streams, AEAD payload vaults, equivocation proofs) is implemented and tested end-to-end. The HTTP transport supports optional timing-safe Bearer authentication (`--token`), CORS origin allowlists (`--cors`), bounded request/page limits, and explicit non-loopback host binding (`--host`), while keeping node signing keys in `.aesa-store/`. Wide-area peer discovery and gossip routing (IPFS / libp2p mesh) remain Future Work (§6).
 
 ---
 
@@ -174,15 +174,15 @@ The reference implementation (`mvp-0/`) is written in strict TypeScript on Node.
 | --- | --- | --- | --- |
 | **Layer 0** | `core/` | 13 files (4,237 LOC): `word`, `codec`, `combinatorics`, `tuning`, `address`, `time`, `record` v4 | Enforced by `npm run check:boundary`: **0** numerics/external imports |
 | **Geometry** | `numerics/` | Ray landing, Newton + soft ball certification, Green potential, `FrameStack`, BigInt perturbation, $\mathbb{H}^3$ / Hopf $S^3$ | Verified across deep nesting & perturbation tile suites |
-| **Layer 1** | `storage/`, `userland/` | CIDv1 IPLD blockstore, `WitnessDagStore`, DFT wave headers, `AESA` media chunking, Ed25519 / PQ envelopes | Verified across persistence reboots, PQ signatures & fork proofs |
-| **Interfaces** | `api/`, `cli/`, `view/` | REST v1 + JSON-RPC 2.0, headless `aesa` CLI, `#camSphere` $\mathrm{SL}(2,\mathbb{C})$ explorer (localhost, no auth) | Verified via live 2-node local HTTP sync & CLI pipeline tests |
+| **Layer 1 & `#userLand`** | `storage/`, `session/`, `userland/` | Atomic batched CIDv1 IPLD blockstore, `WitnessDagStore`, DFT wave headers, `AESA` media chunking, `CutProfile` v1, `AES-256-GCM` AEAD vaults, Ed25519 / PQ envelopes, `ProjectionPlan` | Verified across crash-safe persistence reboots, PQ signatures, AEAD tamper rejection & fork proofs |
+| **Interfaces** | `api/`, `cli/`, `view/`, `index.ts` | Bounded REST v1 + JSON-RPC 2.0 + `0x84` streams + Bearer/CORS guardrails, embeddable `openAesaNode` SDK, headless `aesa` CLI, lazy `#camSphere` $\mathrm{SL}(2,\mathbb{C})$ explorer | Verified via live 2-node HTTP delta sync, streaming, benchmark & CLI pipeline tests |
 
-**Verification Suite Results (`npm run typecheck && npm run check:boundary && npm test`):**
-- **21 / 21 test suites, 95 / 95 tests passing** (full suite runtime ~6.5 s, dominated by exhaustive period 1–12 Lavaurs pairing verification).
+**Verification Suite Results (`npm run typecheck && npm run check:boundary && npm test && npm run bench`):**
+- **26 / 26 test suites, 119 / 119 tests passing** (full suite runtime ~6–8 s, dominated by exhaustive period 1–12 Lavaurs pairing verification).
 - **Combinatorics & Tuning:** Exact Lavaurs pair counts matching Corollary 3.3 for periods $n = 1 \dots 12$; exact center-partner lookup for periods $2 \dots 9$; deep nested tuning and lazy equality verified without flat expansion.
 - **Spacetime & Prüfer CRT:** Cosmic-depth AP-jump minting at $p \sim 10^{26}$ within Bombieri–Vinogradov bounds; disjoint forks vs. synchronous CRT intersections $U(1, 3) \cap U(2, 5) = U(7, 15)$; anti-spoofing rejection of composite ticks, forged cell widths, invalid root pairs, and malformed padding.
 - **Lorentz / spinor camera:** $\det M = 1$ renormalization, $M M^{-1} = I$, conformal $e^\rho$ magnification, and polar $M = U\cdot B$ verified through $\rho \approx 32$ (past the old $4\times 4$ Gram–Schmidt cliff at $\rho \approx 18$).
-- **2-Node Local Witness Sync & Equivocation (`tests/vectors/p2p-sync.test.ts`):** Two live **localhost** HTTP nodes (Node A using `ed25519`, Node B using post-quantum `ml-dsa-44`) mint on distinct Prüfer lenses, verify cross-node wire records via JSON-RPC 2.0, perform mutual `/v1/sync/pull` with spectral resonance and causal pinning, execute the full headless CLI `mint → verify → export → import → query` pipeline, and deterministically detect cryptographic equivocation when Author A signs a conflicting fork dropping an earlier witnessed snapshot. This validates the witness protocol; it does not yet claim WAN peer discovery.
+- **2-Node HTTP Delta Sync, Encryption & Equivocation (`tests/vectors/p2p-sync.test.ts`, `tests/vectors/encryption.test.ts`, `scripts/bench.ts`):** Two live HTTP nodes (Node A using `ed25519`, Node B using post-quantum `ml-dsa-44`) mint on distinct Prüfer lenses, replicate blind `AENC` v1 AEAD ciphertexts and `AESA` media chunks via incremental `?since=` delta pulls (~5,388 mints/s batched writes, `0x84` stream 7.7× smaller than JSON, 0-page no-op sync), verify cross-node wire records via JSON-RPC 2.0, execute the full headless CLI `keygen → cut → verify → export → import → query` pipeline, and deterministically detect cryptographic equivocation when Author A signs a conflicting fork dropping an earlier witnessed snapshot.
 
 ---
 

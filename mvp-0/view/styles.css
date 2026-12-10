@@ -496,10 +496,27 @@ canvas {
   border-bottom-color: rgba(56, 189, 248, 0.55);
 }
 .omni-base {
-  flex: 0 0 175px;
+  flex: 0 0 155px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--cyan) !important;
   border-right: 1px solid rgba(142, 163, 195, 0.22) !important;
+}
+.omni-profile {
+  flex: 0 0 92px;
+  background: transparent;
+  border: none;
+  border-right: 1px solid rgba(142, 163, 195, 0.22);
+  border-radius: 0;
+  color: var(--violet);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  padding: 5px 6px;
+  outline: none;
+  cursor: pointer;
+}
+.omni-profile option {
+  background: #0c121e;
+  color: var(--text);
 }
 .omni-payload {
   flex: 1 1 auto;

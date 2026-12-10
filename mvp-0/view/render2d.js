@@ -355,6 +355,11 @@ export function draw2DOverlay() {
   }
 
   const labelQueue = [];
+  const dense2d = state.mints.length > 400;
+  const cell2d = dense2d ? 5 : 0;
+  const occupied2d = dense2d ? new Set() : null;
+  const maxLabels2d = 96;
+
   for (const m of state.mints) {
     const sameCont = isSameContainer(m);
     const matchLens = passesActiveLens(m);
@@ -365,6 +370,16 @@ export function draw2DOverlay() {
     const isRep = m.id === state.replayingId;
     const isSel = m.id === state.selectedMintId;
     const isHov = m.id === state.hoveredMintId;
+    const isPinned = isRep || isSel || isHov;
+
+    if (occupied2d && !isPinned) {
+      const gx = (x / cell2d) | 0;
+      const gy = (y / cell2d) | 0;
+      const key = (gx << 16) ^ gy;
+      if (occupied2d.has(key)) continue;
+      occupied2d.add(key);
+    }
+
     const localActive = !isLocalRebaseMode() || sameCont;
     const dimmed = !matchLens || !localActive;
 
@@ -377,23 +392,25 @@ export function draw2DOverlay() {
           : m.kind === "center"
             ? "#a78bfa"
             : "#10b981";
-    const r = isRep ? 7.5 : isSel ? 6.2 : isHov ? 5.6 : dimmed ? 3.2 : 4.6;
+    const r = isRep ? 7.5 : isSel ? 6.2 : isHov ? 5.6 : dimmed ? 3.2 : (dense2d ? 3.6 : 4.6);
 
     oCtx.beginPath();
     oCtx.arc(x, y, r, 0, Math.PI * 2);
     oCtx.fillStyle = color;
     oCtx.fill();
-    oCtx.lineWidth = isSel || isRep || isHov ? 2.2 : 1.0;
-    oCtx.strokeStyle = isSel || isRep || isHov ? "#ffffff" : "#05070c";
-    oCtx.stroke();
+    if (!dense2d || isPinned) {
+      oCtx.lineWidth = isPinned ? 2.2 : 1.0;
+      oCtx.strokeStyle = isPinned ? "#ffffff" : "#05070c";
+      oCtx.stroke();
+    }
 
-    if (showLabels && (!dimmed || isSel || isRep || isHov)) {
+    if (showLabels && (!dimmed || isPinned) && (isPinned || labelQueue.length < maxLabels2d)) {
       labelQueue.push({
         priority: isRep ? 3 : isSel ? 2 : isHov ? 1.5 : 0,
         x: x + 8,
         y: y - 6,
         text: m.label,
-        highlight: isSel || isRep || isHov,
+        highlight: isPinned,
       });
     }
   }

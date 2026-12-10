@@ -3,6 +3,7 @@ dist/
 *.tsbuildinfo
 .DS_Store
 .aesa-store/
+.aesa-store-cache/
 .evdam-store/
 .obsidian/
 .cursor/
@@ -13,3 +14,4 @@ docs/RELEASE.md
 *.pkcs8.pem
 *cold*
 aesahaettr-cold/
+

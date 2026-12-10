@@ -32,7 +32,7 @@ $$\text{pixel} \;=\; \underbrace{\langle H, q \mid}_{\text{\#camSphere frustum}}
 
 ---
 
-## 3. Exact $\mathrm{SL}(2,\mathbb{C})$ Double-Cover Lorentz Sky Camera (`#camSphere`)
+## 3. Exact SL(2, ℂ) Double-Cover Lorentz Sky Camera (`#camSphere`)
 
 The Poincaré Ball $\mathbb{H}^3$ has celestial boundary $\partial\mathbb{H}^3 = S^2 \cong \mathbb{C}\mathbb{P}^1$ (the Riemann sphere carrying the stereographically wrapped Mandelbrot plane). Its orientation-preserving isometry group has three isomorphic realizations:
 

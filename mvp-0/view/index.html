@@ -79,10 +79,16 @@
               <option value="center">Center (Lavaurs root)</option>
             </select>
           </div>
-          <div style="display:flex;align-items:flex-end;padding-bottom:3px;">
-            <label style="display:flex;align-items:center;gap:5px;margin:0;color:var(--text);cursor:pointer;">
-              <input type="checkbox" id="explodeCharsChk" checked /> Explode chars
-            </label>
+          <div id="cutProfileWrap">
+            <label for="cutProfileSelect">CutProfile v1</label>
+            <select id="cutProfileSelect" title="Determines how multi-unit UTF-8 text is cut into |p, a⟩ molecules (zero truncation)">
+              <option value="aesa-cut-v1-default">token · flat siblings (default)</option>
+              <option value="aesa-cut-v1-grapheme" selected>grapheme · flat siblings</option>
+              <option value="aesa-cut-v1-grapheme-branching">grapheme · branching portals</option>
+              <option value="aesa-cut-v1-explode">grapheme · linear χ chain</option>
+              <option value="aesa-cut-v1-line">line · flat siblings</option>
+              <option value="aesa-cut-v1-atom">atom · single leaf</option>
+            </select>
           </div>
         </div>
 
@@ -199,7 +205,13 @@
       <div class="card">
         <h2>
           <span>Molecules |p, a⟩ (all visible; ⟨Q,r| highlighted)</span>
+          <span class="badge ok" id="mintPageBadge">0/0</span>
         </h2>
+        <div class="row" id="mintPagerBar" style="display:none;margin-bottom:6px;align-items:center;">
+          <button class="btn small shrink" id="mintPagePrevBtn">◀ Older</button>
+          <span id="mintPageLabel" style="font-size:10.5px;color:var(--muted);text-align:center;flex:1;"></span>
+          <button class="btn small shrink" id="mintPageNextBtn">Newer ▶</button>
+        </div>
         <div class="mint-list" id="mintList"></div>
       </div>
     </div>
@@ -307,6 +319,27 @@
 
       <div class="card">
         <h2>
+          <span>Peer Sync &amp; Wave Resonance (Delta)</span>
+          <span class="badge ok" id="syncStatusBadge">IDLE</span>
+        </h2>
+        <label for="peerUrlInput">Remote Æsahættr API URL (e.g. http://127.0.0.1:4180)</label>
+        <input type="text" id="peerUrlInput" class="mono" placeholder="http://127.0.0.1:4180" />
+        <label for="peerTokenInput">Bearer Token (optional — for protected peers)</label>
+        <div class="row">
+          <input type="password" id="peerTokenInput" class="mono" placeholder="optional --token secret" />
+          <button class="btn emerald small shrink" id="syncPullBtn">Pull Delta</button>
+        </div>
+        <div class="kv" id="syncResultKv">
+          <span class="k">Status</span><span class="v">Enter peer URL &amp; pull delta snapshots, mints &amp; media.</span>
+        </div>
+        <div class="bar-meter" id="syncResonanceMeter" style="display:none;">
+          <div class="bar-fill" id="syncResonanceBar"></div>
+        </div>
+        <div class="error-msg" id="syncErr"></div>
+      </div>
+
+      <div class="card">
+        <h2>
           <span>Resource Manager</span>
           <span class="badge ok" id="resTotalBadge">0 molecules</span>
         </h2>
@@ -357,6 +390,14 @@
         placeholder="base (empty = current)"
         title="Optional base label / preset / URL (e.g. root, p2, https://...). Leave empty to continue current lineage."
       />
+      <select id="omniProfileSelect" class="omni-profile" title="CutProfile v1 for omnifield minting">
+        <option value="aesa-cut-v1-default">token</option>
+        <option value="aesa-cut-v1-grapheme" selected>grapheme</option>
+        <option value="aesa-cut-v1-grapheme-branching">branch</option>
+        <option value="aesa-cut-v1-explode">χ-chain</option>
+        <option value="aesa-cut-v1-line">line</option>
+        <option value="aesa-cut-v1-atom">atom</option>
+      </select>
       <input
         type="text"
         id="omniPayloadInput"

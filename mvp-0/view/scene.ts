@@ -60,6 +60,16 @@ import {
   decodeMediaLeafPointer,
 } from "../storage/media.ts";
 import {
+  CUT_PROFILE_DEFAULT,
+  CUT_PROFILE_EXPLODE_LEGACY,
+  type CutProfileV1,
+  cutPayload,
+} from "../userland/cut.ts";
+import {
+  type DisposableLandingCache,
+  addressCacheKey,
+} from "./landing-cache.ts";
+import {
   type Complex,
   type Vec3,
   FrameStack,
@@ -845,8 +855,13 @@ export function landPersistedMint(
     readonly isVisit?: boolean;
     readonly baseLabels?: readonly (string | undefined)[];
     readonly resolveMediaManifest?: (manifestCid: string) => MediaManifest | null;
+    /** Omit heavy polyline ray arrays during bulk frame init (`false` by default in lazy frame mode). */
+    readonly includeRays?: boolean;
+    /** Optional disposable sidecar cache (`Address + numericsVersion -> landed coords`). */
+    readonly landingCache?: DisposableLandingCache;
   } = {},
 ): LandedMintPacket {
+  const includeRays = meta.includeRays !== false;
   const wire =
     mintOrWire instanceof Uint8Array ? mintOrWire : serializeMint(mintOrWire);
   const mint = deserializeMint(wire);
@@ -881,61 +896,99 @@ export function landPersistedMint(
   let rayPaths: readonly (readonly Complex[])[] = [];
   let localRayPaths: readonly (readonly Complex[])[] = [];
   let summary: string;
+  let gpPotential: number;
 
-  const modelAddr: Address = {
-    kind: place.kind === "tuned-leaf" ? "model-leaf" : place.kind,
-    bases: [],
-    modelWord: place.modelWord,
-    modelMates: place.kind === "center" ? place.modelMates : [place.modelWord],
-    word: place.modelWord,
-    mates: place.kind === "center" ? place.modelMates : [place.modelWord],
-  };
+  const cacheKey = !includeRays && meta.landingCache ? addressCacheKey(place) : null;
+  const cached = cacheKey && meta.landingCache ? meta.landingCache.getCoords(cacheKey) : undefined;
 
-  if (bases.length === 0) {
-    const landed = landAddress(place, { ray: { depth: 42, sharpness: 5, escapeRadius: 2048 } });
-    cPt = landed.c;
-    localCPt = landed.c;
-    rootPt = landed.root;
-    localScale = landed.localScale;
-    certifiedRadius = landed.certifiedRadius;
-    refined = landed.refined;
-    rayPaths = landed.rays.map((r) => trimPathToViewport(r.path, 4.5));
-    localRayPaths = rayPaths;
-    summary = landed.summary;
-  } else if (!shallow) {
-    const stack = new FrameStack(bases);
-    const rebased = stack.landInActiveFrame(place, { refine: true });
-    cPt = rebased.c;
-    localCPt = rebased.localC;
-    localScale = stack.activeScale();
-    refined = rebased.refined;
-    const localLanded = landAddress(modelAddr, {
-      ray: { depth: 36, sharpness: 5, escapeRadius: 1024, recordPath: true },
-    });
-    localRayPaths = localLanded.rays.map((r) => trimPathToViewport(r.path, 4.5));
-    summary = `${place.kind} (soft-rebased depth=${bases.length}, P=${totalBasePeriod.toString()})`;
+  if (cached) {
+    cPt = cached.c;
+    localCPt = cached.localC;
+    rootPt = cached.root;
+    localScale = cached.localScale;
+    certifiedRadius = cached.certifiedRadius;
+    refined = cached.refined;
+    gpPotential = cached.greenPotential;
+    summary = cached.summary;
   } else {
-    const landed = landAddress(place, { ray: { depth: 42, sharpness: 5, escapeRadius: 2048 } });
-    const localLanded = landAddress(modelAddr, {
-      ray: { depth: 36, sharpness: 5, escapeRadius: 1024, recordPath: true },
-    });
-    cPt = landed.c;
-    localCPt = localLanded.c;
-    rootPt = landed.root;
-    localScale = landed.localScale;
-    certifiedRadius = landed.certifiedRadius;
-    refined = landed.refined;
-    rayPaths = landed.rays.map((r) => trimPathToViewport(r.path, 4.5));
-    localRayPaths = localLanded.rays.map((r) => trimPathToViewport(r.path, 4.5));
-    summary = landed.summary;
+    const modelAddr: Address = {
+      kind: place.kind === "tuned-leaf" ? "model-leaf" : place.kind,
+      bases: [],
+      modelWord: place.modelWord,
+      modelMates: place.kind === "center" ? place.modelMates : [place.modelWord],
+      word: place.modelWord,
+      mates: place.kind === "center" ? place.modelMates : [place.modelWord],
+    };
+
+    if (bases.length === 0) {
+      const landed = landAddress(place, {
+        ray: { depth: 42, sharpness: 5, escapeRadius: 2048, recordPath: includeRays },
+      });
+      cPt = landed.c;
+      localCPt = landed.c;
+      rootPt = landed.root;
+      localScale = landed.localScale;
+      certifiedRadius = landed.certifiedRadius;
+      refined = landed.refined;
+      if (includeRays) {
+        rayPaths = landed.rays.map((r) => trimPathToViewport(r.path, 4.5));
+        localRayPaths = rayPaths;
+      }
+      summary = landed.summary;
+    } else if (!shallow) {
+      const stack = new FrameStack(bases);
+      const rebased = stack.landInActiveFrame(place, { refine: true });
+      cPt = rebased.c;
+      localCPt = rebased.localC;
+      localScale = stack.activeScale();
+      refined = rebased.refined;
+      if (includeRays) {
+        const localLanded = landAddress(modelAddr, {
+          ray: { depth: 36, sharpness: 5, escapeRadius: 1024, recordPath: true },
+        });
+        localRayPaths = localLanded.rays.map((r) => trimPathToViewport(r.path, 4.5));
+      }
+      summary = `${place.kind} (soft-rebased depth=${bases.length}, P=${totalBasePeriod.toString()})`;
+    } else {
+      const landed = landAddress(place, {
+        ray: { depth: 42, sharpness: 5, escapeRadius: 2048, recordPath: includeRays },
+      });
+      const localLanded = landAddress(modelAddr, {
+        ray: { depth: 36, sharpness: 5, escapeRadius: 1024, recordPath: includeRays },
+      });
+      cPt = landed.c;
+      localCPt = localLanded.c;
+      rootPt = landed.root;
+      localScale = landed.localScale;
+      certifiedRadius = landed.certifiedRadius;
+      refined = landed.refined;
+      if (includeRays) {
+        rayPaths = landed.rays.map((r) => trimPathToViewport(r.path, 4.5));
+        localRayPaths = localLanded.rays.map((r) => trimPathToViewport(r.path, 4.5));
+      }
+      summary = landed.summary;
+    }
+
+    gpPotential = greenPotential(cPt, 256).potential;
+    if (cacheKey && meta.landingCache) {
+      meta.landingCache.setCoords(cacheKey, {
+        c: cPt,
+        localC: localCPt,
+        root: rootPt,
+        localScale,
+        certifiedRadius,
+        refined,
+        greenPotential: gpPotential,
+        summary,
+      });
+    }
   }
 
-  const gp = greenPotential(cPt, 256);
   const approxScale =
     localScale > 0 ? localScale : Math.pow(10, -Math.min(280, bases.length * 2.5));
   const scaleAlt = hyperbolicScaleAltitude(approxScale);
   const boundaryPos = complexToBoundaryS2(cPt);
-  const ballPos = complexToPoincareBall(cPt, { altitude: scaleAlt, greenPotential: gp.potential });
+  const ballPos = complexToPoincareBall(cPt, { altitude: scaleAlt, greenPotential: gpPotential });
   const hopfPhase = temporalPhaseForPrime(mint.p, timeline.modulus);
   const hopfPos = stereographicS3ToR3(hopfLiftToS3(boundaryPos, hopfPhase));
 
@@ -1038,7 +1091,7 @@ export function landPersistedMint(
     root: rootPt,
     localScale,
     scaleAltitude: scaleAlt,
-    greenPotential: gp.potential,
+    greenPotential: gpPotential,
     ballPos,
     boundaryPos,
     spherePos: ballPos,
@@ -1052,133 +1105,176 @@ export function landPersistedMint(
   };
 }
 
-/** Split long text into clean phrase/word chunks (<= maxCharsPerChunk, capped at maxChunks). */
-function splitLongTextIntoChunks(
-  text: string,
-  maxCharsPerChunk = 64,
-  maxChunks = 48,
-): string[] {
-  const paragraphs = text
-    .split(/\r?\n+/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  const chunks: string[] = [];
-  for (const para of paragraphs) {
-    const words = para.split(/\s+/);
-    let buf = "";
-    for (const w of words) {
-      if (chunks.length >= maxChunks) break;
-      if (!buf) {
-        buf = w.slice(0, maxCharsPerChunk);
-      } else if (buf.length + 1 + w.length <= maxCharsPerChunk) {
-        buf += " " + w;
-      } else {
-        chunks.push(buf);
-        buf = w.slice(0, maxCharsPerChunk);
-      }
-    }
-    if (buf && chunks.length < maxChunks) chunks.push(buf);
-    if (chunks.length >= maxChunks) break;
+/**
+ * Trace external rays (`rayPaths` & `localRayPaths`) on demand for a single persisted mint.
+ * Used when the inspector selects a mint that was loaded via lazy bulk init (which omits rays).
+ */
+export function traceMintRays(mintOrWire: Mint | Uint8Array): {
+  readonly rayPaths: readonly (readonly Complex[])[];
+  readonly localRayPaths: readonly (readonly Complex[])[];
+} {
+  const wire =
+    mintOrWire instanceof Uint8Array ? mintOrWire : serializeMint(mintOrWire);
+  const mint = deserializeMint(wire);
+  const place = mint.place;
+  const bases = place.bases;
+  const totalBasePeriod = totalBasePeriodBigInt(bases);
+  const shallow = bases.length === 0 || totalBasePeriod <= 12n;
+
+  const modelAddr: Address = {
+    kind: place.kind === "tuned-leaf" ? "model-leaf" : place.kind,
+    bases: [],
+    modelWord: place.modelWord,
+    modelMates: place.kind === "center" ? place.modelMates : [place.modelWord],
+    word: place.modelWord,
+    mates: place.kind === "center" ? place.modelMates : [place.modelWord],
+  };
+
+  if (bases.length === 0) {
+    const landed = landAddress(place, {
+      ray: { depth: 42, sharpness: 5, escapeRadius: 2048, recordPath: true },
+    });
+    const rays = landed.rays.map((r) => trimPathToViewport(r.path, 4.5));
+    return { rayPaths: rays, localRayPaths: rays };
   }
-  return chunks.length > 0 ? chunks : [text.slice(0, maxCharsPerChunk)];
+  if (!shallow) {
+    const localLanded = landAddress(modelAddr, {
+      ray: { depth: 36, sharpness: 5, escapeRadius: 1024, recordPath: true },
+    });
+    return {
+      rayPaths: [],
+      localRayPaths: localLanded.rays.map((r) => trimPathToViewport(r.path, 4.5)),
+    };
+  }
+  const landed = landAddress(place, {
+    ray: { depth: 42, sharpness: 5, escapeRadius: 2048, recordPath: true },
+  });
+  const localLanded = landAddress(modelAddr, {
+    ray: { depth: 36, sharpness: 5, escapeRadius: 1024, recordPath: true },
+  });
+  return {
+    rayPaths: landed.rays.map((r) => trimPathToViewport(r.path, 4.5)),
+    localRayPaths: localLanded.rays.map((r) => trimPathToViewport(r.path, 4.5)),
+  };
+}
+
+const portalLocalCenterCache = new Map<string, Complex>();
+
+/** Resolve & cache the local straightened-frame center `c0` for a single Lavaurs step `(B0, B1)`. */
+export function resolveStepLocalCenter(step: {
+  readonly B0: string;
+  readonly B1: string;
+}): Complex {
+  const key = `${step.B0}:${step.B1}`;
+  const cached = portalLocalCenterCache.get(key);
+  if (cached) return cached;
+  const wk = getLandmarkWakes().find((w) => w.B0 === step.B0 && w.B1 === step.B1);
+  if (wk) {
+    portalLocalCenterCache.set(key, wk.center);
+    return wk.center;
+  }
+  const alpha = alphabetFromRootPair(step.B0, step.B1);
+  const landed = landAlphabetWake(alpha, { depth: 30, sharpness: 4, escapeRadius: 1024 });
+  portalLocalCenterCache.set(key, landed.center);
+  return landed.center;
 }
 
 /**
- * Max exploded char-molecules per container before soft-rebasing one P2 nest deeper.
+ * Default exploded char-molecules per container when using `linear-chi` or `sibling-batches`.
  * Keeps every grapheme as its own `.w1` leaf — never truncates the payload.
  */
 export const EXPLODE_CHARS_PER_BASE = 256 as const;
 
-/** Append a nested P2 step so the next explode batch lands in a deeper container. */
-function appendExplodeNestBase(
-  baseSpecs: readonly BasePairSpec[],
-  batchIndex: number,
-): BasePairSpec[] {
-  const p2 = PERIOD2_ALPHABET;
-  const next: BasePairSpec = {
-    B0: p2.B0,
-    B1: p2.B1,
-    label: `χ${batchIndex}`,
-  };
-  const combined = [...baseSpecs, next];
-  const bases = combined.map((s) => alphabetFromRootPair(s.B0, s.B1));
-  return toBaseSpecs(bases, combined);
-}
-
 /**
  * Mint a sequence as consecutive strictly-increasing prime-tick v4 molecules under a
- * Prüfer `TimelineBall` lens `⟨Q, r|`.
+ * Prüfer `TimelineBall` lens `⟨Q, r|`, driven by `#userLand` `CutProfile` v1.
  *
- * - `"chars"`: one molecule per grapheme. After every {@link EXPLODE_CHARS_PER_BASE} chars,
- *   descend one nested P2 base (`χ1`, `χ2`, …) and continue until the full payload is minted.
- * - `"words"`: phrase/word chunks for long prose (caller opts in; used when Explode is off).
- * - `"auto"`: chars (with nest-rebase) when ≤32 graphemes, else words (API/CLI convenience).
+ * Zero silent truncation: every byte of `text` is minted.
+ * - Explicit `profile`: uses any `CutProfileV1` or built-in profile id (`aesa-cut-v1-default`,
+ *   `aesa-cut-v1-grapheme`, `aesa-cut-v1-grapheme-branching`, `aesa-cut-v1-explode`,
+ *   `aesa-cut-v1-line`, `aesa-cut-v1-atom`).
+ * - Legacy `chunkMode` compatibility:
+ *   - `"chars"`: grapheme explode with `linear-chi` every `charsPerBase` (default 256).
+ *   - `"words"`: canonical unbound `token` cut (`aesa-cut-v1-default`, zero 48-chunk cutoff).
+ *   - `"auto"`: `aesa-cut-v1-default` (or `chars` when `charsPerBase` is explicitly provided).
  */
 export function mintSequenceAndLand(params: {
   readonly text: string;
+  readonly profile?: CutProfileV1 | string;
   readonly chunkMode?: "auto" | "chars" | "words";
   readonly timeline?: TimelineBall;
   readonly presetId?: string;
   readonly baseSpecs?: readonly BasePairSpec[];
   readonly pStart: bigint;
   readonly searchCellBits?: number;
-  /** Override {@link EXPLODE_CHARS_PER_BASE} (tests / tuning). */
+  /** Override `maxMintsPerBase` for `chars` / nesting strategies (tests / tuning). */
   readonly charsPerBase?: number;
 }): LandedMintPacket[] {
-  const mode = params.chunkMode ?? "auto";
-  const chars = Array.from(params.text);
-  const useWords = mode === "words" || (mode === "auto" && chars.length > 32);
-  const charsPerBase = Math.max(1, Math.trunc(params.charsPerBase ?? EXPLODE_CHARS_PER_BASE));
-
-  if (useWords) {
-    const pieces = splitLongTextIntoChunks(params.text, 64, 48);
-    const out: LandedMintPacket[] = [];
-    let cursor = params.pStart < 2n ? 2n : params.pStart;
-    for (const piece of pieces) {
-      const landed = mintAndLandPlace({
-        ...(params.presetId !== undefined ? { presetId: params.presetId } : {}),
-        ...(params.baseSpecs !== undefined ? { baseSpecs: params.baseSpecs } : {}),
-        ...(params.timeline !== undefined ? { timeline: params.timeline } : {}),
-        mode: "text",
-        text: piece,
-        pStart: cursor,
-        ...(params.searchCellBits !== undefined ? { searchCellBits: params.searchCellBits } : {}),
-      });
-      out.push(landed);
-      cursor = BigInt(landed.p) + 1n;
-    }
-    return out;
-  }
-
-  // chars mode (and auto ≤32): 1 molecule per grapheme; nest-rebase every charsPerBase.
-  let activeSpecs: BasePairSpec[] =
+  const anchorSpecs: BasePairSpec[] =
     params.baseSpecs !== undefined
       ? [...params.baseSpecs]
       : params.presetId !== undefined
         ? [...resolvePreset(params.presetId).baseSpecs]
         : [];
-  let nestBatch = 0;
-  let inBaseCount = 0;
+
+  let resolvedProfile: CutProfileV1 | string;
+  if (params.profile !== undefined) {
+    resolvedProfile = params.profile;
+  } else {
+    const mode = params.chunkMode ?? "auto";
+    if (mode === "chars") {
+      const charsPerBase = Math.max(1, Math.trunc(params.charsPerBase ?? EXPLODE_CHARS_PER_BASE));
+      resolvedProfile = {
+        ...CUT_PROFILE_EXPLODE_LEGACY,
+        nesting: {
+          ...CUT_PROFILE_EXPLODE_LEGACY.nesting,
+          maxMintsPerBase: charsPerBase,
+        },
+      };
+    } else if (mode === "words") {
+      resolvedProfile = CUT_PROFILE_DEFAULT;
+    } else {
+      // "auto": default CutProfile v1 (`token` + flat siblings, zero cutoffs)
+      resolvedProfile = CUT_PROFILE_DEFAULT;
+    }
+  }
+
+  const plan = cutPayload({
+    payload: params.text,
+    profile: resolvedProfile,
+    anchorBases: anchorSpecs.map((s) => ({
+      B0: s.B0,
+      B1: s.B1,
+      ...(s.label !== undefined ? { label: s.label } : {}),
+    })),
+  });
+  if (plan.kind !== "mints") {
+    throw new Error(
+      `mintSequenceAndLand expects a minting CutProfile, received media profile "${plan.profile.id}"`,
+    );
+  }
+
   const out: LandedMintPacket[] = [];
   let cursor = params.pStart < 2n ? 2n : params.pStart;
-
-  for (let i = 0; i < chars.length; i++) {
-    if (inBaseCount >= charsPerBase) {
-      nestBatch += 1;
-      activeSpecs = appendExplodeNestBase(activeSpecs, nestBatch);
-      inBaseCount = 0;
-    }
+  for (const piece of plan.pieces) {
+    const pieceSpecs = toBaseSpecs(
+      piece.bases,
+      piece.baseSteps.map((s) => ({
+        B0: s.B0,
+        B1: s.B1,
+        ...(s.label !== undefined ? { label: s.label } : {}),
+      })),
+    );
     const landed = mintAndLandPlace({
-      baseSpecs: activeSpecs,
+      baseSpecs: pieceSpecs,
       ...(params.timeline !== undefined ? { timeline: params.timeline } : {}),
       mode: "text",
-      text: chars[i]!,
+      text: piece.text ?? new TextDecoder().decode(piece.leafBytes),
       pStart: cursor,
       ...(params.searchCellBits !== undefined ? { searchCellBits: params.searchCellBits } : {}),
     });
     out.push(landed);
     cursor = BigInt(landed.p) + 1n;
-    inBaseCount += 1;
   }
   return out;
 }

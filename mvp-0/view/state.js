@@ -79,6 +79,17 @@ export const state = {
   baseSpecs: [],
   containerLabel: "Root M",
   frameInfo: { depth: 0, totalPeriod: "1", log10Scale: Math.log10(0.25), fitsInGlobalF64: true },
+  projectionPlan: null,
+  planPortals: [],
+  workspaceContainers: [],
+  totalActiveMints: 0,
+  activeOffset: 0,
+  hasMoreActiveMints: false,
+  framePageSize: 1024,
+  totalWorkspaceMints: 0,
+  totalWorkspaceWireBytes: 0,
+  cutProfileId: "aesa-cut-v1-grapheme",
+  lastSyncResult: null,
   presets: [],
   wakes: [],
   groove: null,
@@ -284,9 +295,9 @@ export function getMintDrawRays(m) {
 }
 
 export function getActiveChildPortals() {
-  const depth = state.baseSpecs.length;
   const byKey = new Map();
 
+  // Optional unpopulated landmark wake guides (for exploration when chkWakes is checked)
   if (document.getElementById("chkWakes").checked) {
     for (const wk of state.wakes) {
       const key = `${wk.B0}:${wk.B1}`;
@@ -308,32 +319,21 @@ export function getActiveChildPortals() {
     }
   }
 
-  for (const m of state.mints) {
-    const bs = m.baseSpecs || [];
-    if (bs.length <= depth || !isPrefixOf(state.baseSpecs, bs)) continue;
-    const nextStep = bs[depth];
-    const key = `${nextStep.B0}:${nextStep.B1}`;
-    let entry = byKey.get(key);
-    if (!entry) {
-      const lc = nextStep.localCenter || m.c || { re: -0.75, im: 0 };
-      entry = {
-        key,
-        spec: nextStep,
-        fullLabel: nextStep.label || `P${nextStep.B0.length}(${nextStep.B0})`,
-        localCenter: lc,
-        mintCount: 0,
-        passingCount: 0,
-        populated: true,
-        childSpecs: [...state.baseSpecs, nextStep],
-      };
-      byKey.set(key, entry);
-    } else {
-      entry.populated = true;
-      if (nextStep.localCenter) entry.localCenter = nextStep.localCenter;
-      if (nextStep.label) entry.fullLabel = nextStep.label;
-    }
-    entry.mintCount++;
-    if (passesActiveLens(m)) entry.passingCount++;
+  // Populated portals come strictly from the server-computed ProjectionPlan (`open-chi` or `shared-chi-fallback`).
+  // Never re-derive portal policy client-side!
+  for (const pp of state.planPortals || []) {
+    const entry = {
+      key: pp.key,
+      depth: pp.depth,
+      spec: pp.step,
+      fullLabel: pp.fullLabel,
+      localCenter: pp.localCenter,
+      mintCount: pp.descendantCount,
+      passingCount: pp.passingCount ?? pp.descendantCount,
+      populated: true,
+      childSpecs: pp.childSpecs,
+    };
+    byKey.set(pp.key, entry);
   }
 
   return Array.from(byKey.values());

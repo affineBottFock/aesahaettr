@@ -12,7 +12,7 @@ Integer angle laws forced by the quadratic Mandelbrot set, paired with the arith
 6. **Equality is integer only.** No floats, no ε-buckets. Derived geometry (`numerics/` — complex coordinates, Green's function potential `G_M(c)`, hyperbolic scale, straightening frames, Poincaré Bulk Ball $\mathbb{H}^3$, Hopf $S^3$ lift) never participates in equality.
 7. **Co-landing certificate** is the unordered finite set of angles at the place (cardinality 1 for an untuned dyadic writing-class, 2 for a root pair or tuned tip, ≥3 for a branch point). v0.4 implements the 1–2 cases; the type is already the general set.
 
-## Spacetime: half-dimension without `prev` & Prüfer Temporal Topology ($\widehat{\mathbb{Z}}_{\text{odd}}$)
+## Spacetime: half-dimension without `prev` & Prüfer Temporal Topology
 
 8. **Ban on `prev`, hashes, and mandatory owner identity in `core/`.** No `prev` links, no DAG/tree identity, no cryptographic hashes, and no mandatory author/owner tags on `Mint` molecules in `core/`. Sovereignty & cryptographic authorship live strictly in `#userLand` envelopes (`docs/05-identity-and-commitments.md`, `userland/`).
 9. **Eternal arithmetic axis (`#0Timeline`, direct prime ticks).** A tick is a prime integer `p ≥ 2` directly (no ordinal `n = π(p)` lookup or prime sieve on the critical path). Primality is verified locally by a uniform pure-`bigint` law: deterministic 12-base Miller–Rabin (provably exact for `p < 3.317 × 10^24 ≈ 2^81`) combined with the strong Lucas test (**strengthened Baillie–PSW**) for all `p ≥ 2^81`.

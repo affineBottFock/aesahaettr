@@ -78,6 +78,7 @@ describe("M7 view/ scene builder", () => {
     const bob = createTimelineBall(5n, 2n);
     const seq = mintSequenceAndLand({
       text: "abca",
+      profile: "aesa-cut-v1-grapheme",
       timeline: bob,
       presetId: "p3-airplane",
       pStart: 3001n,

@@ -4,15 +4,16 @@
 
 Layer 0 (`core/`) guarantees **mathematical immutability** (a molecule's groove proof is a timeless arithmetic fact). Layer 1 (`mvp-0/storage/` + `mvp-0/userland/`) supplies **historical immutability**, persistence, gossip summaries, and arbitrary multimedia payloads — without adding a single byte of identity, hash, or `prev` pointer to `core/`.
 
-**Scope of this release:** the witness *protocol* (CID blocks, signed snapshots, export/import, spectral headers, equivocation proofs) is implemented and covered by the 2-node localhost HTTP suite. Servers bind to `127.0.0.1` with no auth; WAN / IPFS / libp2p transport is Future Work (`PAPER.md` §6).
+**Scope of this release:** the witness *protocol* (atomic batched CIDv1 blockstore, signed snapshots, incremental `?since=` delta export/import, media chunk replication, spectral headers, equivocation proofs, optional Bearer auth + CORS + `--host`, and `#userLand` AEAD payload encryption) is implemented and verified end-to-end. Wide-area discovery (IPFS / libp2p mesh) remains Future Work (`PAPER.md` §6).
 
 ---
 
 ## 1. Content-Addressed IPLD Store & Causal Witness DAG (`storage/dag.ts`)
 
-Every object on disk (`.aesa-store/blocks/<cid>.bin`) is addressed by deterministic **CIDv1 base32** (`storage/cid.ts`):
+Every object on disk (`.aesa-store/blocks/<cid>.bin`) is written via crash-safe atomic write-temp-then-rename and addressed by deterministic **CIDv1 base32** (`storage/cid.ts`):
 - `CODEC_RAW` (`0x55`, `bafkrei...`) — exact lossless `core/` v4 wire molecules and media payload chunks.
 - `CODEC_DAG_JSON` (`0x0129`, `baguqee...`) — canonical JCS-ordered causal `WitnessSnapshot` blocks and `MediaManifest` blocks.
+- Multi-mint operations (`mintCut`, `importBundle`, `absorbPeerSnapshot`, `withIndexBatch` / `putMintBatch`) track membership in O(1) memory sets and flush `heads.json` atomically once per batch.
 
 A `WitnessSnapshot` commits to:
 ```text
@@ -35,13 +36,12 @@ WitnessSnapshot = {
 
 ---
 
-## 2. Post-Quantum `#userLand` Envelopes (`userland/envelope.ts`)
+## 2. Post-Quantum Envelopes, `CutProfile` v1 & AEAD Vaults (`userland/`)
 
-Authorship is strictly optional and decoupled from `core/`. `userland/envelope.ts` supports pluggable signature algorithms natively via Node 24 `node:crypto`:
-- Classical: `ed25519`
-- NIST Post-Quantum: `ml-dsa-44`, `ml-dsa-65` (FIPS 204), `slh-dsa-sha2-128s` (FIPS 205)
-
-All algorithms sign the exact same canonical snapshot payload; `core/` v4 bytes never change.
+Authorship, cutting policy, and payload confidentiality are strictly optional and decoupled from `core/`:
+- **Pluggable signatures (`userland/envelope.ts`):** native Node 24 `node:crypto` support for `ed25519`, NIST FIPS 204 `ml-dsa-44` / `ml-dsa-65`, and FIPS 205 `slh-dsa-sha2-128s`. All algorithms sign the exact same canonical snapshot payload; `core/` v4 bytes never change.
+- **Deterministic cutting (`userland/cut.ts`):** `CutProfile` v1 presets (`aesa-cut-v1-default` token, `grapheme`, `grapheme-branching`, `explode`, `line`, `atom`, `media`) content-addressed via `dag-json` `cutProfileCid` with zero silent truncation.
+- **Zero-dependency AEAD encryption (`userland/crypto.ts`):** self-describing `AENC` v1 ciphertext envelopes using `AES-256-GCM` with either a raw 256-bit vault key (34 B overhead) or a `scrypt`-derived passphrase + 16 B random salt (50 B overhead) plus optional AAD. Blind peers replicate and verify `core/` grooves & witness signatures without seeing plaintext.
 
 ---
 
@@ -62,4 +62,4 @@ To store images, audio, video, binary files, or fetched web snapshots without bl
    ```text
    [ 0x41, 0x45, 0x53, 0x41 ("AESA") ] || SHA-256(MediaManifest bytes)
    ```
-This keeps the resulting `core/` v4 molecule tiny (~53 bytes on wire!) while allowing any peer to deterministically reconstruct the exact `MediaManifest` CIDv1 (`decodeMediaLeafPointer`) and reassemble the full asset byte-for-byte.
+This keeps the resulting `core/` v4 molecule tiny (~53 bytes on wire!) while allowing any peer to deterministically reconstruct the exact `MediaManifest` CIDv1 (`decodeMediaLeafPointer`) and reassemble the full asset byte-for-byte. Incremental `/v1/export?since=` pages automatically bundle referenced `MediaManifest` and chunk blocks (toggleable via `?media=0`) and serve verified bytes on `GET /v1/media/:cid`, so synced peers never receive dangling media pointers.
