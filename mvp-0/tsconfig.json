@@ -14,5 +14,5 @@
     "rootDir": ".",
     "types": ["node", "vitest/globals"]
   },
-  "include": ["core/**/*.ts", "numerics/**/*.ts", "storage/**/*.ts", "userland/**/*.ts", "api/**/*.ts", "cli/**/*.ts", "view/**/*.ts", "tests/**/*.ts", "vitest.config.ts"]
+  "include": ["core/**/*.ts", "numerics/**/*.ts", "storage/**/*.ts", "transport/**/*.ts", "session/**/*.ts", "userland/**/*.ts", "api/**/*.ts", "cli/**/*.ts", "view/**/*.ts", "bend/**/*.ts", "tests/**/*.ts", "vitest.config.ts"]
 }

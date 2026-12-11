@@ -14,7 +14,7 @@ Every record is a self-verifying **spacetime molecule** $|p, a\rangle$ pairing:
 
 Everything else — 2D/3D geometry, $\mathrm{SL}(2,\mathbb{C})$ Lorentz sky-dome flight (`#camSphere`), Layer-1 IPLD Witness DAG persistence, post-quantum signatures (`ML-DSA`, `SLH-DSA`), multimedia chunk indirection, and local witness sync — lives strictly *outside* `core/`.
 
-This `v0.2` (`mvp-0` / `core/` v0.4) release is a **local-first reference implementation**: Layer 0 (`core/` v0.4) stays frozen and untouched, while Layer 1 (`storage/`), `#userLand` (`CutProfile` v1, `AES-256-GCM` AEAD vaults), bounded `#v1` (`0x84` streams, incremental `?since=` delta sync, media replication, optional Bearer auth + CORS + `--host`), and the lazy-loaded `#camSphere` viewer (`ProjectionPlan`, disposable landing cache, dense-frame pagination & LOD culling) bring the substrate up to production-grade local and multi-machine HTTP sync. Wide-area IPFS / libp2p discovery remains Future Work (see [viewer scope](./docs/06-viewer-status.md) and Status below).
+This `v0.3` (`mvp-0` / `core/` v0.4 frozen) release ships **rigorous interval-arithmetic Krawczyk certification**, a **disposable cross-profile & spectral broker layer**, **standard IPLD CAR v1 archives + Kubo/IPFS gateway bridge**, a **live libp2p mesh (`TCP` + `Noise` + `Yamux` + `GossipSub` + `mDNS` + `/aesa/v1/car-sync/1.0.0`)**, and a **formally checked Bend 2 verifier kernel compiled to a standalone zero-import WebAssembly module (`aesa-verifier.wasm`, 32 KiB Brotli)** on top of the frozen pure-integer core, AEAD payload vaults, bounded `#v1` REST/JSON-RPC/`0x84` stream API, and lazy `#camSphere` viewer. See [viewer scope](./docs/06-viewer-status.md) and Status below.
 
 ---
 
@@ -35,22 +35,23 @@ This `v0.2` (`mvp-0` / `core/` v0.4) release is a **local-first reference implem
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
-│  #userLand / Session / View / API / CLI / SDK (`index.ts`)              │
-│    • view/      — Lazy #camSphere SL(2,ℂ) explorer + landing cache      │
+│  #userLand / Transport / Session / View / API / CLI / SDK (`index.ts`)  │
+│    • view/      — Lazy #camSphere SL(2,ℂ) explorer + broker discovery   │
+│    • transport/ — libp2p (TCP/Noise/Yamux/GossipSub/mDNS) + IPFS bridge │
 │    • session/   — Bounded paging, ProjectionPlan (open-χ), gatekeeper   │
-│    • api/       — Bounded REST v1, JSON-RPC 2.0, 0x84 streams, auth     │
-│    • cli/       — Headless `aesa` CLI (`mint`, `cut`, `frame`, `sync`…) │
+│    • api/       — Bounded REST v1, JSON-RPC 2.0, 0x84 & CAR v1 streams  │
+│    • cli/       — Headless `aesa` CLI (`mint`, `certify`, `mesh`, …)    │
 │    • userland/  — CutProfile v1, AES-256-GCM vaults, Ed25519 / PQ sigs  │
 ├─────────────────────────────────────────────────────────────────────────┤
-│  Layer 1 — Content-Addressed Storage & Witness DAG (`storage/`)         │
-│    • Atomic crash-safe CIDv1 (`raw` 0x55 + `dag-json` 0x0129) + batches │
+│  Layer 1 — Content-Addressed Storage, Indexer & Broker (`storage/`)     │
+│    • Atomic CIDv1 (`raw` 0x55 + `dag-json` 0x0129) + standard CAR v1    │
 │    • Append-only causal WitnessDagStore + offline equivocation proofs   │
-│    • Compact 32-bin DFT wave headers (`SpectralDigest`) for O(1) gossip │
-│    • 36-byte `AESA` media pointer indirection (256 KiB chunked CIDs)    │
+│    • Disposable CrossProfileIndexer + zero-trust SpectralBroker         │
+│    • Compact 32-bin DFT wave headers (`SpectralDigest`) + AESA media    │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  Derived Geometry (`numerics/`)                                         │
-│    • Ray landing, Newton + soft ball cert, Green potential G_M(c)       │
-│    • FrameStack soft-rebasing, BigInt perturbation tiles, H³ & Hopf S³  │
+│    • Directed-rounding IEEE-754 interval arithmetic + Krawczyk proofs   │
+│    • Ray landing, Newton, Green potential G_M(c), FrameStack, H³ / S³   │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  Layer 0 — Frozen Pure-Integer Core (`core/`, v0.4, 0 external deps)    │
 │    • word · codec · combinatorics (Lavaurs/Schleicher) · tuning         │
@@ -73,8 +74,8 @@ npm install
 ```bash
 npm run typecheck
 npm run check:boundary   # verifies 13 core/ files have zero numerics/external imports
-npm test                 # 26 test suites, 119 tests (core, numerics, Lorentz, CutProfile, DAG, AEAD, 2-node delta sync)
-npm run bench            # end-to-end storage, AEAD encryption, 0x84 stream, HTTP delta sync & lazy-frame benchmark
+npm test                 # 31 test suites, 141 tests (core, interval Krawczyk, broker/indexer, CAR v1, libp2p mesh, Bend 2 + WASM)
+npm run bench            # end-to-end storage, AEAD, 0x84 stream, Krawczyk, indexer, CAR v1, HTTP & libp2p benchmark
 ```
 
 ### 2. Launch the `#camSphere` interactive explorer
@@ -132,10 +133,11 @@ Authoritative frozen core specification: [`mvp-0/spec/laws.md`](./mvp-0/spec/law
 
 - **License:** [MIT](./LICENSE) — free to use, modify, and redistribute; official project authority remains bound by [`identity/`](./identity/).
 - **Layer 0 (`core/` v0.4):** Frozen, 13 files, 0 external/numeric imports, exact integer arithmetic verified through period 12 Lavaurs pairing and cosmic-depth CRT AP-jumps.
-- **Derived Geometry (`numerics/`):** Newton + soft ball certification (`certifiedRadius`), local primitive minibrot finder, BigInt perturbation tiles, exact $\mathrm{SL}(2,\mathbb{C})$ Lorentz helpers + `FrameStack` soft-rebasing. Interval-arithmetic Krawczyk is Future Work.
-- **Viewer (`view/` / `#userLand`):** Lazy frame landing backed by `session/projection.ts` (`open-chi` per-nest portals with `shared-chi-fallback` under `maxPortals`), disposable sidecar landing cache, full `CutProfile` v1 picker, in-UI Peer Sync & Wave Resonance panel, and dense-frame pagination + 5px screen-space LOD culling. Details: [`docs/06-viewer-status.md`](./docs/06-viewer-status.md).
-- **Layer 1, `#userLand` & `#v1` (`storage/`, `session/`, `userland/`, `api/`, `cli/`, `index.ts`):** Atomic crash-safe batched IPLD CIDv1 Witness DAG (`withIndexBatch`), deterministic `CutProfile` v1 (`cutPayload`), `AES-256-GCM` + `scrypt` AEAD payload vaults, Ed25519 / PQ `ML-DSA` / `SLH-DSA` envelopes, 36-byte `AESA` media chunk indirection + `/v1/media/:cid` serving, bounded REST v1 + JSON-RPC 2.0 + `0x84` anchor-relative streams, Bearer/CORS guardrails, incremental `?since=` delta sync with provable equivocation detection, embeddable `openAesaNode` SDK, and `aesa` CLI.
-- **Next milestones:** WAN / IPFS / libp2p transport & gossip discovery on the existing witness protocol; spectral broker / cross-profile indexer; true interval Krawczyk; verified Bend 2 port of `core/`.
+- **Derived Geometry (`numerics/`):** Directed-rounding IEEE-754 interval arithmetic (`interval.ts`) + Moore/Rump complex Krawczyk certification (`krawczyk.ts`: `K(B) ⊂ int(B)`, exact sub-period exclusion, independently verifiable `KrawczykCertificate` via `POST /v1/certify` & `aesa certify`), local primitive minibrot finder, BigInt perturbation tiles, exact $\mathrm{SL}(2,\mathbb{C})$ Lorentz helpers + `FrameStack` soft-rebasing.
+- **Viewer (`view/` / `#userLand`):** Lazy frame landing backed by `session/projection.ts` (`open-chi` per-nest portals with `shared-chi-fallback` under `maxPortals`), disposable sidecar landing cache, full `CutProfile` v1 picker, in-UI Peer Sync & Spectral Broker Discover panel, and dense-frame pagination + 5px screen-space LOD culling. Details: [`docs/06-viewer-status.md`](./docs/06-viewer-status.md).
+- **Layer 1, `#userLand`, `#v1` & Transport (`storage/`, `transport/`, `session/`, `userland/`, `api/`, `cli/`, `index.ts`):** Atomic crash-safe batched IPLD CIDv1 Witness DAG (`withIndexBatch`), standard IPLD **CAR v1** export/import (`storage/car.ts`, `application/vnd.ipld.car`), **Kubo RPC / trustless IPFS Gateway bridge** (`transport/ipfs-bridge.ts`), live **libp2p mesh** (`transport/libp2p-node.ts`: TCP + Noise + Yamux + GossipSub + mDNS + `/aesa/v1/car-sync/1.0.0` + equivocation gossip + HTTP fallback), disposable **Cross-Profile Indexer** (`storage/indexer.ts`) & zero-trust **Spectral Broker** (`storage/broker.ts`), deterministic `CutProfile` v1, `AES-256-GCM` + `scrypt` AEAD payload vaults, Ed25519 / PQ `ML-DSA` / `SLH-DSA` envelopes, 36-byte `AESA` media chunk indirection, bounded REST v1 + JSON-RPC 2.0 + `0x84` streams, embeddable `openAesaNode` SDK, and headless `aesa` CLI.
+- **Verified Bend 2 Kernel & Zero-Import WASM (`bend/`):** 11 Bend 2 modules passing `bend --check-only` (`ALL PROOFS CHECK`) covering full Baillie-PSW (12-base Miller–Rabin + Selfridge Strong Lucas), $O(n^2)$ Milnor/Schleicher/Lavaurs root pairs, $\Phi$ v2 groove, Prüfer CRT, v4 Mint/Invite/`0x84` RelativeMint decoding, and fork-join parallel batch verification; compiled directly to a freestanding zero-import `aesa-verifier.wasm` (`bend/wasm/aesa-verifier.wasm`, `250.0 KiB` raw / `32.0 KiB` Brotli, zero libc/WASI) with browser + Node loader (`bend/wasm-verifier.ts`).
+- **Next milestone:** Zero-host single-file browser verifier/viewer apps embedding `aesa-verifier.wasm` + WAN relay hardening (Circuit Relay v2 / AutoNAT / WebTransport).
 - **Authors:** Conceived, directed, and architected by **ABF** (`affineBottFock`). Mathematical formalization, implementation, and documentation co-authored with **Gemini 4 Neon** and **Grok Build** (xAI).
 - **Identity:** ABF Ed25519 + ML-DSA-65 public keys and authorship signatures in [`identity/`](./identity/). (A sealed defensive reservation against spoof “official” assets exists in the same folder; it is not a product roadmap.)
 

@@ -1,8 +1,10 @@
 node_modules/
-dist/
+/dist/
 *.tsbuildinfo
 .DS_Store
 # Runtime Layer-1 witness / media blockstores (never commit local mint history)
 .aesa-store/
 .aesa-store-cache/
 .evdam-store/
+# Local Bend build intermediates (.mjs / .c / .o / native binaries)
+bend/.build/
