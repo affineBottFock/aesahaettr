@@ -11,6 +11,7 @@ import { type GrooveCell } from "../core/time/index.ts";
 import { type Word, fromRational, toRational } from "../core/word/index.ts";
 import { type Complex, cAbs, cDist, formatComplex, wordToAngle } from "./complex.ts";
 import { type RayTraceOptions, type RayTraceResult, traceExternalRay } from "./ray.ts";
+import { type KrawczykCertificate, certifyCenterKrawczyk } from "./krawczyk.ts";
 import {
   type CenterSolveResult,
   type MisiurewiczSolveResult,
@@ -32,8 +33,10 @@ export type LandedAddress = {
   readonly multiplier: Complex | null;
   /** Local scale `|ρ|` for leaves, or estimated component radius `|c_root - c_0|` for centers. */
   readonly localScale: number;
-  /** Soft-certified ball radius around `c`, if Newton + sampled-ball check succeeded. */
+  /** Certified error radius around `c` (rigorous interval Krawczyk when verified). */
   readonly certifiedRadius: number | null;
+  /** Rigorous interval-arithmetic Krawczyk certificate (`K(B) ⊂ int(B)`), if verified. */
+  readonly krawczyk: KrawczykCertificate | null;
   /** Whether the exact Newton refinement converged (false falls back to ray endpoint). */
   readonly refined: boolean;
   /** Human-readable summary string. */
@@ -72,6 +75,7 @@ export function landAddress(address: Address, opts: LandOptions = {}): LandedAdd
   if (address.kind === "center" && address.word.preperiod === 0 && address.word.period === 1 && address.word.bits === 0n) {
     const c0: Complex = { re: 0, im: 0 };
     const root: Complex = { re: 0.25, im: 0 };
+    const krawczyk = certifyCenterKrawczyk(c0, 1);
     return {
       address,
       c: c0,
@@ -79,7 +83,8 @@ export function landAddress(address: Address, opts: LandOptions = {}): LandedAdd
       root,
       multiplier: null,
       localScale: 0.25,
-      certifiedRadius: 1e-14,
+      certifiedRadius: krawczyk?.rigorousRadius ?? 1e-14,
+      krawczyk,
       refined: true,
       summary: `center p=1 c0=${formatComplex(c0)} root=${formatComplex(root)}`,
     };
@@ -94,6 +99,7 @@ export function landAddress(address: Address, opts: LandOptions = {}): LandedAdd
       multiplier: null,
       localScale: 0,
       certifiedRadius: null,
+      krawczyk: null,
       refined: false,
       summary: `${address.kind} ray=${formatComplex(primaryRay.endpoint)}`,
     };
@@ -137,6 +143,7 @@ export function landAddress(address: Address, opts: LandOptions = {}): LandedAdd
       multiplier: null,
       localScale,
       certifiedRadius: bestCenter?.certifiedRadius ?? null,
+      krawczyk: bestCenter?.krawczyk ?? null,
       refined: bestCenter !== null,
       summary: `center p=${period} c0=${formatComplex(cPt)} root=${formatComplex(rootPt)}`,
     };
@@ -153,7 +160,7 @@ export function landAddress(address: Address, opts: LandOptions = {}): LandedAdd
         }
       : primaryRay.endpoint;
 
-  // For shallow/moderate total orbit length (m + p <= 48), run exact Newton + soft ball certification.
+  // For shallow/moderate total orbit length (m + p <= 48), run exact Newton + interval Krawczyk certification.
   // For very deep tuned leaves (m + p > 48), float64 derivative overflow can happen; try Newton
   // and cleanly fall back to the traced ray endpoint if it doesn't converge.
   let misi: MisiurewiczSolveResult | null = null;
@@ -173,6 +180,7 @@ export function landAddress(address: Address, opts: LandOptions = {}): LandedAdd
     multiplier: misi?.multiplier ?? null,
     localScale: misi ? misi.scaleFactor : 0,
     certifiedRadius: misi?.certifiedRadius ?? null,
+    krawczyk: misi?.krawczyk ?? null,
     refined: misi !== null,
     summary: `${address.kind} M(${m},${p}) c=${formatComplex(cPt)}${misi ? ` |ρ|=${misi.scaleFactor.toFixed(3)}` : " (ray)"}`,
   };

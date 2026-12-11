@@ -15,6 +15,7 @@ import {
   createAesaApiServer,
 } from "./api/index.ts";
 import { WitnessDagStore } from "./storage/index.ts";
+import { AesaP2pNode, type AesaP2pOptions } from "./transport/index.ts";
 import type { AuthorKeyPair, SignatureAlgorithm } from "./userland/index.ts";
 
 export * as core from "./core/index.ts";
@@ -23,6 +24,7 @@ export * as session from "./session/index.ts";
 export * as userland from "./userland/index.ts";
 export * as api from "./api/index.ts";
 export * as numerics from "./numerics/index.ts";
+export * as transport from "./transport/index.ts";
 
 export { AesaNodeApi, createAesaApiServer } from "./api/index.ts";
 export type {
@@ -49,11 +51,16 @@ export type OpenAesaNodeOptions = {
   readonly algorithm?: SignatureAlgorithm;
   readonly author?: AuthorKeyPair;
   readonly defaultWorkspace?: string;
+  /** Optional libp2p mesh configuration (created lazily and started via `handle.startP2p()`). */
+  readonly p2p?: AesaP2pOptions;
 };
 
 export type AesaNodeHandle = {
   readonly store: WitnessDagStore;
   readonly api: AesaNodeApi;
+  readonly p2p: AesaP2pNode;
+  /** Start the libp2p TCP/Noise/Yamux/GossipSub mesh node. */
+  readonly startP2p: () => ReturnType<AesaP2pNode["start"]>;
   /** Start a REST v1 + JSON-RPC 2.0 HTTP listener for this node (optional Bearer auth & CORS). */
   readonly listen: (
     opts?: AesaApiServerOptions & { readonly port?: number; readonly host?: string },
@@ -74,16 +81,20 @@ export function openAesaNode(opts: OpenAesaNodeOptions = {}): AesaNodeHandle {
     ...(opts.defaultWorkspace !== undefined ? { defaultWorkspace: opts.defaultWorkspace } : {}),
   });
   const nodeApi = new AesaNodeApi(store);
+  const p2pNode = new AesaP2pNode(nodeApi, opts.p2p);
 
   return {
     store,
     api: nodeApi,
+    p2p: p2pNode,
+    startP2p: () => p2pNode.start(),
     async listen(listenOpts = {}) {
       const host = listenOpts.host ?? "127.0.0.1";
       const port = listenOpts.port ?? 0;
       const server = createAesaApiServer(nodeApi, {
         ...(listenOpts.bearerToken !== undefined ? { bearerToken: listenOpts.bearerToken } : {}),
         ...(listenOpts.corsOrigin !== undefined ? { corsOrigin: listenOpts.corsOrigin } : {}),
+        getP2pStatus: listenOpts.getP2pStatus ?? (() => p2pNode.status()),
       });
       await new Promise<void>((resolve, reject) => {
         server.once("error", reject);

@@ -4,7 +4,7 @@
 
 Layer 0 (`core/`) guarantees **mathematical immutability** (a molecule's groove proof is a timeless arithmetic fact). Layer 1 (`mvp-0/storage/` + `mvp-0/userland/`) supplies **historical immutability**, persistence, gossip summaries, and arbitrary multimedia payloads — without adding a single byte of identity, hash, or `prev` pointer to `core/`.
 
-**Scope of this release:** the witness *protocol* (atomic batched CIDv1 blockstore, signed snapshots, incremental `?since=` delta export/import, media chunk replication, spectral headers, equivocation proofs, optional Bearer auth + CORS + `--host`, and `#userLand` AEAD payload encryption) is implemented and verified end-to-end. Wide-area discovery (IPFS / libp2p mesh) remains Future Work (`PAPER.md` §6).
+**Scope of this release (`v0.3`):** the full witness *protocol*, disposable **Cross-Profile Indexer**, zero-trust **Spectral Broker**, standard IPLD **CAR v1** archives, **Kubo / IPFS Gateway bridge**, and live **libp2p mesh** (`TCP` + `Noise` + `Yamux` + `GossipSub` + `mDNS` + `/aesa/v1/car-sync/1.0.0` with automatic HTTP fallback) are implemented and verified end-to-end.
 
 ---
 
@@ -62,4 +62,13 @@ To store images, audio, video, binary files, or fetched web snapshots without bl
    ```text
    [ 0x41, 0x45, 0x53, 0x41 ("AESA") ] || SHA-256(MediaManifest bytes)
    ```
-This keeps the resulting `core/` v4 molecule tiny (~53 bytes on wire!) while allowing any peer to deterministically reconstruct the exact `MediaManifest` CIDv1 (`decodeMediaLeafPointer`) and reassemble the full asset byte-for-byte. Incremental `/v1/export?since=` pages automatically bundle referenced `MediaManifest` and chunk blocks (toggleable via `?media=0`) and serve verified bytes on `GET /v1/media/:cid`, so synced peers never receive dangling media pointers.
+This keeps the resulting `core/` v4 molecule tiny (~53 bytes on wire!) while allowing any peer to deterministically reconstruct the exact `MediaManifest` CIDv1 (`decodeMediaLeafPointer`) and reassemble the full asset byte-for-byte. Incremental `/v1/export?since=` pages and CAR v1 archives automatically bundle referenced `MediaManifest` and chunk blocks (toggleable via `?media=0`) and serve verified bytes on `GET /v1/media/:cid`, so synced peers never receive dangling media pointers.
+
+---
+
+## 5. Cross-Profile Indexer, Spectral Broker, CAR v1 & Live libp2p Mesh
+
+- **Cross-Profile Indexer (`storage/indexer.ts`):** Disposable sidecar index persisted in `<storeDir>-cache/cross-profile-index.v1.json` (100% rebuildable from the IPLD blockstore via `rebuildFromStore`) mapping `sourceSha256` across distinct `CutProfile` cuts (`token`, `grapheme`, `line`, `atom`, `media`), 2-adic spatial groove cells `(L, cellIndex)`, and odd-prime Prüfer residues `(q, r)`.
+- **Zero-Trust Spectral Broker (`storage/broker.ts`):** Ingests self-verifying signed `SpectralBeacon`s (zero plaintext; `Ed25519` / `ML-DSA` / `SLH-DSA`), flags concurrent head divergence, and ranks peers in $O(N)$ by compact DFT wave similarity (`spectralSimilarity`) + Prüfer CRT compatibility.
+- **Standard IPLD CAR v1 & IPFS Bridge (`storage/car.ts`, `transport/ipfs-bridge.ts`):** Zero-dependency standard CAR v1 encoder/decoder verifying every block's CIDv1 SHA-256 multihash on ingest, interoperable with Kubo (`/api/v0/dag/import`, `/api/v0/dag/export`) and trustless IPFS gateways (`/ipfs/<cid>?format=car`).
+- **Live libp2p Mesh (`transport/libp2p-node.ts`):** Uses `TCP` + `Noise` + `Yamux` + `GossipSub` + `mDNS` / `Bootstrap` with topics `/aesa/v1/beacons`, optional Prüfer-lens topics `/aesa/v1/prufer/<Q>/<r>`, and `/aesa/v1/equivocations`. Resonant peers auto-sync CAR v1 deltas over direct Noise-encrypted `/aesa/v1/car-sync/1.0.0` streams (falling back transparently to HTTP `/v1/sync/pull` when needed) and gossip verified `EquivocationProof`s across the mesh.

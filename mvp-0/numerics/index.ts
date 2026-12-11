@@ -1,4 +1,6 @@
 export * from "./complex.ts";
+export * from "./interval.ts";
+export * from "./krawczyk.ts";
 export * from "./ray.ts";
 export * from "./newton.ts";
 export * from "./land.ts";

@@ -389,7 +389,7 @@ export function renderPopulatedBasesAndResources() {
   for (const g of sorted) {
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td style="color:${g.key === curKey ? "var(--cyan)" : "var(--text)"};">${g.label}</td>
+      <td style="color:${g.key === curKey ? "var(--cyan)" : "var(--text)"};" title="${escapeHtml(g.label)}">${escapeHtml(g.label)}</td>
       <td>${g.depth}</td>
       <td>${g.count}</td>
       <td>${g.relBytes}B</td>
@@ -479,6 +479,86 @@ export async function switchWorkspace(name) {
   renderMintList();
   renderInspector();
   showToast(`Switched to workspace "${state.dagSummary?.activeWorkspace ?? name}" (${state.totalWorkspaceMints} ws / ${state.mints.length} frame)`);
+}
+
+export async function handleBrokerDiscover() {
+  const urlEl = document.getElementById("peerUrlInput");
+  const tokenEl = document.getElementById("peerTokenInput");
+  const btn = document.getElementById("brokerDiscoverBtn");
+  const badge = document.getElementById("syncStatusBadge");
+  const kv = document.getElementById("syncResultKv");
+  const errEl = document.getElementById("syncErr");
+  if (!urlEl || !btn) return;
+
+  const brokerUrl = urlEl.value.trim();
+  if (!brokerUrl) {
+    if (errEl) errEl.textContent = "Enter a remote Spectral Broker URL (e.g. http://127.0.0.1:4180)";
+    return;
+  }
+  if (errEl) errEl.textContent = "";
+  btn.disabled = true;
+  btn.textContent = "Discovering…";
+  if (badge) {
+    badge.textContent = "BROKER";
+    badge.className = "badge tl";
+  }
+
+  try {
+    const res = await fetch("/api/dag/broker-discover", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        brokerUrl,
+        bearerToken: tokenEl ? tokenEl.value.trim() : "",
+        autoSync: true,
+        baseSpecs: state.baseSpecs,
+        timelineModulus: state.lensModulus.toString(),
+        timelineResidue: state.lensResidue.toString(),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      if (errEl) errEl.textContent = data.error || "Broker discovery failed";
+      if (badge) {
+        badge.textContent = "ERR";
+        badge.className = "badge warn";
+      }
+      return;
+    }
+    const d = data.discovered;
+    if (data.dag) state.dagSummary = data.dag;
+    if (data.frame) {
+      const fr = data.frame;
+      if (Array.isArray(fr.mints)) state.mints = fr.mints;
+      if (fr.plan) state.projectionPlan = fr.plan;
+      if (Array.isArray(fr.portals)) state.planPortals = fr.portals;
+      if (Array.isArray(fr.containers)) state.workspaceContainers = fr.containers;
+      if (typeof fr.totalActiveMints === "number") state.totalActiveMints = fr.totalActiveMints;
+      if (typeof fr.totalWorkspaceMints === "number") state.totalWorkspaceMints = fr.totalWorkspaceMints;
+      if (typeof fr.totalWorkspaceWireBytes === "number") state.totalWorkspaceWireBytes = fr.totalWorkspaceWireBytes;
+    }
+    const okCount = (d.synced || []).filter((x) => x.ok).length;
+    const totalImported = (d.synced || []).reduce((acc, x) => acc + (x.importedMints || 0), 0);
+    if (badge) {
+      badge.textContent = `${d.matches.length} MATCHED`;
+      badge.className = "badge ok";
+    }
+    if (kv) {
+      kv.innerHTML =
+        `<span class="k">Resonant Peers</span><span class="v">${d.matches.length}</span>` +
+        `<span class="k">Auto-Synced</span><span class="v">${okCount} peers (+${totalImported} mints)</span>`;
+    }
+    renderMintList();
+    renderResources();
+    renderInspector();
+    drawOverlay();
+    showToast(`Broker matched ${d.matches.length} peer(s); synced +${totalImported} mints`);
+  } catch (err) {
+    if (errEl) errEl.textContent = String(err);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Broker Discover";
+  }
 }
 
 export async function handlePeerSyncPull() {
@@ -639,6 +719,7 @@ export function updateHud() {
   document.getElementById("mintLensTag").textContent = formatLensLabel();
   document.getElementById("lensMatchBadge").textContent = `${passCount}/${state.mints.length} pass`;
   document.getElementById("hdrContainer").textContent = `${state.containerLabel} (d=${state.baseSpecs.length})`;
+  document.getElementById("hdrContainer").title = `${state.containerLabel} (d=${state.baseSpecs.length})`;
   document.getElementById("hdrZoom").textContent =
     state.viewMode === "2d"
       ? `halfW: ${state.camHalfW < 1e-4 ? state.camHalfW.toExponential(2) : state.camHalfW.toPrecision(3)}`

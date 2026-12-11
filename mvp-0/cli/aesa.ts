@@ -25,6 +25,7 @@ import {
   createAesaApiServer,
 } from "../api/index.ts";
 import { WitnessDagStore } from "../storage/index.ts";
+import { AesaP2pNode, pullCarFromIpfs, pushCarToKubo } from "../transport/index.ts";
 import {
   type SignatureAlgorithm,
   encodeVaultKey,
@@ -75,13 +76,20 @@ function usage(): string {
     "  aesa mint <text> [--p 1009] [--modulus Q --residue r] [--base B0:B1[:label]] [--key B64|HEX | --passphrase P] [--store .aesa-store]",
     "  aesa cut <text> [--profile aesa-cut-v1-default|...] [--file path] [--base B0:B1[:label]] [--key B64|HEX | --passphrase P] [--store .aesa-store]",
     "  aesa verify <wireHex> [--modulus Q --residue r] [--key B64|HEX | --passphrase P] [--store .aesa-store]",
+    "  aesa certify [--center B0:B1 | --text str | --cert-file path] [--base B0:B1[:label]] [--kind center|misiurewicz --period P --preperiod M --re X --im Y]",
     "  aesa frame [--base B0:B1[:label]] [--maxPortals N] [--modulus Q --residue r] [--store .aesa-store]",
     "  aesa query [--modulus Q --residue r] [--depth N] [--maxDepth N] [--text substr] [--key B64|HEX | --passphrase P] [--limit N] [--cursor cid] [--store .aesa-store]",
     "  aesa keygen",
     "  aesa spectrum [--store .aesa-store]",
-    "  aesa export [--format json|0x84] [--base B0:B1[:label]] [--subtree] [--out file] [--store .aesa-store]",
-    "  aesa import <bundle.json> [--no-pin] [--store .aesa-store]",
+    "  aesa export [--format json|0x84|car] [--base B0:B1[:label]] [--subtree] [--out file] [--store .aesa-store]",
+    "  aesa import <bundle.json|witness.car> [--format car] [--no-pin] [--store .aesa-store]",
+    "  aesa ipfs-push <http://127.0.0.1:5001> [--store .aesa-store]",
+    "  aesa ipfs-pull <rootCid> [--gateway https://ipfs.io | --kubo http://127.0.0.1:5001] [--store .aesa-store]",
+    "  aesa mesh [--listen /ip4/0.0.0.0/tcp/0] [--bootstrap <multiaddr>] [--mdns] [--min-sim 0.2] [--http-port 4180] [--store .aesa-store]",
     "  aesa sync <http://127.0.0.1:4180> [--token SECRET] [--store .aesa-store]",
+    "  aesa index [--rebuild] [--source-sha256 HEX] [--profile ID] [--groove-l L --groove-cell C] [--modulus Q --residue r] [--store .aesa-store]",
+    "  aesa announce <http://broker-host:port> [--endpoint URL] [--modulus Q --residue r] [--ttl 3600] [--token SECRET] [--store .aesa-store]",
+    "  aesa discover <http://broker-host:port> [--top 5] [--min-sim 0.3] [--modulus Q --residue r] [--auto-sync] [--token SECRET] [--store .aesa-store]",
     "  aesa serve [--port 4180] [--host 127.0.0.1] [--token SECRET] [--cors '*'] [--store .aesa-store] [--alg ed25519|ml-dsa-65]",
     "  aesa status [--store .aesa-store]",
   ].join("\n");
@@ -222,6 +230,32 @@ async function main(): Promise<void> {
 
   if (cmd === "export") {
     const format = typeof flags["format"] === "string" ? flags["format"].toLowerCase() : "json";
+    if (format === "car" || format === "carv1") {
+      const exported = api.exportCar({
+        ...(typeof flags["cid"] === "string" ? { roots: [flags["cid"]] } : {}),
+        ...(typeof flags["since"] === "string" ? { sinceHeadCid: flags["since"] } : {}),
+        includeMedia: !flags["no-media"],
+      });
+      if (typeof flags["out"] === "string") {
+        writeFileSync(resolve(flags["out"]), exported.carBytes);
+        console.log(
+          JSON.stringify(
+            {
+              exportedTo: resolve(flags["out"]),
+              format: "car-v1",
+              roots: exported.roots,
+              blockCount: exported.blockCount,
+              byteLength: exported.carBytes.length,
+            },
+            null,
+            2,
+          ),
+        );
+      } else {
+        process.stdout.write(Buffer.from(exported.carBytes));
+      }
+      return;
+    }
     if (format === "0x84" || format === "relative") {
       const stream = api.exportRelativeStream({
         ...(typeof flags["workspace"] === "string" ? { workspace: flags["workspace"] } : {}),
@@ -281,13 +315,96 @@ async function main(): Promise<void> {
 
   if (cmd === "import") {
     const inFile = positional[1];
-    if (!inFile) throw new Error("Usage: aesa import <bundle.json>");
-    const bundle = JSON.parse(readFileSync(resolve(inFile), "utf8")) as DagBundleV1;
+    if (!inFile) throw new Error("Usage: aesa import <bundle.json|witness.car>");
+    const absPath = resolve(inFile);
+    const fmt = typeof flags["format"] === "string" ? flags["format"].toLowerCase() : "";
+    if (fmt === "car" || fmt === "carv1" || absPath.toLowerCase().endsWith(".car")) {
+      const bytes = new Uint8Array(readFileSync(absPath));
+      const res = api.importCar(bytes, { pinCausal: !flags["no-pin"] });
+      console.log(JSON.stringify(res, null, 2));
+      if (res.equivocations.length > 0) process.exitCode = 2;
+      return;
+    }
+    const bundle = JSON.parse(readFileSync(absPath, "utf8")) as DagBundleV1;
     const res = api.importBundle(bundle, {
       pinAsWitness: !flags["no-pin"],
     });
     console.log(JSON.stringify(res, null, 2));
     if (res.equivocations.length > 0) process.exitCode = 2;
+    return;
+  }
+
+  if (cmd === "ipfs-push") {
+    const kuboUrl = positional[1] ?? "http://127.0.0.1:5001";
+    const bearerToken =
+      typeof flags["token"] === "string" ? flags["token"] : process.env["AESA_API_TOKEN"];
+    const res = await pushCarToKubo(store, kuboUrl, {
+      ...(bearerToken ? { bearerToken } : {}),
+      includeMedia: !flags["no-media"],
+    });
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (cmd === "ipfs-pull") {
+    const rootCid = positional[1];
+    if (!rootCid) throw new Error("Usage: aesa ipfs-pull <rootCid> [--gateway URL | --kubo URL]");
+    const gatewayUrl = typeof flags["gateway"] === "string" ? flags["gateway"] : undefined;
+    const kuboRpcUrl = typeof flags["kubo"] === "string" ? flags["kubo"] : undefined;
+    const res = await pullCarFromIpfs(store, rootCid, {
+      ...(gatewayUrl ? { gatewayUrl } : {}),
+      ...(kuboRpcUrl ? { kuboRpcUrl } : {}),
+      ...(!gatewayUrl && !kuboRpcUrl ? { gatewayUrl: "https://ipfs.io" } : {}),
+      pinCausal: !flags["no-pin"],
+    });
+    api.indexer.syncFromStore(store);
+    console.log(JSON.stringify(res, null, 2));
+    if (res.equivocations.length > 0) process.exitCode = 2;
+    return;
+  }
+
+  if (cmd === "mesh") {
+    const listenRaw = typeof flags["listen"] === "string" ? flags["listen"] : "/ip4/0.0.0.0/tcp/0";
+    const listenAddrs = listenRaw.split(",").map((s) => s.trim()).filter(Boolean);
+    const bootstrapAddrs =
+      typeof flags["bootstrap"] === "string"
+        ? flags["bootstrap"].split(",").map((s) => s.trim()).filter(Boolean)
+        : [];
+    const pruferTopics =
+      flags["modulus"] !== undefined && flags["residue"] !== undefined
+        ? [{ modulus: String(flags["modulus"]), residue: String(flags["residue"]) }]
+        : [];
+    const p2p = new AesaP2pNode(api, {
+      listenAddrs,
+      bootstrapAddrs,
+      enableMdns: Boolean(flags["mdns"]),
+      minSimilarity: flags["min-sim"] !== undefined ? Number(flags["min-sim"]) : 0,
+      pruferTopics,
+      announceIntervalMs: flags["announce-ms"] !== undefined ? Number(flags["announce-ms"]) : 15_000,
+    });
+    const st = await p2p.start();
+    if (store.getHeadCid()) {
+      await p2p.publishBeacon().catch(() => {});
+    }
+    let httpUrl: string | null = null;
+    if (flags["http-port"] !== undefined) {
+      const port = Number(flags["http-port"]);
+      const host = typeof flags["host"] === "string" ? flags["host"] : "127.0.0.1";
+      const srv = createAesaApiServer(api, { getP2pStatus: () => p2p.status() });
+      await new Promise<void>((resP) => srv.listen(port, host, () => resP()));
+      httpUrl = `http://${host}:${port}`;
+    }
+    console.log(JSON.stringify({ mesh: st, httpUrl, store: storeDir }, null, 2));
+    p2p.onSync(({ beacon, result }) => {
+      console.error(
+        `[aesa-mesh] synced ${result.importedMints} mints from ${beacon.authorKeyId} (head=${beacon.headCid.slice(0, 18)}…)`,
+      );
+    });
+    p2p.onEquivocation((proof) => {
+      console.error(
+        `[aesa-mesh] EQUIVOCATION DETECTED author=${proof.authorKeyId} headA=${proof.headA.slice(0, 16)} headB=${proof.headB.slice(0, 16)}`,
+      );
+    });
     return;
   }
 
@@ -301,6 +418,112 @@ async function main(): Promise<void> {
     });
     console.log(JSON.stringify(res, null, 2));
     if (res.equivocations.length > 0) process.exitCode = 2;
+    return;
+  }
+
+  if (cmd === "index") {
+    if (flags["rebuild"]) {
+      console.log(JSON.stringify({ rebuilt: true, ...api.indexRebuild() }, null, 2));
+      return;
+    }
+    const res = api.indexLookup({
+      ...(typeof flags["source-sha256"] === "string" ? { sourceSha256: flags["source-sha256"] } : {}),
+      ...(typeof flags["profile"] === "string" ? { profile: flags["profile"] } : {}),
+      ...(flags["groove-l"] !== undefined ? { grooveL: Number(flags["groove-l"]) } : {}),
+      ...(flags["groove-cell"] !== undefined ? { grooveCell: Number(flags["groove-cell"]) } : {}),
+      ...(flags["modulus"] !== undefined ? { modulus: String(flags["modulus"]) } : {}),
+      ...(flags["residue"] !== undefined ? { residue: String(flags["residue"]) } : {}),
+      ...(flags["limit"] !== undefined ? { limit: Number(flags["limit"]) } : {}),
+    });
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (cmd === "announce") {
+    const brokerUrl = positional[1];
+    if (!brokerUrl) throw new Error("Usage: aesa announce <http://broker-host:port> [--endpoint URL]");
+    const bearerToken =
+      typeof flags["token"] === "string" ? flags["token"] : process.env["AESA_API_TOKEN"];
+    const endpoints =
+      typeof flags["endpoint"] === "string"
+        ? flags["endpoint"].split(",").map((s) => s.trim()).filter(Boolean)
+        : [];
+    const pruferHints =
+      flags["modulus"] !== undefined && flags["residue"] !== undefined
+        ? [{ modulus: String(flags["modulus"]), residue: String(flags["residue"]) }]
+        : [];
+    const res = await api.announceToBroker(brokerUrl, {
+      endpoints,
+      pruferHints,
+      ...(flags["ttl"] !== undefined ? { ttlSec: Number(flags["ttl"]) } : {}),
+      ...(bearerToken ? { bearerToken } : {}),
+    });
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (cmd === "discover") {
+    const brokerUrl = positional[1];
+    if (!brokerUrl) throw new Error("Usage: aesa discover <http://broker-host:port> [--auto-sync]");
+    const bearerToken =
+      typeof flags["token"] === "string" ? flags["token"] : process.env["AESA_API_TOKEN"];
+    const res = await api.discoverFromBroker(brokerUrl, {
+      ...(flags["top"] !== undefined ? { topK: Number(flags["top"]) } : {}),
+      ...(flags["min-sim"] !== undefined ? { minSimilarity: Number(flags["min-sim"]) } : {}),
+      ...(flags["modulus"] !== undefined ? { modulus: String(flags["modulus"]) } : {}),
+      ...(flags["residue"] !== undefined ? { residue: String(flags["residue"]) } : {}),
+      ...(flags["require-prufer"] ? { requirePruferCompatible: true } : {}),
+      autoSync: Boolean(flags["auto-sync"]),
+      ...(bearerToken ? { bearerToken, peerBearerToken: bearerToken } : {}),
+    });
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (cmd === "certify") {
+    if (typeof flags["cert-file"] === "string") {
+      const cert = JSON.parse(readFileSync(resolve(flags["cert-file"]), "utf8"));
+      const res = api.certifyLandmark({ certificate: cert });
+      console.log(JSON.stringify(res, null, 2));
+      if (!res.ok) process.exitCode = 1;
+      return;
+    }
+    if (typeof flags["center"] === "string") {
+      const parts = flags["center"].split(":");
+      if (parts.length < 2) throw new Error("Invalid --center (expected B0:B1)");
+      const res = api.certifyLandmark({ center: { B0: parts[0]!, B1: parts[1]! } });
+      console.log(JSON.stringify(res, null, 2));
+      if (!res.ok) process.exitCode = 1;
+      return;
+    }
+    if (typeof flags["kind"] === "string") {
+      const kind = flags["kind"] as "center" | "misiurewicz";
+      const period = Number(flags["period"]);
+      const preperiod =
+        flags["preperiod"] !== undefined ? Number(flags["preperiod"]) : undefined;
+      const re = Number(flags["re"] ?? 0);
+      const im = Number(flags["im"] ?? 0);
+      const res = api.certifyLandmark({
+        kind,
+        period,
+        ...(preperiod !== undefined ? { preperiod } : {}),
+        guess: { re, im },
+      });
+      console.log(JSON.stringify(res, null, 2));
+      if (!res.ok) process.exitCode = 1;
+      return;
+    }
+    const text =
+      typeof flags["text"] === "string" ? flags["text"] : positional[1];
+    if (text === undefined) {
+      throw new Error("Usage: aesa certify [--center B0:B1 | --text str | --cert-file path]");
+    }
+    const res = api.certifyLandmark({
+      text,
+      ...(bases.length > 0 ? { bases } : {}),
+    });
+    console.log(JSON.stringify(res, null, 2));
+    if (!res.ok) process.exitCode = 1;
     return;
   }
 

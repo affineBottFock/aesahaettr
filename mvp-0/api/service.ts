@@ -25,6 +25,7 @@ import {
   type Address,
   addressFromModelWord,
   centerFromLavaurs,
+  centerFromRootPair,
   modelLeafFromBytes,
   tunedLeafFromBytes,
 } from "../core/address/index.ts";
@@ -50,22 +51,42 @@ import {
   resolveExactMicro,
 } from "../core/time/index.ts";
 import { type Alphabet, alphabetFromRootPair } from "../core/tuning/index.ts";
-import { toRational } from "../core/word/index.ts";
+import { toRational, wordFromBitString } from "../core/word/index.ts";
 import {
+  CAR_V1_CONTENT_TYPE,
   CODEC_DAG_JSON,
   CODEC_RAW,
+  CrossProfileIndexer,
+  SpectralBroker,
   type EquivocationProof,
+  type ImportCarV1Result,
+  type IndexLookupParams,
   type MediaManifest,
+  type PruferHint,
+  type SpectralBeacon,
   type SpectralDigest,
   WitnessDagStore,
   computeCidV1,
+  createSignedSpectralBeacon,
   decodeMediaLeafPointer,
+  exportCarV1,
+  importCarV1,
   isEmptyVisitMint,
   loadMediaContent,
   loadMediaManifest,
+  sha256Hex,
   spectralSimilarity,
   verifyWitnessSnapshotSignature,
 } from "../storage/index.ts";
+import {
+  type KrawczykCertificate,
+  certifyCenterKrawczyk,
+  certifyMisiurewiczKrawczyk,
+  landAddress,
+  solveCenter,
+  solveMisiurewicz,
+  verifyKrawczykCertificate,
+} from "../numerics/index.ts";
 import { clampLimit, clampMaxBytes, pageByCursor } from "../session/bounds.ts";
 import { DEFAULT_GATEKEEPER, gatekeeperAllowsEgress } from "../session/gatekeeper.ts";
 import {
@@ -223,6 +244,8 @@ export type AesaApiServerOptions = {
   readonly bearerToken?: string;
   /** Optional CORS `Access-Control-Allow-Origin` header value (e.g. `"*"` or `"https://app.example.com"`). */
   readonly corsOrigin?: string;
+  /** Optional callback returning live libp2p mesh status for `GET /v1/p2p/status`. */
+  readonly getP2pStatus?: () => unknown;
 };
 
 function bytesToHex(b: Uint8Array): string {
@@ -385,9 +408,26 @@ export function summarizeStoredMint(
  */
 export class AesaNodeApi {
   readonly store: WitnessDagStore;
+  readonly indexer: CrossProfileIndexer;
+  readonly broker: SpectralBroker;
 
-  constructor(store: WitnessDagStore) {
+  constructor(
+    store: WitnessDagStore,
+    opts: {
+      readonly indexer?: CrossProfileIndexer;
+      readonly broker?: SpectralBroker;
+    } = {},
+  ) {
     this.store = store;
+    const summary = store.getSummary();
+    this.indexer =
+      opts.indexer ??
+      new CrossProfileIndexer({
+        cachePath: CrossProfileIndexer.defaultPathForStore(
+          summary.storeDir === ":memory:" ? null : summary.storeDir,
+        ),
+      });
+    this.broker = opts.broker ?? new SpectralBroker();
   }
 
   health() {
@@ -486,6 +526,7 @@ export class AesaNodeApi {
       ...(params.workspace !== undefined ? { workspace: params.workspace } : {}),
       note: params.note ?? `API mint ${label}`,
     });
+    this.indexer.indexSnapshotFromStore(this.store, snap.cid, snap.snapshot);
 
     return {
       mint: summarizeStoredMint(this.store, stored.cid, stored.mint, stored.wireBytes),
@@ -530,6 +571,7 @@ export class AesaNodeApi {
   }): {
     readonly profileId: string;
     readonly profileCid: string;
+    readonly sourceSha256: string;
     readonly kind: "mints" | "media";
     readonly manifestCid: string | null;
     readonly mints: readonly ApiMintSummary[];
@@ -649,9 +691,28 @@ export class AesaNodeApi {
       });
     });
 
+    // Update disposable cross-profile sidecar index with exact sourceSha256 & cutProfileCid
+    const sourceSha256 = sha256Hex(payload);
+    const rootBaseKey =
+      anchorBases.length === 0 ? "root" : anchorBases.map((b) => `${b.B0}:${b.B1}`).join("/");
+    this.indexer.recordCut(
+      {
+        sourceSha256,
+        cutProfileId: plan.profile.id,
+        cutProfileCid: plan.profileCid,
+        snapshotCid: snap.cid,
+        rootBaseKey,
+        mintCids: mintCIDs,
+        manifestCid,
+        createdAt: snap.snapshot.createdAt,
+      },
+      mintCIDs.map((cid) => ({ cid, mint: this.store.getMint(cid)!.mint })),
+    );
+
     return {
       profileId: plan.profile.id,
       profileCid: plan.profileCid,
+      sourceSha256,
       kind: plan.kind,
       manifestCid,
       mints: storedMints,
@@ -1504,6 +1565,364 @@ export class AesaNodeApi {
     };
   }
 
+  /**
+   * Rigorously certify a Mandelbrot landmark (hyperbolic center or Misiurewicz point)
+   * using Moore/Rump directed-rounding interval Krawczyk (`numerics/krawczyk.ts`), or
+   * independently verify an existing `KrawczykCertificate`.
+   */
+  certifyLandmark(req: {
+    /** Independently verify a provided certificate instead of solving from scratch. */
+    readonly certificate?: KrawczykCertificate;
+    /** Certify by Lavaurs root pair `B0:B1` (center) or `text` / `bases` (landAddress). */
+    readonly center?: { readonly B0: string; readonly B1: string };
+    readonly text?: string;
+    readonly bases?: readonly ApiBaseSpec[];
+    /** Direct solver mode: specify `kind` + `period` (+ `preperiod`) + `guess: { re, im }`. */
+    readonly kind?: "center" | "misiurewicz";
+    readonly period?: number;
+    readonly preperiod?: number;
+    readonly guess?: { readonly re: number; readonly im: number };
+  }): {
+    readonly ok: boolean;
+    readonly mode: "verify" | "solve";
+    readonly certificate: KrawczykCertificate | null;
+    readonly verification: ReturnType<typeof verifyKrawczykCertificate> | null;
+    readonly landed?: {
+      readonly c: { readonly re: number; readonly im: number };
+      readonly root: { readonly re: number; readonly im: number } | null;
+      readonly localScale: number;
+      readonly summary: string;
+    };
+  } {
+    if (req.certificate) {
+      const verification = verifyKrawczykCertificate(req.certificate);
+      return {
+        ok: verification.ok,
+        mode: "verify",
+        certificate: req.certificate,
+        verification,
+      };
+    }
+
+    if (req.kind === "center" && req.period !== undefined && req.guess) {
+      const solved = solveCenter(req.period, req.guess);
+      const cert = solved.krawczyk ?? certifyCenterKrawczyk(solved.c, req.period);
+      const verification = cert ? verifyKrawczykCertificate(cert) : null;
+      return {
+        ok: Boolean(cert && verification?.ok),
+        mode: "solve",
+        certificate: cert,
+        verification,
+      };
+    }
+
+    if (
+      req.kind === "misiurewicz" &&
+      req.preperiod !== undefined &&
+      req.period !== undefined &&
+      req.guess
+    ) {
+      const solved = solveMisiurewicz(req.preperiod, req.period, req.guess);
+      const cert =
+        solved.krawczyk ?? certifyMisiurewiczKrawczyk(solved.c, req.preperiod, req.period);
+      const verification = cert ? verifyKrawczykCertificate(cert) : null;
+      return {
+        ok: Boolean(cert && verification?.ok),
+        mode: "solve",
+        certificate: cert,
+        verification,
+      };
+    }
+
+    let addr: Address;
+    if (req.center) {
+      const alpha = alphabetFromRootPair(req.center.B0, req.center.B1);
+      const lo = toRational(wordFromBitString(0, alpha.B0.length, alpha.B0));
+      const hi = toRational(wordFromBitString(0, alpha.B1.length, alpha.B1));
+      addr = centerFromRootPair([lo, hi]);
+    } else if (req.text !== undefined) {
+      const rawBytes = new TextEncoder().encode(req.text);
+      const alphabets = (req.bases ?? []).map((b) => alphabetFromRootPair(b.B0, b.B1));
+      addr =
+        alphabets.length > 0
+          ? tunedLeafFromBytes(rawBytes, alphabets)
+          : modelLeafFromBytes(rawBytes);
+    } else {
+      throw new Error(
+        "certifyLandmark requires one of: `certificate`, `center: { B0, B1 }`, `text`, or `{ kind, period, guess }`",
+      );
+    }
+
+    const landed = landAddress(addr);
+    const cert = landed.krawczyk;
+    const verification = cert ? verifyKrawczykCertificate(cert) : null;
+    return {
+      ok: Boolean(cert && verification?.ok),
+      mode: "solve",
+      certificate: cert,
+      verification,
+      landed: {
+        c: landed.c,
+        root: landed.root,
+        localScale: landed.localScale,
+        summary: landed.summary,
+      },
+    };
+  }
+
+  /** Query the disposable cross-profile / groove / Prüfer sidecar index. */
+  indexLookup(params: IndexLookupParams = {}) {
+    return this.indexer.lookup(this.store, params);
+  }
+
+  /** Wipe and rebuild the disposable cross-profile sidecar index from the authoritative DAG. */
+  indexRebuild() {
+    return this.indexer.rebuildFromStore(this.store);
+  }
+
+  /** Export the workspace (or delta since `sinceHeadCid`) as a standard IPLD CAR v1 byte archive. */
+  exportCar(
+    opts: {
+      readonly roots?: readonly string[];
+      readonly sinceHeadCid?: string | null;
+      readonly includeMedia?: boolean;
+    } = {},
+  ) {
+    return exportCarV1(this.store, opts);
+  }
+
+  /** Import and verify a standard IPLD CAR v1 archive into the local DAG + update sidecar index. */
+  importCar(
+    carBytes: Uint8Array,
+    opts: {
+      readonly pinCausal?: boolean;
+      readonly note?: string;
+      readonly workspace?: string;
+    } = {},
+  ): ImportCarV1Result {
+    const res = importCarV1(this.store, carBytes, opts);
+    this.indexer.syncFromStore(this.store);
+    return res;
+  }
+
+  /** Build and cryptographically sign a compact zero-plaintext `SpectralBeacon` for this node. */
+  createBeacon(
+    opts: {
+      readonly workspace?: string;
+      readonly endpoints?: readonly string[];
+      readonly pruferHints?: readonly PruferHint[];
+      readonly ttlSec?: number;
+    } = {},
+  ): SpectralBeacon {
+    const ws = opts.workspace ?? this.store.getActiveWorkspace();
+    const headCid = this.store.getHeadCid(ws);
+    if (!headCid) {
+      throw new Error(`Workspace "${ws}" has no head snapshot yet; mint at least once before creating a beacon.`);
+    }
+    const snap = this.store.getSnapshot(headCid);
+    if (!snap) throw new Error(`Missing head snapshot ${headCid}`);
+    return createSignedSpectralBeacon({
+      authorKeyPair: this.store.getAuthor(),
+      headCid,
+      workspace: ws,
+      spectrum: snap.snapshot.spectrum,
+      ...(opts.endpoints !== undefined ? { endpoints: opts.endpoints } : {}),
+      ...(opts.pruferHints !== undefined ? { pruferHints: opts.pruferHints } : {}),
+      ...(opts.ttlSec !== undefined ? { ttlSec: opts.ttlSec } : {}),
+    });
+  }
+
+  /** Ingest a signed `SpectralBeacon` into this node's local zero-trust `SpectralBroker`. */
+  brokerAnnounce(beacon: SpectralBeacon) {
+    return this.broker.announce(beacon);
+  }
+
+  /** List active peers and any beacon-level divergence alerts on this node's `SpectralBroker`. */
+  brokerPeers() {
+    return {
+      peers: this.broker.listPeers(),
+      divergenceAlerts: this.broker.listDivergenceAlerts(),
+    };
+  }
+
+  /** Rank active broker peers by compact DFT wave similarity (+ optional Prüfer CRT filter). */
+  brokerMatch(params: {
+    readonly spectrum?: SpectralDigest;
+    readonly topK?: number;
+    readonly minSimilarity?: number;
+    readonly excludeAuthorKeyId?: string;
+    readonly workspace?: string;
+    readonly modulus?: string | number | bigint;
+    readonly residue?: string | number | bigint;
+    readonly requirePruferCompatible?: boolean;
+  } = {}) {
+    const querySpectrum = params.spectrum ?? this.spectrum().spectrum;
+    if (!querySpectrum) {
+      return { matches: [] as ReturnType<SpectralBroker["match"]>, querySpectrum: null };
+    }
+    const matches = this.broker.match(querySpectrum, {
+      ...(params.topK !== undefined ? { topK: params.topK } : {}),
+      ...(params.minSimilarity !== undefined ? { minSimilarity: params.minSimilarity } : {}),
+      ...(params.excludeAuthorKeyId !== undefined
+        ? { excludeAuthorKeyId: params.excludeAuthorKeyId }
+        : {}),
+      ...(params.workspace !== undefined ? { workspace: params.workspace } : {}),
+      ...(params.modulus !== undefined ? { modulus: params.modulus } : {}),
+      ...(params.residue !== undefined ? { residue: params.residue } : {}),
+      ...(params.requirePruferCompatible !== undefined
+        ? { requirePruferCompatible: params.requirePruferCompatible }
+        : {}),
+    });
+    return { matches, querySpectrum };
+  }
+
+  /** Push this node's signed `SpectralBeacon` to a remote broker URL (`POST /v1/broker/announce`). */
+  async announceToBroker(
+    brokerUrl: string,
+    opts: {
+      readonly endpoints?: readonly string[];
+      readonly pruferHints?: readonly PruferHint[];
+      readonly ttlSec?: number;
+      readonly workspace?: string;
+      readonly bearerToken?: string;
+      readonly fetchImpl?: typeof fetch;
+    } = {},
+  ): Promise<{
+    readonly brokerUrl: string;
+    readonly beacon: SpectralBeacon;
+    readonly response: Record<string, unknown>;
+  }> {
+    const fetchFn = opts.fetchImpl ?? fetch;
+    const base = brokerUrl.replace(/\/+$/, "");
+    const beacon = this.createBeacon({
+      ...(opts.workspace !== undefined ? { workspace: opts.workspace } : {}),
+      ...(opts.endpoints !== undefined ? { endpoints: opts.endpoints } : {}),
+      ...(opts.pruferHints !== undefined ? { pruferHints: opts.pruferHints } : {}),
+      ...(opts.ttlSec !== undefined ? { ttlSec: opts.ttlSec } : {}),
+    });
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (opts.bearerToken) headers["authorization"] = `Bearer ${opts.bearerToken}`;
+
+    const res = await fetchFn(`${base}/v1/broker/announce`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(beacon),
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      throw new Error(`Broker announce failed (${res.status}): ${txt}`);
+    }
+    const response = (await res.json()) as Record<string, unknown>;
+    return { brokerUrl: base, beacon, response };
+  }
+
+  /**
+   * Query a remote broker (`POST /v1/broker/match`) for peers resonating with this node's
+   * wave header, verify each returned beacon locally, and optionally auto-sync over HTTP.
+   */
+  async discoverFromBroker(
+    brokerUrl: string,
+    opts: {
+      readonly topK?: number;
+      readonly minSimilarity?: number;
+      readonly modulus?: string | number | bigint;
+      readonly residue?: string | number | bigint;
+      readonly requirePruferCompatible?: boolean;
+      readonly autoSync?: boolean;
+      readonly bearerToken?: string;
+      readonly peerBearerToken?: string;
+      readonly fetchImpl?: typeof fetch;
+    } = {},
+  ): Promise<{
+    readonly brokerUrl: string;
+    readonly matches: ReturnType<SpectralBroker["match"]>;
+    readonly synced: Array<{
+      readonly endpoint: string;
+      readonly authorKeyId: string;
+      readonly similarity: number;
+      readonly ok: boolean;
+      readonly skipped?: boolean;
+      readonly importedMints?: number;
+      readonly equivocations?: number;
+      readonly error?: string;
+    }>;
+  }> {
+    const fetchFn = opts.fetchImpl ?? fetch;
+    const base = brokerUrl.replace(/\/+$/, "");
+    const mySpectrum = this.spectrum().spectrum;
+    if (!mySpectrum) {
+      return { brokerUrl: base, matches: [], synced: [] };
+    }
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (opts.bearerToken) headers["authorization"] = `Bearer ${opts.bearerToken}`;
+
+    const res = await fetchFn(`${base}/v1/broker/match`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        spectrum: mySpectrum,
+        topK: opts.topK ?? 5,
+        minSimilarity: opts.minSimilarity ?? 0,
+        excludeAuthorKeyId: this.store.getAuthor().keyId,
+        ...(opts.modulus !== undefined ? { modulus: String(opts.modulus) } : {}),
+        ...(opts.residue !== undefined ? { residue: String(opts.residue) } : {}),
+        ...(opts.requirePruferCompatible !== undefined
+          ? { requirePruferCompatible: opts.requirePruferCompatible }
+          : {}),
+      }),
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      throw new Error(`Broker match failed (${res.status}): ${txt}`);
+    }
+    const data = (await res.json()) as { matches: ReturnType<SpectralBroker["match"]> };
+    const matches = data.matches ?? [];
+    const synced: Array<{
+      readonly endpoint: string;
+      readonly authorKeyId: string;
+      readonly similarity: number;
+      readonly ok: boolean;
+      readonly skipped?: boolean;
+      readonly importedMints?: number;
+      readonly equivocations?: number;
+      readonly error?: string;
+    }> = [];
+
+    if (opts.autoSync) {
+      for (const m of matches) {
+        const httpEndpoint = m.beacon.endpoints.find(
+          (ep) => ep.startsWith("http://") || ep.startsWith("https://"),
+        );
+        if (!httpEndpoint) continue;
+        try {
+          const pull = await this.syncPullFromPeer(httpEndpoint, {
+            ...(opts.peerBearerToken ? { bearerToken: opts.peerBearerToken } : {}),
+            ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
+          });
+          synced.push({
+            endpoint: httpEndpoint,
+            authorKeyId: m.beacon.authorKeyId,
+            similarity: m.similarity,
+            ok: true,
+            skipped: pull.skipped,
+            importedMints: pull.importedMints,
+            equivocations: pull.equivocations.length,
+          });
+        } catch (err) {
+          synced.push({
+            endpoint: httpEndpoint,
+            authorKeyId: m.beacon.authorKeyId,
+            similarity: m.similarity,
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+
+    return { brokerUrl: base, matches, synced };
+  }
+
   /** Dispatch a standard JSON-RPC 2.0 request object. */
   async handleJsonRpc(req: {
     readonly jsonrpc?: string;
@@ -1534,6 +1953,24 @@ export class AesaNodeApi {
           break;
         case "aesa.verify":
           result = this.verify(p as Parameters<AesaNodeApi["verify"]>[0]);
+          break;
+        case "aesa.certify":
+          result = this.certifyLandmark(p as Parameters<AesaNodeApi["certifyLandmark"]>[0]);
+          break;
+        case "aesa.indexLookup":
+          result = this.indexLookup(p as IndexLookupParams);
+          break;
+        case "aesa.indexRebuild":
+          result = this.indexRebuild();
+          break;
+        case "aesa.brokerAnnounce":
+          result = this.brokerAnnounce(p as unknown as SpectralBeacon);
+          break;
+        case "aesa.brokerPeers":
+          result = this.brokerPeers();
+          break;
+        case "aesa.brokerMatch":
+          result = this.brokerMatch(p as Parameters<AesaNodeApi["brokerMatch"]>[0]);
           break;
         case "aesa.query":
           result = this.query(p as Parameters<AesaNodeApi["query"]>[0]);
@@ -1656,16 +2093,21 @@ function sendJson(
   res.end(JSON.stringify(payload));
 }
 
-async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readRawBody(req: IncomingMessage, maxBytes = 32 * 1024 * 1024): Promise<Uint8Array> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
-    if (total > 8 * 1024 * 1024) throw new Error("request body too large");
+    if (total > maxBytes) throw new Error("request body too large");
     chunks.push(buf);
   }
-  const txt = Buffer.concat(chunks).toString("utf8");
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const raw = await readRawBody(req, 8 * 1024 * 1024);
+  const txt = new TextDecoder().decode(raw);
   return txt.trim() ? (JSON.parse(txt) as Record<string, unknown>) : {};
 }
 
@@ -1758,6 +2200,64 @@ export function createAesaApiServer(
         sendJson(res, 200, api.verify(body as Parameters<AesaNodeApi["verify"]>[0]), corsHeaders);
         return;
       }
+      if (req.method === "POST" && url.pathname === "/v1/certify") {
+        const body = await readBody(req);
+        sendJson(
+          res,
+          200,
+          api.certifyLandmark(body as Parameters<AesaNodeApi["certifyLandmark"]>[0]),
+          corsHeaders,
+        );
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/v1/index/lookup") {
+        const sourceSha256 = url.searchParams.get("sourceSha256") ?? undefined;
+        const profile = url.searchParams.get("profile") ?? undefined;
+        const grooveL = parseOptionalNonNegInt(url.searchParams.get("grooveL"), "grooveL");
+        const grooveCell = parseOptionalNonNegInt(url.searchParams.get("grooveCell"), "grooveCell");
+        const qMod = url.searchParams.get("modulus") ?? undefined;
+        const qRes = url.searchParams.get("residue") ?? undefined;
+        const qLimit = parseOptionalNonNegInt(url.searchParams.get("limit"), "limit");
+        sendJson(
+          res,
+          200,
+          api.indexLookup({
+            ...(sourceSha256 ? { sourceSha256 } : {}),
+            ...(profile ? { profile } : {}),
+            ...(grooveL !== undefined ? { grooveL } : {}),
+            ...(grooveCell !== undefined ? { grooveCell } : {}),
+            ...(qMod ? { modulus: qMod } : {}),
+            ...(qRes ? { residue: qRes } : {}),
+            ...(qLimit !== undefined ? { limit: qLimit } : {}),
+          }),
+          corsHeaders,
+        );
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/v1/index/rebuild") {
+        sendJson(res, 200, api.indexRebuild(), corsHeaders);
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/v1/broker/announce") {
+        const body = await readBody(req);
+        const out = api.brokerAnnounce(body as unknown as SpectralBeacon);
+        sendJson(res, out.accepted ? 200 : 400, out, corsHeaders);
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/v1/broker/peers") {
+        sendJson(res, 200, api.brokerPeers(), corsHeaders);
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/v1/broker/match") {
+        const body = await readBody(req);
+        sendJson(
+          res,
+          200,
+          api.brokerMatch(body as Parameters<AesaNodeApi["brokerMatch"]>[0]),
+          corsHeaders,
+        );
+        return;
+      }
       if (req.method === "GET" && url.pathname === "/v1/query") {
         const qMod = url.searchParams.get("modulus") ?? undefined;
         const qRes = url.searchParams.get("residue") ?? undefined;
@@ -1848,12 +2348,38 @@ export function createAesaApiServer(
       if (req.method === "GET" && url.pathname === "/v1/export") {
         const format = (url.searchParams.get("format") ?? "").toLowerCase();
         const accept = String(req.headers.accept ?? "").toLowerCase();
+        const wantCar =
+          format === "car" ||
+          format === "carv1" ||
+          (format === "" && accept.includes(CAR_V1_CONTENT_TYPE));
         const wantRelative =
           format === "0x84" ||
           format === "relative" ||
           (format === "" && accept.includes(RELATIVE_STREAM_CONTENT_TYPE));
 
         const cid = url.searchParams.get("cid") ?? undefined;
+        const since = url.searchParams.get("since") ?? undefined;
+        const includeMedia = url.searchParams.get("media") !== "0" && url.searchParams.get("media") !== "false";
+
+        if (wantCar) {
+          const exported = api.exportCar({
+            ...(cid ? { roots: [cid] } : {}),
+            ...(since ? { sinceHeadCid: since } : {}),
+            includeMedia,
+          });
+          const headers: Record<string, string> = {
+            "content-type": CAR_V1_CONTENT_TYPE,
+            "cache-control": "no-store",
+            "x-aesa-format": "car-v1",
+            "x-aesa-car-blocks": String(exported.blockCount),
+            ...corsHeaders,
+          };
+          if (exported.roots[0]) headers["x-aesa-head-cid"] = exported.roots[0];
+          res.writeHead(200, headers);
+          res.end(Buffer.from(exported.carBytes));
+          return;
+        }
+
         const cursor = url.searchParams.get("cursor") ?? undefined;
         const qLimit = parseOptionalNonNegInt(url.searchParams.get("limit"), "limit");
         const qMaxBytes = parseOptionalNonNegInt(url.searchParams.get("maxBytes"), "maxBytes");
@@ -1891,8 +2417,6 @@ export function createAesaApiServer(
           return;
         }
 
-        const since = url.searchParams.get("since") ?? undefined;
-        const includeMedia = url.searchParams.get("media") !== "0" && url.searchParams.get("media") !== "false";
         sendJson(
           res,
           200,
@@ -1909,6 +2433,19 @@ export function createAesaApiServer(
         return;
       }
       if (req.method === "POST" && url.pathname === "/v1/import") {
+        const contentType = String(req.headers["content-type"] ?? "").toLowerCase();
+        if (contentType.includes(CAR_V1_CONTENT_TYPE) || url.searchParams.get("format") === "car") {
+          const carBytes = await readRawBody(req, 32 * 1024 * 1024);
+          const pinCausal = url.searchParams.get("pin") !== "0" && url.searchParams.get("pin") !== "false";
+          const note = url.searchParams.get("note") ?? undefined;
+          sendJson(
+            res,
+            200,
+            api.importCar(carBytes, { pinCausal, ...(note ? { note } : {}) }),
+            corsHeaders,
+          );
+          return;
+        }
         const body = await readBody(req);
         const bundle = (body["bundle"] ?? body) as DagBundleV1;
         sendJson(
@@ -1935,6 +2472,15 @@ export function createAesaApiServer(
             ...(typeof body["note"] === "string" ? { note: body["note"] } : {}),
             ...(typeof body["bearerToken"] === "string" ? { bearerToken: body["bearerToken"] } : {}),
           }),
+          corsHeaders,
+        );
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/v1/p2p/status") {
+        sendJson(
+          res,
+          200,
+          opts.getP2pStatus ? opts.getP2pStatus() : { running: false, peerId: null, multiaddrs: [], connectedPeers: [] },
           corsHeaders,
         );
         return;

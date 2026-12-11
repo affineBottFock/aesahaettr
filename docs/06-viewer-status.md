@@ -13,7 +13,7 @@ The interactive explorer (`#camSphere`, Bulk Ball $H^3$, 2D plane, Hopf $S^3$) i
 - **Lazy frame loading (`view/lazy-frame.ts` + `view/landing-cache.ts`):** Boot fetches only the active container frame via `/v1/frame` instead of decoding the entire workspace. Ray-landed `f64` geometry is persisted in a disposable sidecar cache (`landing-cache.v1.json`) keyed by `(mintCid, frameKey, numericsVersion)` so cold reloads skip redundant Newton landing.
 - **Full `CutProfile` v1 picker:** Omnibar supports `aesa-cut-v1-default` (token), `grapheme`, `grapheme-branching`, `explode`, `line`, `atom`, and media CID ingest with zero silent truncation.
 - **Dense-frame pagination & screen-space LOD:** Frames stream across bounded cursor pages (`Load more` / auto-page) with a `5px` screen-space cell culling pass to keep dense constellations responsive.
-- **In-UI Peer Sync & Wave Resonance:** Resources → Peer Sync panel triggers `/v1/sync/pull` against a remote node (with optional Bearer token), displays spectral cosine similarity, delta blocks pulled, and any cryptographic equivocation alerts.
+- **In-UI Peer Sync & Spectral Broker Discover:** Resources → Peer Sync panel triggers direct `/v1/sync/pull` OR remote Spectral Broker discovery (`/api/dag/broker-discover`, auto-syncing resonant peers) with optional Bearer token, displaying spectral cosine similarity, delta blocks pulled, and any cryptographic equivocation alerts.
 - **All four view modes & soft-rebase:** `#camSphere` $\mathrm{SL}(2,\mathbb{C})$ sky-dome, Bulk Ball $H^3$, 2D plane, and Hopf $S^3$ project the same Layer-0 addresses with `FrameStack` Ctrl / portal descent across unbounded nesting.
 
 ---
@@ -39,6 +39,6 @@ Descendants are never removed from the store when the observer ascends: re-enter
 ## 3. Non-goals for this release
 
 - Full-text cross-workspace search, multi-select bulk editing, and cross-depth simultaneous rendering of every nested leaf from Root.
-- Built-in WAN peer discovery / libp2p gossip UI (Future Work in Layer-1 transport).
+- Dedicated live libp2p topology graph visualization inside `#camSphere` (headless `aesa mesh` and `/v1/p2p/status` cover libp2p mesh management in this release).
 
 The Layer-0 claim (geometry as identity), Prüfer timelines, and Layer-1 witness protocol do not depend on completing those `#userLand` items.

@@ -325,9 +325,10 @@
         <label for="peerUrlInput">Remote Æsahættr API URL (e.g. http://127.0.0.1:4180)</label>
         <input type="text" id="peerUrlInput" class="mono" placeholder="http://127.0.0.1:4180" />
         <label for="peerTokenInput">Bearer Token (optional — for protected peers)</label>
-        <div class="row">
-          <input type="password" id="peerTokenInput" class="mono" placeholder="optional --token secret" />
-          <button class="btn emerald small shrink" id="syncPullBtn">Pull Delta</button>
+        <input type="password" id="peerTokenInput" class="mono" placeholder="optional --token secret" />
+        <div class="row" style="margin-top:7px;">
+          <button class="btn emerald small" id="syncPullBtn">Pull Delta</button>
+          <button class="btn primary small" id="brokerDiscoverBtn" title="Query remote Spectral Broker for resonant peers and auto-sync">Broker Discover</button>
         </div>
         <div class="kv" id="syncResultKv">
           <span class="k">Status</span><span class="v">Enter peer URL &amp; pull delta snapshots, mints &amp; media.</span>

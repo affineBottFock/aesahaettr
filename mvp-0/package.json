@@ -1,10 +1,10 @@
 {
   "name": "aesahaettr",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "Æsahættr (core v0.4): pure-integer Mandelbrot spacetime core, derived numerics/, Layer-1 IPLD Witness DAG, CutProfile v1, bounded REST/JSON-RPC + 0x84 stream API, #camSphere viewer & CLI",
+  "description": "Æsahættr v0.3 (core v0.4 frozen): pure-integer Mandelbrot spacetime core, interval Krawczyk certification, Layer-1 IPLD Witness DAG + CAR v1 + libp2p mesh, Bend 2 verified kernel + zero-import WASM verifier, #camSphere viewer & CLI",
   "engines": {
     "node": ">=24"
   },
@@ -15,7 +15,9 @@
     "./session": "./session/index.ts",
     "./userland": "./userland/index.ts",
     "./api": "./api/index.ts",
-    "./numerics": "./numerics/index.ts"
+    "./numerics": "./numerics/index.ts",
+    "./transport": "./transport/index.ts",
+    "./bend/wasm": "./bend/wasm-verifier.ts"
   },
   "scripts": {
     "pretest": "npm run typecheck && npm run check:boundary",
@@ -27,7 +29,8 @@
     "bench": "node --experimental-strip-types scripts/bench.ts",
     "view": "node --experimental-strip-types view/server.ts",
     "api": "node --experimental-strip-types api/server.ts",
-    "aesa": "node --experimental-strip-types cli/aesa.ts"
+    "aesa": "node --experimental-strip-types cli/aesa.ts",
+    "build:wasm": "node scripts/build-wasm.mjs"
   },
   "bin": {
     "aesa": "./cli/aesa.ts"
@@ -36,5 +39,16 @@
     "@types/node": "^26.6.6",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4"
+  },
+  "dependencies": {
+    "@libp2p/bootstrap": "^12.0.41",
+    "@libp2p/gossipsub": "^17.2.6",
+    "@libp2p/identify": "^4.1.21",
+    "@libp2p/mdns": "^12.0.41",
+    "@libp2p/noise": "^17.0.12",
+    "@libp2p/tcp": "^11.0.34",
+    "@libp2p/yamux": "^8.0.12",
+    "@multiformats/multiaddr": "^13.0.3",
+    "libp2p": "^3.5.6"
   }
 }

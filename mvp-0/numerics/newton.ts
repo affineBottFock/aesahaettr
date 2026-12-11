@@ -12,6 +12,11 @@
  */
 
 import { type Complex, cAbs, cAdd, cDiv, cIsFinite, cMul, cScale, cSqrt, cSub, iterateCritical } from "./complex.ts";
+import {
+  type KrawczykCertificate,
+  certifyCenterKrawczyk,
+  certifyMisiurewiczKrawczyk,
+} from "./krawczyk.ts";
 
 export type CenterSolveResult = {
   readonly c: Complex;
@@ -19,8 +24,13 @@ export type CenterSolveResult = {
   readonly residual: number;
   readonly iterations: number;
   readonly converged: boolean;
-  /** Soft-certified error radius around `c` (`null` if the sampled-ball check did not pass). */
+  /**
+   * Certified error radius around `c` (prefers rigorous Moore/Rump interval Krawczyk
+   * `krawczyk.rigorousRadius` when verified; falls back to soft sampled-ball radius if uncertified).
+   */
   readonly certifiedRadius: number | null;
+  /** Rigorous interval-arithmetic Krawczyk certificate (`K(B) ⊂ int(B)`), if verified. */
+  readonly krawczyk: KrawczykCertificate | null;
 };
 
 export type MisiurewiczSolveResult = {
@@ -34,8 +44,13 @@ export type MisiurewiczSolveResult = {
   readonly multiplier: Complex;
   /** `|ρ|` (local scaling factor per period step; > 1 for Misiurewicz points). */
   readonly scaleFactor: number;
-  /** Soft-certified error radius around `c` (`null` if the sampled-ball check did not pass). */
+  /**
+   * Certified error radius around `c` (prefers rigorous Moore/Rump interval Krawczyk
+   * `krawczyk.rigorousRadius` when verified; falls back to soft sampled-ball radius if uncertified).
+   */
   readonly certifiedRadius: number | null;
+  /** Rigorous interval-arithmetic Krawczyk certificate (`K(B) ⊂ int(B)`), if verified. */
+  readonly krawczyk: KrawczykCertificate | null;
 };
 
 export type RootSolveResult = {
@@ -216,13 +231,15 @@ export function solveCenter(
     throw new Error("period must be an integer >= 1");
   }
   if (period === 1) {
+    const krawczyk = certifyCenterKrawczyk({ re: 0, im: 0 }, 1);
     return {
       c: { re: 0, im: 0 },
       period: 1,
       residual: 0,
       iterations: 0,
       converged: true,
-      certifiedRadius: 1e-14,
+      certifiedRadius: krawczyk?.rigorousRadius ?? 1e-14,
+      krawczyk,
     };
   }
 
@@ -250,6 +267,7 @@ export function solveCenter(
         iterations,
         converged: false,
         certifiedRadius: null,
+        krawczyk: null,
       };
     }
 
@@ -258,14 +276,18 @@ export function solveCenter(
       // Verify it's not a proper divisor center
       const isSubPeriod = divisors.some((d) => cAbs(iterateCritical(cur, d).z) < 1e-6);
       if (!isSubPeriod) {
-        const certifiedRadius = certifyBallHolomorphic(cur, (z) => evalCenterJets(z, period));
+        const krawczyk = certifyCenterKrawczyk(cur, period);
+        const certifiedRadius =
+          krawczyk?.rigorousRadius ??
+          certifyBallHolomorphic(cur, (z) => evalCenterJets(z, period));
         return {
-          c: cur,
+          c: krawczyk ? krawczyk.midpoint : cur,
           period,
           residual,
           iterations,
           converged: true,
           certifiedRadius,
+          krawczyk,
         };
       }
     }
@@ -293,14 +315,18 @@ export function solveCenter(
       residual = cAbs(check.z);
       const isSubPeriod = divisors.some((d) => cAbs(iterateCritical(cur, d).z) < 1e-6);
       if (!isSubPeriod && residual < 1e-9) {
-        const certifiedRadius = certifyBallHolomorphic(cur, (z) => evalCenterJets(z, period));
+        const krawczyk = certifyCenterKrawczyk(cur, period);
+        const certifiedRadius =
+          krawczyk?.rigorousRadius ??
+          certifyBallHolomorphic(cur, (z) => evalCenterJets(z, period));
         return {
-          c: cur,
+          c: krawczyk ? krawczyk.midpoint : cur,
           period,
           residual,
           iterations,
           converged: true,
           certifiedRadius,
+          krawczyk,
         };
       }
     }
@@ -313,6 +339,7 @@ export function solveCenter(
     iterations,
     converged: false,
     certifiedRadius: null,
+    krawczyk: null,
   };
 }
 
@@ -545,21 +572,24 @@ export function solveMisiurewicz(
     residual = cAbs(f);
     if (residual <= tol) {
       const multiplier = computeMisiurewiczMultiplier(cur, preperiod, period);
-      const certifiedRadius = certifyBallHolomorphic(cur, (z) => {
-        if (useSumForm) {
-          const j1 = evalCenterJets(z, preperiod - 1);
-          const j2 = evalCenterJets(z, preperiod - 1 + period);
-          return {
-            f: cAdd(j2.f, j1.f),
-            df: cAdd(j2.df, j1.df),
-            d2f: cAdd(j2.d2f, j1.d2f),
-          };
-        }
-        const j = evalMisiJets(z, preperiod, period);
-        return { f: j.g, df: j.dg, d2f: j.d2g };
-      });
+      const krawczyk = certifyMisiurewiczKrawczyk(cur, preperiod, period);
+      const certifiedRadius =
+        krawczyk?.rigorousRadius ??
+        certifyBallHolomorphic(cur, (z) => {
+          if (useSumForm) {
+            const j1 = evalCenterJets(z, preperiod - 1);
+            const j2 = evalCenterJets(z, preperiod - 1 + period);
+            return {
+              f: cAdd(j2.f, j1.f),
+              df: cAdd(j2.df, j1.df),
+              d2f: cAdd(j2.d2f, j1.d2f),
+            };
+          }
+          const j = evalMisiJets(z, preperiod, period);
+          return { f: j.g, df: j.dg, d2f: j.d2g };
+        });
       return {
-        c: cur,
+        c: krawczyk ? krawczyk.midpoint : cur,
         preperiod,
         period,
         residual,
@@ -568,6 +598,7 @@ export function solveMisiurewicz(
         multiplier,
         scaleFactor: cAbs(multiplier),
         certifiedRadius,
+        krawczyk,
       };
     }
 
@@ -582,21 +613,24 @@ export function solveMisiurewicz(
       residual = cAbs(check.f);
       if (residual < 1e-8) {
         const multiplier = computeMisiurewiczMultiplier(cur, preperiod, period);
-        const certifiedRadius = certifyBallHolomorphic(cur, (z) => {
-          if (useSumForm) {
-            const j1 = evalCenterJets(z, preperiod - 1);
-            const j2 = evalCenterJets(z, preperiod - 1 + period);
-            return {
-              f: cAdd(j2.f, j1.f),
-              df: cAdd(j2.df, j1.df),
-              d2f: cAdd(j2.d2f, j1.d2f),
-            };
-          }
-          const j = evalMisiJets(z, preperiod, period);
-          return { f: j.g, df: j.dg, d2f: j.d2g };
-        });
+        const krawczyk = certifyMisiurewiczKrawczyk(cur, preperiod, period);
+        const certifiedRadius =
+          krawczyk?.rigorousRadius ??
+          certifyBallHolomorphic(cur, (z) => {
+            if (useSumForm) {
+              const j1 = evalCenterJets(z, preperiod - 1);
+              const j2 = evalCenterJets(z, preperiod - 1 + period);
+              return {
+                f: cAdd(j2.f, j1.f),
+                df: cAdd(j2.df, j1.df),
+                d2f: cAdd(j2.d2f, j1.d2f),
+              };
+            }
+            const j = evalMisiJets(z, preperiod, period);
+            return { f: j.g, df: j.dg, d2f: j.d2g };
+          });
         return {
-          c: cur,
+          c: krawczyk ? krawczyk.midpoint : cur,
           preperiod,
           period,
           residual,
@@ -605,6 +639,7 @@ export function solveMisiurewicz(
           multiplier,
           scaleFactor: cAbs(multiplier),
           certifiedRadius,
+          krawczyk,
         };
       }
     }
@@ -621,5 +656,6 @@ export function solveMisiurewicz(
     multiplier,
     scaleFactor: cAbs(multiplier),
     certifiedRadius: null,
+    krawczyk: null,
   };
 }

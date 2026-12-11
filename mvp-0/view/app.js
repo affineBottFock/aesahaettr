@@ -44,6 +44,7 @@ import {
   handleFindLocalMinibrot,
   handleMint,
   handleOmniSubmit,
+  handleBrokerDiscover,
   handlePeerSyncPull,
   handleReplay,
   handleUrlIngest,
@@ -569,8 +570,10 @@ if (omniProfileSel) {
 }
 
 const syncPullBtn = document.getElementById("syncPullBtn");
+const brokerDiscoverBtn = document.getElementById("brokerDiscoverBtn");
 const peerUrlInput = document.getElementById("peerUrlInput");
 if (syncPullBtn) syncPullBtn.addEventListener("click", handlePeerSyncPull);
+if (brokerDiscoverBtn) brokerDiscoverBtn.addEventListener("click", handleBrokerDiscover);
 if (peerUrlInput) {
   peerUrlInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {

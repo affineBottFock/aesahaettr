@@ -672,6 +672,46 @@ const server = createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/api/dag/broker-discover") {
+      const body = await readJsonBody(req);
+      const brokerUrl = typeof body["brokerUrl"] === "string" ? body["brokerUrl"].trim() : "";
+      if (!brokerUrl) throw new Error("brokerUrl is required (e.g. http://127.0.0.1:4180)");
+      const bearerToken =
+        typeof body["bearerToken"] === "string" && body["bearerToken"].trim()
+          ? body["bearerToken"].trim()
+          : undefined;
+      const discovered = await apiService.discoverFromBroker(brokerUrl, {
+        topK: typeof body["topK"] === "number" ? body["topK"] : 5,
+        minSimilarity: typeof body["minSimilarity"] === "number" ? body["minSimilarity"] : 0.2,
+        autoSync: body["autoSync"] !== false,
+        ...(bearerToken !== undefined ? { bearerToken, peerBearerToken: bearerToken } : {}),
+      });
+      const baseSpecs = parseBaseSpecs(body["baseSpecs"]) ?? [];
+      const timeline = parseTimelineBall(body);
+      const frame = loadLazyFrame(dagStore, {
+        activeBases: baseSpecs,
+        timeline,
+        cache: landingCache,
+      });
+      sendJson(res, 200, {
+        discovered,
+        dag: dagStore.getSummary(),
+        frame: {
+          ...frame.frame,
+          plan: frame.plan,
+          portals: frame.portals,
+          mints: frame.mints,
+          containers: frame.containers,
+          totalActiveMints: frame.totalActiveMints,
+          activeOffset: frame.activeOffset,
+          hasMoreActiveMints: frame.hasMoreActiveMints,
+          totalWorkspaceMints: frame.totalWorkspaceMints,
+          totalWorkspaceWireBytes: frame.totalWorkspaceWireBytes,
+        },
+      });
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/api/local-minibrot") {
       const body = await readJsonBody(req);
       const centerRe = Number(body["centerRe"] ?? -0.5);

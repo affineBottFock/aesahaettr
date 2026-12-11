@@ -25,7 +25,9 @@ import {
   createAesaApiServer,
   decodeRelativeMintStream,
 } from "../api/index.ts";
-import { WitnessDagStore } from "../storage/index.ts";
+import { certifyCenterKrawczyk, verifyKrawczykCertificate } from "../numerics/index.ts";
+import { WitnessDagStore, exportCarV1, importCarV1 } from "../storage/index.ts";
+import { AesaP2pNode } from "../transport/index.ts";
 import { encodeVaultKey, generateVaultKey } from "../userland/index.ts";
 import { loadLazyFrame } from "../view/frame-loader.ts";
 import { DisposableLandingCache } from "../view/landing-cache.ts";
@@ -175,6 +177,63 @@ async function main(): Promise<void> {
     console.log(
       `6. Lazy frame (${coldFrame.mints.length}/${coldFrame.totalActiveMints} active mints paged): cold=${fmtMs(tFrameColdMs)}, warm-cache=${fmtMs(tFrameWarmMs)} (hits=${warmFrame.mints.length})`,
     );
+
+    // 7. Interval-Arithmetic Krawczyk certification + independent verification
+    const tKraw0 = performance.now();
+    let krawOk = 0;
+    for (let i = 0; i < 50; i++) {
+      const cert = certifyCenterKrawczyk({ re: -1.7548776662466927, im: 0 }, 3);
+      if (cert && verifyKrawczykCertificate(cert).ok) krawOk++;
+    }
+    const tKrawMs = performance.now() - tKraw0;
+    console.log(
+      `7. Interval Krawczyk certify+verify (50x period-3 airplane, ok=${krawOk}/50): ${fmtMs(tKrawMs)} (${(tKrawMs / 50).toFixed(2)} ms/cert)`,
+    );
+
+    // 8. Cross-profile sidecar index rebuild + lookup
+    const tIdx0 = performance.now();
+    const idxStats = apiA.indexRebuild();
+    const tIdxRebuildMs = performance.now() - tIdx0;
+    const tIdxQ0 = performance.now();
+    const idxHit = apiA.indexLookup({ sourceSha256: cutRes.sourceSha256 });
+    const tIdxQMs = performance.now() - tIdxQ0;
+    console.log(
+      `8. Cross-profile index (${idxStats.indexedMints} mints): rebuild=${fmtMs(tIdxRebuildMs)}, lookup=${fmtMs(tIdxQMs)} (cuts=${idxHit.cuts.length})`,
+    );
+
+    // 9. Standard IPLD CAR v1 export + verified import into fresh store
+    const dirCar = join(rootDir, "node-car");
+    const tCarExp0 = performance.now();
+    const car = exportCarV1(storeA, { includeMedia: true });
+    const tCarExpMs = performance.now() - tCarExp0;
+    const storeCar = new WitnessDagStore({ storeDir: dirCar });
+    const tCarImp0 = performance.now();
+    const carImp = importCarV1(storeCar, car.carBytes, { pinCausal: true });
+    const tCarImpMs = performance.now() - tCarImp0;
+    console.log(
+      `9. IPLD CAR v1 (${car.blockCount} blocks, ${car.carBytes.length} B): export=${fmtMs(tCarExpMs)}, verified-import=${fmtMs(tCarImpMs)} (${carImp.importedMints} mints)`,
+    );
+
+    // 10. Real libp2p TCP+Noise+Yamux+GossipSub + direct CAR v1 stream sync
+    const dirP2p = join(rootDir, "node-p2p");
+    const storeP2p = new WitnessDagStore({ storeDir: dirP2p });
+    const apiP2p = new AesaNodeApi(storeP2p);
+    const p2pA = new AesaP2pNode(apiA, { listenAddrs: ["/ip4/127.0.0.1/tcp/0"], enableMdns: false, autoSync: false });
+    const p2pB = new AesaP2pNode(apiP2p, { listenAddrs: ["/ip4/127.0.0.1/tcp/0"], enableMdns: false, autoSync: false });
+    await p2pA.start();
+    await p2pB.start();
+    try {
+      const tP2p0 = performance.now();
+      const resP2p = await p2pB.pullCarFromMultiaddr(p2pA.getMultiaddrs()[0]!);
+      const tP2pMs = performance.now() - tP2p0;
+      console.log(
+        `10. libp2p direct CAR v1 stream (Noise+Yamux, ${resP2p.importedMints} mints): ${fmtMs(tP2pMs)}`,
+      );
+    } finally {
+      await p2pB.stop();
+      await p2pA.stop();
+    }
+
     console.log("\nBenchmark complete — all invariants verified.\n");
   } finally {
     rmSync(rootDir, { recursive: true, force: true });

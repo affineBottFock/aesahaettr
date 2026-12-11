@@ -25,7 +25,7 @@ $$\text{pixel} \;=\; \underbrace{\langle H, q \mid}_{\text{\#camSphere frustum}}
 
 ## 2. Derived Geometry (`mvp-0/numerics/`)
 
-- **Ray Landing & Soft Ball Certification:** Traces rational external rays to $\partial M$ (`numerics/ray.ts`) and refines centers / Misiurewicz points with deflated Newton (`numerics/newton.ts`). A Kantorovich-style sampled-ball check may return a practical `certifiedRadius` in `f64`; true interval-arithmetic Krawczyk is listed as Future Work in `PAPER.md`.
+- **Ray Landing & Rigorous Interval-Arithmetic Krawczyk Certification:** Traces rational external rays to $\partial M$ (`numerics/ray.ts`) and refines centers / Misiurewicz points with deflated Newton (`numerics/newton.ts`). Solved landmarks are rigorously certified via directed-rounding IEEE-754 interval arithmetic (`numerics/interval.ts`) and the Moore/Rump complex Krawczyk operator (`numerics/krawczyk.ts`: $K(B) \subset \mathrm{int}(B)$ with exact sub-period exclusion), emitting independently verifiable `KrawczykCertificate`s (`POST /v1/certify`, `aesa certify`).
 - **Green's Function Potential $G_M(c)$:** Maps escape potential and scale altitude smoothly to radial depth in the Poincaré Bulk Ball $\mathbb{H}^3$ and phase lift in the Hopf fibration $S^3 \to S^2$.
 - **Soft-Rebasing (`FrameStack`):** Because every tuned baby copy $M_A$ is quasiconformally homeomorphic to $M$, descending into a container rebases coordinates locally to `halfW = 1.9` — preventing `f64` exhaustion at arbitrary nesting depth.
 - **BigInt Perturbation Tiles:** For ultra-deep 2D zooms past the `f64` wall (`halfW < 1e-13`), a high-precision reference orbit computes escape bands cleanly on the server.
