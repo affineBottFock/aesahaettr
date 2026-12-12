@@ -2,7 +2,7 @@
 
 *Implemented in `mvp-0/index.ts`, `mvp-0/api/service.ts`, `mvp-0/api/server.ts`, `mvp-0/session/bounds.ts`, and `mvp-0/cli/aesa.ts`.*
 
-**Transport & security guardrails:** `api` and `view` bind to `127.0.0.1` by default, with optional `--host` (or `AESA_HOST`), `--token` (or `AESA_API_TOKEN`, timing-safe `Authorization: Bearer` enforcement on `/v1/*`), `--cors` (or `AESA_CORS_ORIGIN`), bounded request/page caps (`session/bounds.ts`), strict SSRF URL guards, standard IPLD CAR v1 (`application/vnd.ipld.car`), Kubo/IPFS gateway bridge, and live libp2p GossipSub mesh (`aesa mesh`). Node signing keys live under `.aesa-store/`.
+**Transport & security guardrails:** `api`, `relay`, and `view` bind to `127.0.0.1` by default, with optional `--host` (or `AESA_HOST`), `--token` (or `AESA_API_TOKEN`, timing-safe `Authorization: Bearer` enforcement on `/v1/*`), `--cors` (or `AESA_CORS_ORIGIN`), automatic `br`/`gzip` HTTP response compression (`Accept-Encoding` negotiation with `Vary: Accept-Encoding`), bounded request/page caps (`session/bounds.ts`), strict SSRF URL guards, standard IPLD CAR v1 (`application/vnd.ipld.car`), Kubo/IPFS gateway bridge, and live libp2p GossipSub mesh (`aesa mesh`). Node signing keys live under `.aesa-store/`.
 
 ---
 
@@ -34,7 +34,7 @@ npm run api -- --port 4180 --store .aesa-store --alg ml-dsa-65
 | `POST /v1/broker/match` | Rank active broker peers in $O(N)$ by compact DFT wave similarity + optional Prüfer CRT compatibility |
 | `GET /v1/p2p/status` | Live libp2p mesh status (PeerId, bound multiaddrs, connected peers, subscribed GossipSub topics, CAR sync & equivocation counters) |
 | `GET /v1/frame` | Bounded cursor-paginated frame projection (`?bases=&maxPortals=&limit=&cursor=&modulus=&residue=`) returning active mints + `ProjectionPlan` child portals |
-| `GET /v1/query` | Bounded cursor-paginated mint query (`?modulus=&residue=&depth=&maxDepth=&kind=&text=&workspace=&limit=&cursor=`) |
+| `GET /v1/query` | Bounded cursor-paginated compact mint query (`?modulus=&residue=&depth=&maxDepth=&kind=&text=&workspace=&includeWire=&limit=&cursor=`); deduplicates deep container paths via `baseTable` / `baseRef` and omits null/false defaults |
 | `GET /v1/media/:cid` | Serve verified reassembled `AESA` media payload bytes with immutable `Cache-Control` and `ETag` headers |
 | `GET /v1/spectrum` | Return latest `SpectralDigest` wave header for $O(1)$ gossip comparison |
 | `GET /v1/snapshots` | List causal `WitnessSnapshot` history (`prevCIDs`, `mintCIDs`, `spectrum`, `witnessSig`) |
@@ -59,16 +59,16 @@ Every command outputs structured JSON to stdout for piping into `jq`, scripts, o
 
 ```bash
 npm run aesa -- status [--store dir]
-npm run aesa -- keygen
-npm run aesa -- mint <text> [--p 1009] [--modulus Q --residue r] [--base B0:B1[:label]] [--key <b64url> | --passphrase <pw>] [--store dir]
-npm run aesa -- cut <text> [--profile aesa-cut-v1-default|...] [--file path] [--base B0:B1[:label]] [--key <b64url> | --passphrase <pw>] [--store dir]
-npm run aesa -- verify <wireHex> [--modulus Q --residue r] [--key <b64url> | --passphrase <pw>] [--store dir]
+npm run aesa -- keygen [--out path]
+npm run aesa -- mint <text> [--p 1009] [--modulus Q --residue r] [--base B0:B1[:label]] [--key-file path | --key <b64url> | --passphrase <pw>] [--store dir]
+npm run aesa -- cut <text> [--profile aesa-cut-v1-default|...] [--file path] [--base B0:B1[:label]] [--key-file path | --key <b64url> | --passphrase <pw>] [--store dir]
+npm run aesa -- verify <wireHex> [--modulus Q --residue r] [--key-file path | --key <b64url> | --passphrase <pw>] [--store dir]
 npm run aesa -- certify [--center B0:B1 | --text str | --cert-file path | --kind center|misiurewicz --period p --re x --im y]
 npm run aesa -- index [--rebuild] [--source-sha256 HEX] [--profile ID] [--groove-l L --groove-cell C] [--modulus Q --residue r] [--store dir]
 npm run aesa -- announce <http://broker-host:port> [--endpoint URL] [--modulus Q --residue r] [--ttl 3600] [--store dir]
 npm run aesa -- discover <http://broker-host:port> [--top 5] [--min-sim 0.3] [--auto-sync] [--store dir]
 npm run aesa -- frame [--base B0:B1[:label]] [--maxPortals N] [--modulus Q --residue r] [--store dir]
-npm run aesa -- query [--modulus Q --residue r] [--depth N] [--maxDepth N] [--text substr] [--limit N] [--cursor <cid>] [--key <b64url> | --passphrase <pw>] [--store dir]
+npm run aesa -- query [--modulus Q --residue r] [--depth N] [--maxDepth N] [--text substr] [--wire] [--limit N] [--cursor <cid>] [--key-file path | --key <b64url> | --passphrase <pw>] [--store dir]
 npm run aesa -- spectrum [--store dir]
 npm run aesa -- export [--format json|0x84|car] [--base B0:B1[:label]] [--subtree] [--out file] [--store dir]
 npm run aesa -- import <bundle.json|witness.car> [--format car] [--no-pin] [--store dir]
@@ -77,13 +77,27 @@ npm run aesa -- ipfs-pull <rootCid> [--gateway https://ipfs.io | --kubo http://1
 npm run aesa -- mesh [--listen /ip4/0.0.0.0/tcp/0] [--bootstrap <multiaddr>] [--mdns] [--min-sim 0.2] [--http-port 4180] [--store dir]
 npm run aesa -- sync <http://peer-host:port> [--token <secret>] [--store dir]
 npm run aesa -- serve [--host 127.0.0.1] [--port 4180] [--token <secret>] [--cors <origin>] [--store dir] [--alg ed25519|ml-dsa-65]
+npm run aesa -- relay [--host 127.0.0.1] [--port 4202] [--root .aesa-relay] [--admin-token <secret>] [--public-reads] [--allow-plaintext] [--cors <origin>]
+npm run aesa -- watch <folderDir> --relay <url> --vault <id> --auth <L402|XMR402|Bearer header> (--key-file path | --key <b64url> | --passphrase <pw>) [--interval 5000] [--once]
 ```
+
+**Vault key resolution order:** `--key` → `--key-file` (or `AESA_VAULT_KEY_FILE`) → `AESA_VAULT_KEY`. Prefer `aesa keygen --out <path>` (`0600` file) + `--key-file <path>` so keys never appear in shell history or `ps`.
 
 Exit codes: `0` on success, `1` on verification/command error, `2` if `import` or `sync` detects cryptographic equivocation.
 
 ---
 
-## 3. Embeddable TypeScript SDK (`mvp-0/index.ts`)
+## 3. Blind Witness Relay (BWR) & Encrypted Folder Sync (`relay/`)
+
+Multi-tenant blind relay gateway (`relay/gateway.ts`, `relay/payment.ts`, `relay/sync.ts`) providing:
+- Per-vault isolated `WitnessDagStore` under `<rootDir>/vaults/<vaultId>/` (opaque vault IDs, zero email/accounts)
+- Strict blind mode (default): rejects non-`AENC` plaintext leaves/media chunks with `HTTP 422`
+- Per-vault storage quotas (`HTTP 413`) and zero-KYC `HTTP 402` challenges (`L402` Lightning macaroons + `XMR402` Monero tx proofs)
+- Bidirectional encrypted folder/vault sync via `aesa watch` (filenames, directory trees, and contents are sealed inside `AENC` with `aad = vaultId`)
+
+---
+
+## 4. Embeddable TypeScript SDK (`mvp-0/index.ts`)
 
 ```ts
 import { openAesaNode } from "./index.ts";
@@ -93,4 +107,4 @@ const minted = node.api.mintCut({ text: "hello world", profile: "aesa-cut-v1-def
 const listener = await node.listen({ port: 4180, bearerToken: process.env.AESA_API_TOKEN });
 ```
 
-Package subpath exports are provided for `./core`, `./storage`, `./transport`, `./session`, `./userland`, `./api`, and `./numerics`.
+Package subpath exports are provided for `./core`, `./storage`, `./transport`, `./relay`, `./session`, `./userland`, `./api`, `./numerics`, and `./bend/wasm`.

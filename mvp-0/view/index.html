@@ -148,6 +148,11 @@
           <button class="btn small" id="inspCenterBtn" disabled>Center Active Mint</button>
           <button class="btn small violet" id="inspRecoverBaseBtn" disabled>Enter Mint's Base</button>
         </div>
+        <div class="row" style="margin-top:6px;">
+          <button class="btn emerald small" id="inspWasmVerifyBtn" disabled title="Verify raw v4 wire bytes client-side in zero-import aesa-verifier.wasm">WASM Verify</button>
+          <button class="btn small" id="inspWasmTamperBtn" disabled title="Flip 1 prime bit in a copy of the wire and verify rejection in WASM">Tamper &amp; Reject</button>
+        </div>
+        <div class="kv" id="inspWasmResultKv" style="margin-top:6px;display:none;"></div>
       </div>
     </div>
 
@@ -337,6 +342,21 @@
           <div class="bar-fill" id="syncResonanceBar"></div>
         </div>
         <div class="error-msg" id="syncErr"></div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Zero-Import WASM Verifier (Bend 2)</span>
+          <span class="badge tl" id="wasmStatusBadge">IDLE</span>
+        </h2>
+        <div class="kv" id="wasmKernelKv">
+          <span class="k">Kernel</span><span class="v">aesa-verifier.wasm (0 imports · client-side)</span>
+          <span class="k">Status</span><span class="v">Click below to compile &amp; verify active frame in browser.</span>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <button class="btn emerald small" id="wasmVerifyFrameBtn">Verify Frame in WASM</button>
+          <button class="btn small" id="wasmTamperFrameBtn">Tamper Test</button>
+        </div>
       </div>
 
       <div class="card">

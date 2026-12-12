@@ -119,7 +119,7 @@ describe("Track #5 — #userLand AEAD encryption (AES-256-GCM + scrypt) across A
       // Without key: all synced leaves verify structurally (core/ grooves valid) but expose zero plaintext
       const blindQuery = apiB.query();
       expect(blindQuery.total).toBe(5);
-      expect(blindQuery.mints.every((m) => m.decodedUtf8 === null)).toBe(true);
+      expect(blindQuery.mints.every((m) => m.decodedUtf8 == null)).toBe(true);
 
       // With vault key: decrypts the key-sealed leaf & media blob cleanly
       const unlockedKey = apiB.query({ decryptKey: key, textContains: "top-secret-alpha" });

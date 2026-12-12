@@ -74,7 +74,7 @@ npm install
 ```bash
 npm run typecheck
 npm run check:boundary   # verifies 13 core/ files have zero numerics/external imports
-npm test                 # 31 test suites, 141 tests (core, interval Krawczyk, broker/indexer, CAR v1, libp2p mesh, Bend 2 + WASM)
+npm test                 # 32 test suites, 144 tests (core, interval Krawczyk, broker/indexer, CAR v1, libp2p mesh, blind relay, Bend 2 + WASM)
 npm run bench            # end-to-end storage, AEAD, 0x84 stream, Krawczyk, indexer, CAR v1, HTTP & libp2p benchmark
 ```
 
@@ -91,21 +91,42 @@ npm run view
 
 ### 3. Mint, encrypt, stream (`0x84`), and delta-sync two nodes from the CLI
 ```bash
-# Generate an optional 256-bit #userLand vault key
-KEY=$(npm run --silent aesa -- keygen | node -e "console.log(JSON.parse(require('fs').readFileSync(0,'utf8')).keyBase64Url)")
+# Generate a 256-bit #userLand vault key file (saved with 0600 permissions — works across terminals)
+npm run aesa -- keygen --out /tmp/aesa/aesa.key
 
-# Start Node A (with Bearer token) and Node B (post-quantum ML-DSA-65)
-npm run aesa -- serve --port 4181 --token demo-secret --store /tmp/aesa-a
-npm run aesa -- serve --port 4182 --store /tmp/aesa-b --alg ml-dsa-65
+# Terminal 1 & 2 (or background with `&`): start Node A (with Bearer token) and Node B (post-quantum ML-DSA-65)
+npm run aesa -- serve --port 4181 --token demo-secret --store /tmp/aesa/node-a
+npm run aesa -- serve --port 4182 --store /tmp/aesa/node-b --alg ml-dsa-65
 
 # Cut & mint encrypted tokens on Node A (inside period-2 baby copy on Prüfer lens ⟨3, 1|)
-npm run aesa -- cut "hello private spacetime" --profile aesa-cut-v1-default --key "$KEY" --modulus 3 --residue 1 --base 01:10:P2 --store /tmp/aesa-a
+npm run aesa -- cut "hello private spacetime" --profile aesa-cut-v1-default --key-file /tmp/aesa/aesa.key --modulus 3 --residue 1 --base 01:10:P2 --store /tmp/aesa/node-a
 
 # Incremental ?since= delta-pull + media replication from Node A into Node B
-npm run aesa -- sync http://127.0.0.1:4181 --token demo-secret --store /tmp/aesa-b
+npm run aesa -- sync http://127.0.0.1:4181 --token demo-secret --store /tmp/aesa/node-b
 
-# Query & decrypt on Node B through the ⟨3, 1| Prüfer polarizer
-npm run aesa -- query --modulus 3 --residue 1 --key "$KEY" --store /tmp/aesa-b
+# Query & decrypt on Node B through the ⟨3, 1| Prüfer polarizer (add --wire to include raw v4 wireHex)
+npm run aesa -- query --modulus 3 --residue 1 --key-file /tmp/aesa/aesa.key --store /tmp/aesa/node-b
+```
+
+### 4. Blind Witness Relay (BWR) & Encrypted Folder Sync
+A multi-tenant blind relay (`relay/`) enforces `AENC` AES-256-GCM encryption on every pushed CAR v1 block (HTTP `422` on plaintext), per-vault storage quotas (HTTP `413`), and zero-KYC `HTTP 402` payment rails (`L402` Lightning + `XMR402` Monero). The relay never sees filenames, directory trees, or plaintext bytes:
+
+```bash
+# Terminal 1: start a local Blind Witness Relay (admin token bypasses 402 for local testing)
+npm run aesa -- relay --port 4202 --root /tmp/aesa/relay --admin-token devsecret
+
+# Terminal 2: generate a vault key file and sync Folder A -> Relay
+mkdir -p /tmp/aesa/vault-a /tmp/aesa/vault-b
+npm run aesa -- keygen --out /tmp/aesa/vault.key
+echo "hello blind witness" > /tmp/aesa/vault-a/note.md
+npm run aesa -- watch /tmp/aesa/vault-a --relay http://127.0.0.1:4202 --vault myvault01 --auth "Bearer devsecret" --key-file /tmp/aesa/vault.key --once
+
+# Terminal 3 (or same shell): sync Folder B <- Relay (pulls & decrypts Folder A verbatim)
+npm run aesa -- watch /tmp/aesa/vault-b --relay http://127.0.0.1:4202 --vault myvault01 --auth "Bearer devsecret" --key-file /tmp/aesa/vault.key --once
+cat /tmp/aesa/vault-b/note.md
+
+# Clean up all local demo artifacts when done:
+rm -rf /tmp/aesa
 ```
 
 ---

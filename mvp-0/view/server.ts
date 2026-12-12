@@ -69,9 +69,13 @@ const STATIC_ASSETS: Readonly<Record<string, { file: string; mime: string }>> = 
   "/state.js": { file: "state.js", mime: "application/javascript; charset=utf-8" },
   "/render2d.js": { file: "render2d.js", mime: "application/javascript; charset=utf-8" },
   "/render3d.js": { file: "render3d.js", mime: "application/javascript; charset=utf-8" },
+  "/wasm-client.js": { file: "wasm-client.js", mime: "application/javascript; charset=utf-8" },
   "/ui.js": { file: "ui.js", mime: "application/javascript; charset=utf-8" },
   "/app.js": { file: "app.js", mime: "application/javascript; charset=utf-8" },
 };
+
+const WASM_BUILD_PATH = resolve(__dirname, "..", "bend", ".build", "aesa-verifier.wasm");
+const WASM_PREBUILT_PATH = resolve(__dirname, "..", "bend", "wasm", "aesa-verifier.wasm");
 
 function parsePort(): number {
   const idx = process.argv.indexOf("--port");
@@ -304,6 +308,22 @@ const server = createServer(async (req, res) => {
       const body = await readFile(join(__dirname, staticAsset.file), "utf8");
       res.writeHead(200, { "content-type": staticAsset.mime, "cache-control": "no-store" });
       res.end(body);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/wasm/aesa-verifier.wasm") {
+      let wasmBuf: Buffer;
+      try {
+        wasmBuf = await readFile(WASM_BUILD_PATH);
+      } catch {
+        wasmBuf = await readFile(WASM_PREBUILT_PATH);
+      }
+      res.writeHead(200, {
+        "content-type": "application/wasm",
+        "content-length": String(wasmBuf.length),
+        "cache-control": "public, max-age=3600",
+      });
+      res.end(wasmBuf);
       return;
     }
 

@@ -203,4 +203,36 @@ describe("M8 Phase 8B — Layer-1 Append-Only IPLD Witness DAG, Wave Digests & P
     expect(simNear).toBeGreaterThan(0.88);
     expect(simNear).toBeGreaterThan(simFar);
   });
+
+  it("hot-reloads heads.json when a second process writes to the same storeDir (serve + CLI cut)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "aesa-dag-hotreload-"));
+    try {
+      // Simulate `aesa serve --store dir` opening the store while empty
+      const serverStore = new WitnessDagStore({ storeDir: dir });
+      expect(serverStore.getHeadCid()).toBeNull();
+      expect(serverStore.collectReachableMints()).toHaveLength(0);
+
+      // Simulate `aesa cut --store dir` running in a separate CLI process against the same dir
+      const cliStore = new WitnessDagStore({ storeDir: dir });
+      const r1 = cliStore.putMint(makeMint("hot-reload-hello", 1009n, [PERIOD2_ALPHABET]), {
+        label: '"hot-reload-hello"',
+      });
+      const snap = cliStore.appendSnapshot({
+        trigger: "mint-close",
+        mintCIDs: [r1.cid],
+        note: "CLI write while server is running",
+      });
+
+      // Server process must observe the updated head, mints, metadata, and bundle immediately
+      expect(serverStore.getHeadCid()).toBe(snap.cid);
+      expect(serverStore.collectReachableMints()).toHaveLength(1);
+      expect(serverStore.getMintMeta(r1.cid)?.label).toBe('"hot-reload-hello"');
+      const bundle = serverStore.exportBundle();
+      expect(bundle.headCid).toBe(snap.cid);
+      expect(Object.keys(bundle.mints)).toContain(r1.cid);
+      expect(serverStore.getSummary().totalMints).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

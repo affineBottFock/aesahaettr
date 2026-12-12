@@ -96,7 +96,7 @@ describe("bounded /v1 frame, query, and export", () => {
     expect(page.nextCursor).toBe(page.mints[0]!.cid);
     const rest = api.query({ limit: 1, cursor: page.nextCursor! });
     expect(rest.mints).toHaveLength(1);
-    expect(rest.nextCursor).toBeNull();
+    expect(rest.nextCursor).toBeUndefined();
     expect(new Set([...page.mints, ...rest.mints].map((mint) => mint.decodedUtf8))).toEqual(
       new Set(["alpha-page", "beta-page"]),
     );

@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Æsahættr — Zero-Import WASM Verifier Playground</title>
+  <meta name="description" content="Client-side zero-import WebAssembly verifier compiled from formally checked Bend 2 (ALL PROOFS CHECK) for Æsahættr core v0.4." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #07090c;
+      --panel: rgba(13, 17, 23, 0.88);
+      --panel-2: rgba(18, 24, 34, 0.92);
+      --ink: #d8dce0;
+      --muted: #828a94;
+      --line: rgba(216, 220, 224, 0.14);
+      --hi: #5ee0a8;
+      --hi2: #d9a55a;
+      --cyan: #58c7f3;
+      --rose: #f87171;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 82% 14%, rgba(94, 224, 168, 0.08), transparent 44%),
+        radial-gradient(circle at 12% 85%, rgba(88, 199, 243, 0.07), transparent 45%),
+        var(--bg);
+      padding: clamp(1.2rem, 3.5vw, 2.5rem);
+      line-height: 1.55;
+    }
+    .wrap {
+      max-width: 64rem;
+      margin: 0 auto;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.75rem 1.25rem;
+      padding-bottom: 1rem;
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 1.4rem;
+    }
+    .brand {
+      font-size: clamp(1.35rem, 3.4vw, 1.85rem);
+      font-weight: 600;
+      margin: 0;
+    }
+    .brand a { color: inherit; text-decoration: none; }
+    .brand span { color: var(--hi); }
+    .nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.9rem;
+      font-size: 0.78rem;
+    }
+    .nav a {
+      color: var(--muted);
+      text-decoration: none;
+      border-bottom: 1px solid transparent;
+    }
+    .nav a:hover { color: var(--hi); border-bottom-color: var(--hi); }
+    .lede {
+      font-size: 0.84rem;
+      color: var(--muted);
+      margin: 0 0 1.25rem;
+      max-width: 56rem;
+    }
+    .lede strong { color: var(--ink); font-weight: 500; }
+    .status-bar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+      gap: 0.65rem;
+      margin-bottom: 1.25rem;
+    }
+    .stat {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 0.65rem 0.8rem;
+      min-width: 0;
+    }
+    .stat .k {
+      font-size: 0.66rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 0.2rem;
+    }
+    .stat .v {
+      font-size: 0.82rem;
+      color: var(--ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .stat .v.ok { color: var(--hi); }
+    .stat .v.warn { color: var(--rose); }
+    .grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: 1rem;
+      align-items: start;
+    }
+    @media (max-width: 820px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 1rem;
+      min-width: 0;
+    }
+    .card h2 {
+      font-size: 0.82rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin: 0 0 0.75rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .pill {
+      font-size: 0.68rem;
+      padding: 0.14rem 0.45rem;
+      border: 1px solid var(--line);
+      color: var(--cyan);
+      font-weight: 500;
+      text-transform: none;
+    }
+    .pill.ok { color: var(--hi); border-color: rgba(94, 224, 168, 0.4); }
+    .pill.bad { color: var(--rose); border-color: rgba(248, 113, 113, 0.45); }
+    .presets {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr));
+      gap: 0.45rem;
+      margin-bottom: 0.85rem;
+    }
+    button {
+      font-family: inherit;
+      font-size: 0.74rem;
+      color: var(--ink);
+      background: var(--panel-2);
+      border: 1px solid var(--line);
+      padding: 0.48rem 0.65rem;
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 120ms ease, background 120ms ease;
+    }
+    button:hover:not(:disabled) {
+      border-color: var(--hi);
+      background: rgba(94, 224, 168, 0.08);
+    }
+    button:disabled { opacity: 0.55; cursor: wait; }
+    button.active {
+      border-color: var(--hi);
+      background: rgba(94, 224, 168, 0.12);
+    }
+    button.primary {
+      color: var(--bg);
+      background: var(--hi);
+      border-color: var(--hi);
+      font-weight: 600;
+      text-align: center;
+    }
+    button.primary:hover:not(:disabled) {
+      background: var(--hi);
+      filter: brightness(1.08);
+    }
+    button.danger {
+      border-color: rgba(248, 113, 113, 0.45);
+      color: #fca5a5;
+      text-align: center;
+    }
+    button.danger:hover:not(:disabled) {
+      border-color: var(--rose);
+      background: rgba(248, 113, 113, 0.12);
+    }
+    label {
+      display: block;
+      font-size: 0.68rem;
+      color: var(--muted);
+      margin: 0.65rem 0 0.25rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    textarea, input, select {
+      width: 100%;
+      font-family: inherit;
+      font-size: 0.76rem;
+      color: var(--ink);
+      background: #090c11;
+      border: 1px solid var(--line);
+      padding: 0.5rem 0.6rem;
+      outline: none;
+    }
+    textarea:focus, input:focus, select:focus {
+      border-color: var(--hi);
+    }
+    textarea {
+      min-height: 4.5rem;
+      resize: vertical;
+      word-break: break-all;
+    }
+    .row {
+      display: flex;
+      gap: 0.55rem;
+      flex-wrap: wrap;
+      margin-top: 0.65rem;
+    }
+    .row > * { flex: 1 1 8rem; min-width: 0; }
+    .kv {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 0.32rem 0.75rem;
+      font-size: 0.76rem;
+      margin-top: 0.5rem;
+    }
+    .kv .k { color: var(--muted); white-space: nowrap; }
+    .kv .v { color: var(--ink); overflow-wrap: anywhere; }
+    .kv .v.ok { color: var(--hi); font-weight: 600; }
+    .kv .v.bad { color: var(--rose); font-weight: 600; }
+    .bench-box {
+      margin-top: 1rem;
+      padding-top: 0.85rem;
+      border-top: 1px solid var(--line);
+    }
+    .foot {
+      margin-top: 1.5rem;
+      padding-top: 0.9rem;
+      border-top: 1px solid var(--line);
+      font-size: 0.7rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.5rem 1rem;
+    }
+    .foot code { color: var(--ink); }
+    .sub-note {
+      font-size: 0.7rem;
+      color: var(--muted);
+      margin-top: 0.45rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1 class="brand"><a href="./">Æsah<span>æ</span>ttr</a> · WASM Verifier</h1>
+      <nav class="nav">
+        <a href="./">Home</a>
+        <a href="https://github.com/affineBottFock/aesahaettr">GitHub</a>
+        <a href="https://github.com/affineBottFock/aesahaettr/blob/main/PAPER.md">Paper</a>
+        <a href="./aesa-verifier.wasm" download>Download .wasm</a>
+      </nav>
+    </header>
+
+    <p class="lede">
+      This page loads <strong><code>aesa-verifier.wasm</code></strong> directly into your browser — compiled from
+      <strong>11 formally checked Bend 2 modules (<code>ALL PROOFS CHECK</code>)</strong> via freestanding
+      <code>clang --target=wasm32 -mtail-call</code> with <strong>zero libc, zero WASI, and zero imports</strong>.
+      Open DevTools to confirm <code>WebAssembly.Module.imports(mod).length === 0</code>.
+    </p>
+
+    <div class="status-bar">
+      <div class="stat">
+        <div class="k">WASM Status</div>
+        <div class="v" id="stLoad">Loading aesa-verifier.wasm…</div>
+      </div>
+      <div class="stat">
+        <div class="k">Module Imports</div>
+        <div class="v" id="stImports">—</div>
+      </div>
+      <div class="stat">
+        <div class="k">Binary Size</div>
+        <div class="v" id="stSize">—</div>
+      </div>
+      <div class="stat">
+        <div class="k">SHA-256 Digest</div>
+        <div class="v" id="stSha">—</div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <section class="card">
+        <h2>
+          <span>1. v4 Wire Vector &amp; Tamper Lab</span>
+          <span class="pill" id="vecKindPill">mint</span>
+        </h2>
+
+        <div class="presets" id="presetButtons"></div>
+
+        <label for="wireHexInput">Raw core/ v0.4 Wire Bytes (hex)</label>
+        <textarea id="wireHexInput" spellcheck="false"></textarea>
+
+        <div class="row">
+          <div>
+            <label for="kindSelect">Wire Type</label>
+            <select id="kindSelect">
+              <option value="mint">v4 Mint (serializeMint)</option>
+              <option value="invite">v4 Invite (serializeInvite)</option>
+            </select>
+          </div>
+          <div>
+            <label for="qInput">Prüfer Modulus Q (odd ≥ 1)</label>
+            <input id="qInput" type="text" value="1" />
+          </div>
+          <div>
+            <label for="rInput">Residue r</label>
+            <input id="rInput" type="text" value="0" />
+          </div>
+        </div>
+
+        <div class="row" style="margin-top:0.85rem;">
+          <button class="primary" id="verifyBtn" disabled>Verify in Zero-Import WASM</button>
+          <button class="danger" id="flipPrimeBtn" disabled>Flip 1 Prime Bit</button>
+          <button class="danger" id="badMagicBtn" disabled>Corrupt Version Byte</button>
+        </div>
+        <div class="sub-note" id="vecNote">
+          Select any preset above or paste your own hex wire from <code>aesa export</code> / <code>serializeMint()</code>.
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>
+          <span>2. Formally Checked Verdict</span>
+          <span class="pill" id="verdictPill">WAITING</span>
+        </h2>
+        <div class="kv" id="verdictKv">
+          <span class="k">Status</span><span class="v">Compiling zero-import WASM kernel…</span>
+        </div>
+
+        <div class="bench-box">
+          <h2>
+            <span>3. Browser Batch Benchmark</span>
+            <span class="pill" id="benchPill">1,024 mol</span>
+          </h2>
+          <p class="sub-note" style="margin:0 0 0.65rem;">
+            Runs <strong>1,024 mixed molecules</strong> (944 valid grooves + 64 forged composites + 16 bad-magic wires)
+            in a single zero-copy <code>wasm_verify_batch</code> call inside your browser tab.
+          </p>
+          <div class="row" style="margin-top:0;">
+            <button class="primary" id="benchBtn" disabled>Run 1,024-Molecule WASM Batch</button>
+          </div>
+          <div class="kv" id="benchKv" style="margin-top:0.6rem;"></div>
+        </div>
+      </section>
+    </div>
+
+    <footer class="foot">
+      <span>100% client-side · works offline · zero external imports · <code>core/</code> v0.4 frozen</span>
+      <span>Verify binary digest: <code>sha256sum aesa-verifier.wasm</code></span>
+    </footer>
+  </div>
+
+  <script type="module">
+    const VECTORS = [
+      {
+        id: "root-leaf",
+        label: "✓ Root Leaf (\"Æsahættr\")",
+        kind: "mint",
+        Q: "1",
+        r: "0",
+        wireHex: "04870800000000000000005100000001c386736168c3a674747280",
+        note: "Small valid v4 Mint (p = 1031) at Root M carrying UTF-8 leaf payload \"Æsahættr\".",
+      },
+      {
+        id: "nested-lens",
+        label: "✓ Depth-2 Nested ⟨15, 7|",
+        kind: "mint",
+        Q: "15",
+        r: "7",
+        wireHex: "049da63d02000000020000000240800000000320400000006100000001737562746c652d6b6e69666580",
+        note: "Nested P2 → P3(1/7, 2/7) tuned leaf (p = 1,004,317) verified against Prüfer timeline ball ⟨15, 7|.",
+      },
+      {
+        id: "cosmic-82bit",
+        label: "✓ Cosmic >2⁸¹ Prime",
+        kind: "mint",
+        Q: "1",
+        r: "0",
+        wireHex: "048d9bd080808080808080801000000000000000005100000001636f736d69632d65726180",
+        note: "82-bit prime p = 2,417,851,639,229,258,350,726,541 verified via 12-base Miller-Rabin + Selfridge Strong Lucas Baillie-PSW inside WASM.",
+      },
+      {
+        id: "v4-invite",
+        label: "✓ v4 Handshake Invite",
+        kind: "invite",
+        Q: "15",
+        r: "7",
+        wireHex: "040f079da63d02000000020000000240800000000320400000006100000001737562746c652d6b6e69666580",
+        note: "Self-contained v4 handshake invite carrying its own Prüfer timeline ⟨15, 7| + depth-2 tuned leaf.",
+      },
+      {
+        id: "forged-lavaurs",
+        label: "✗ Forged Lavaurs Pair",
+        kind: "mint",
+        Q: "15",
+        r: "7",
+        wireHex: "049da63d02000000020000000240800000000320600000006100000001737562746c652d6b6e69666580",
+        note: "Adversarial: prime p is valid and in-groove, but period-3 base byte was forged from 010 → 011 (not a Lavaurs root pair). Bend's Lavaurs kernel catches basesValid = false!",
+      },
+      {
+        id: "carmichael-561",
+        label: "✗ Carmichael 561 Spoof",
+        kind: "mint",
+        Q: "1",
+        r: "0",
+        wireHex: "04b10400000000000000005100000001c386736168c3a674747280",
+        note: "Adversarial: p = 561 = 3·11·17 (smallest Carmichael Fermat pseudoprime). Rejected by Baillie-PSW (isPrime = false).",
+      },
+    ];
+
+    const BENCH_SEEDS = [
+      "0491853d0000000000000000210000000110aa550080",
+      "04d19d430000000000000000210000000111aa550780",
+      "04d1aa490000000000000000210000000112aa550e80",
+      "04d1af4f0000000000000000210000000113aa551580",
+      "04d1b9550000000000000000210000000114aa551c80",
+      "04d1c75b0000000000000000210000000115aa552380",
+      "0491d6610000000000000000210000000116aa552a80",
+      "0491ea670000000000000000210000000117aa553180",
+      "04f1f66d0000000000000000210000000118aa553880",
+      "04f1fd730000000000000000210000000119aa553f80",
+      "04f1897a000000000000000021000000011aaa554680",
+      "04b19d8001000000000000000021000000011baa554d80",
+      "04f1a38601000000000000000021000000011caa555480",
+      "04f1b08c01000000000000000021000000011daa555b80",
+      "04b1c49201000000000000000021000000011eaa556280",
+      "04f1cb9801000000000000000021000000011faa556980",
+    ];
+
+    function hexToBytes(hex) {
+      const clean = String(hex || "").trim().replace(/^0x/i, "").replace(/\s+/g, "");
+      if (!clean || clean.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(clean)) {
+        throw new Error("Wire must be valid even-length hex");
+      }
+      const out = new Uint8Array(clean.length / 2);
+      for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+      return out;
+    }
+
+    function bytesToHex(bytes) {
+      let s = "";
+      for (let i = 0; i < bytes.length; i++) s += bytes[i].toString(16).padStart(2, "0");
+      return s;
+    }
+
+    function encodeBigNatLimbsLE(n) {
+      let x = BigInt(n);
+      if (x < 0n) throw new RangeError("Must be non-negative");
+      const limbs = [];
+      while (x > 0n) {
+        limbs.push(Number(x & 0xffffn));
+        x >>= 16n;
+      }
+      return Uint16Array.from(limbs);
+    }
+
+    function decodeBigNatLimbs(u32, offset, count) {
+      let acc = 0n;
+      for (let i = count - 1; i >= 0; i--) acc = (acc << 16n) | BigInt(u32[offset + i]);
+      return acc;
+    }
+
+    function writeLimbs(dst, off, limbs) {
+      for (let i = 0; i < limbs.length; i++) {
+        const v = limbs[i];
+        dst[off + i * 2] = v & 0xff;
+        dst[off + i * 2 + 1] = (v >>> 8) & 0xff;
+      }
+      return off + limbs.length * 2;
+    }
+
+    let wasmEx = null;
+    let inPtr = 0;
+    let outPtr = 0;
+
+    function readReport() {
+      const out = new Uint32Array(wasmEx.memory.buffer, outPtr, 64);
+      if (out[0] === 0) return { ok: false, errorCode: out[1] };
+      const pLen = out[9];
+      const cLen = out[10];
+      return {
+        ok: true,
+        cellBits: out[1],
+        isPrime: out[2] === 1,
+        basesValid: out[3] === 1,
+        inGroove: out[4] === 1,
+        inTimeline: out[5] === 1,
+        consistent: out[6] === 1,
+        matchedPrefixDepth: out[7],
+        withinBVRegime: out[8] === 1,
+        p: decodeBigNatLimbs(out, 11, pLen),
+        cellIndex: decodeBigNatLimbs(out, 11 + pLen, cLen),
+      };
+    }
+
+    function runSingleVerify() {
+      if (!wasmEx) return;
+      const kv = document.getElementById("verdictKv");
+      const pill = document.getElementById("verdictPill");
+      try {
+        const wire = hexToBytes(document.getElementById("wireHexInput").value);
+        const kind = document.getElementById("kindSelect").value;
+        document.getElementById("vecKindPill").textContent = kind;
+        const t0 = performance.now();
+        let report;
+        if (kind === "invite") {
+          const mem = new Uint8Array(wasmEx.memory.buffer);
+          mem.set(wire, inPtr);
+          wasmEx.wasm_verify_invite(wire.length);
+          report = readReport();
+        } else {
+          const qLimbs = encodeBigNatLimbsLE(document.getElementById("qInput").value.trim() || "1");
+          const rLimbs = encodeBigNatLimbsLE(document.getElementById("rInput").value.trim() || "0");
+          const mem = new Uint8Array(wasmEx.memory.buffer);
+          mem.set(wire, inPtr);
+          let pos = inPtr + wire.length;
+          pos = writeLimbs(mem, pos, qLimbs);
+          writeLimbs(mem, pos, rLimbs);
+          wasmEx.wasm_verify_mint(wire.length, qLimbs.length, rLimbs.length);
+          report = readReport();
+        }
+        const dt = performance.now() - t0;
+
+        if (!report.ok) {
+          pill.textContent = `DECODE ERR #${report.errorCode}`;
+          pill.className = "pill bad";
+          kv.innerHTML = `
+            <span class="k">Verdict</span><span class="v bad">REJECTED — Malformed v4 Wire (errorCode = ${report.errorCode})</span>
+            <span class="k">Wire Length</span><span class="v">${wire.length} bytes</span>
+            <span class="k">WASM Time</span><span class="v">${dt.toFixed(2)} ms (0 imports)</span>
+          `;
+          return;
+        }
+
+        const pass = report.consistent;
+        pill.textContent = pass ? "CONSISTENT ✓" : "REJECTED ✗";
+        pill.className = pass ? "pill ok" : "pill bad";
+        const yn = (b) => (b ? '<span class="v ok">true ✓</span>' : '<span class="v bad">false ✗</span>');
+        kv.innerHTML = `
+          <span class="k">consistent</span>${yn(report.consistent)}
+          <span class="k">isPrime (BPSW)</span>${yn(report.isPrime)}
+          <span class="k">basesValid (Lavaurs)</span>${yn(report.basesValid)}
+          <span class="k">inGroove (Φ v2)</span>${yn(report.inGroove)}
+          <span class="k">inTimeline ⟨Q,r|</span>${yn(report.inTimeline)}
+          <span class="k">Prime p</span><span class="v">${report.p.toString()}</span>
+          <span class="k">Cell (L, index, L*)</span><span class="v">L=${report.cellBits} · cell=${report.cellIndex.toString()} · L*=${report.matchedPrefixDepth}</span>
+          <span class="k">BV Regime</span><span class="v">${report.withinBVRegime ? "within Q·2^(L+1) ≤ √p" : "outside BV bound"}</span>
+          <span class="k">WASM Runtime</span><span class="v">${dt.toFixed(2)} ms · ${wire.length} B wire · ${(wasmEx.memory.buffer.byteLength / (1024 * 1024)).toFixed(1)} MiB heap</span>
+        `;
+      } catch (err) {
+        pill.textContent = "INPUT ERR";
+        pill.className = "pill bad";
+        kv.innerHTML = `<span class="k">Error</span><span class="v bad">${String(err.message || err)}</span>`;
+      }
+    }
+
+    function runBatchBenchmark() {
+      if (!wasmEx) return;
+      const btn = document.getElementById("benchBtn");
+      const kv = document.getElementById("benchKv");
+      const pill = document.getElementById("benchPill");
+      btn.disabled = true;
+      pill.textContent = "RUNNING…";
+      kv.innerHTML = `<span class="k">Status</span><span class="v">Executing 1,024-molecule batch in WASM…</span>`;
+
+      setTimeout(() => {
+        try {
+          const seedBytes = BENCH_SEEDS.map(hexToBytes);
+          const wires = [];
+          for (let i = 0; i < 1024; i++) {
+            if (i % 64 === 63) {
+              wires.push(new Uint8Array([3, 1, 2]));
+              continue;
+            }
+            const w = Uint8Array.from(seedBytes[i % seedBytes.length]);
+            if (i % 16 === 7) w[1] ^= 0x01;
+            wires.push(w);
+          }
+
+          const qLimbs = encodeBigNatLimbsLE(1n);
+          const rLimbs = encodeBigNatLimbsLE(0n);
+          const mem = new Uint8Array(wasmEx.memory.buffer);
+          let pos = inPtr;
+          for (const w of wires) {
+            mem[pos] = w.length & 0xff;
+            mem[pos + 1] = (w.length >>> 8) & 0xff;
+            mem.set(w, pos + 2);
+            pos += 2 + w.length;
+          }
+          const batchBytes = pos - inPtr;
+          pos = writeLimbs(mem, pos, qLimbs);
+          writeLimbs(mem, pos, rLimbs);
+
+          const t0 = performance.now();
+          const ok = wasmEx.wasm_verify_batch(batchBytes, qLimbs.length, rLimbs.length);
+          const dt = performance.now() - t0;
+          if (ok === 0) throw new Error(`Batch errorCode=${wasmEx.wasm_last_error()}`);
+
+          const out = new Uint32Array(wasmEx.memory.buffer, outPtr, 4);
+          const total = out[0], valid = out[1], invalid = out[2], decodeErr = out[3];
+          const rate = Math.round((total / dt) * 1000);
+          const matched = total === 1024 && valid === 944 && invalid === 64 && decodeErr === 16;
+
+          pill.textContent = matched ? `${rate} mol/s ✓` : "MISMATCH";
+          pill.className = matched ? "pill ok" : "pill bad";
+          kv.innerHTML = `
+            <span class="k">Throughput</span><span class="v ok">${rate} molecules/sec (${dt.toFixed(1)} ms for ${total})</span>
+            <span class="k">Breakdown</span><span class="v">${valid} valid · ${invalid} forged composite · ${decodeErr} decodeErr</span>
+            <span class="k">Linear Mem</span><span class="v">${(wasmEx.memory.buffer.byteLength / (1024 * 1024)).toFixed(1)} MiB · zero GC pauses</span>
+          `;
+        } catch (err) {
+          pill.textContent = "ERR";
+          pill.className = "pill bad";
+          kv.innerHTML = `<span class="k">Error</span><span class="v bad">${String(err)}</span>`;
+        } finally {
+          btn.disabled = false;
+        }
+      }, 20);
+    }
+
+    function selectVector(vec) {
+      document.getElementById("wireHexInput").value = vec.wireHex;
+      document.getElementById("kindSelect").value = vec.kind;
+      document.getElementById("qInput").value = vec.Q;
+      document.getElementById("rInput").value = vec.r;
+      document.getElementById("vecNote").textContent = vec.note;
+      for (const b of document.querySelectorAll("#presetButtons button")) {
+        b.classList.toggle("active", b.dataset.id === vec.id);
+      }
+      if (wasmEx) runSingleVerify();
+    }
+
+    async function boot() {
+      const presetWrap = document.getElementById("presetButtons");
+      for (const v of VECTORS) {
+        const b = document.createElement("button");
+        b.textContent = v.label;
+        b.dataset.id = v.id;
+        b.addEventListener("click", () => selectVector(v));
+        presetWrap.appendChild(b);
+      }
+
+      document.getElementById("verifyBtn").addEventListener("click", runSingleVerify);
+      document.getElementById("flipPrimeBtn").addEventListener("click", () => {
+        try {
+          const w = hexToBytes(document.getElementById("wireHexInput").value);
+          const idx = document.getElementById("kindSelect").value === "invite" ? 3 : 1;
+          if (w.length > idx) w[idx] ^= 0x01;
+          document.getElementById("wireHexInput").value = bytesToHex(w);
+          document.getElementById("vecNote").textContent = `Flipped bit 0 of byte[${idx}] — re-verified immediately in WASM!`;
+          runSingleVerify();
+        } catch (err) {
+          document.getElementById("vecNote").textContent = String(err.message || err);
+        }
+      });
+      document.getElementById("badMagicBtn").addEventListener("click", () => {
+        try {
+          const w = hexToBytes(document.getElementById("wireHexInput").value);
+          if (w.length > 0) w[0] = w[0] === 4 ? 3 : 4;
+          document.getElementById("wireHexInput").value = bytesToHex(w);
+          document.getElementById("vecNote").textContent = `Toggled wire magic byte[0] → 0x0${w[0]} — re-verified immediately in WASM!`;
+          runSingleVerify();
+        } catch (err) {
+          document.getElementById("vecNote").textContent = String(err.message || err);
+        }
+      });
+      document.getElementById("benchBtn").addEventListener("click", runBatchBenchmark);
+
+      try {
+        const t0 = performance.now();
+        const res = await fetch("./aesa-verifier.wasm");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        const mod = await WebAssembly.compile(bytes);
+        const imports = WebAssembly.Module.imports(mod);
+        const inst = await WebAssembly.instantiate(mod, {});
+        const dt = performance.now() - t0;
+
+        wasmEx = inst.exports;
+        inPtr = wasmEx.wasm_in_ptr();
+        outPtr = wasmEx.wasm_out_ptr();
+
+        let sha = "unavailable (non-HTTPS)";
+        if (crypto && crypto.subtle) {
+          const d = await crypto.subtle.digest("SHA-256", bytes);
+          sha = bytesToHex(new Uint8Array(d));
+        }
+
+        const stLoad = document.getElementById("stLoad");
+        stLoad.textContent = `Ready (${dt.toFixed(0)} ms)`;
+        stLoad.className = "v ok";
+
+        const stImp = document.getElementById("stImports");
+        stImp.textContent = `${imports.length} imports (zero-trust)`;
+        stImp.className = imports.length === 0 ? "v ok" : "v warn";
+
+        document.getElementById("stSize").textContent = `${(bytes.byteLength / 1024).toFixed(1)} KiB raw`;
+        const stSha = document.getElementById("stSha");
+        stSha.textContent = sha;
+        stSha.title = sha;
+
+        for (const id of ["verifyBtn", "flipPrimeBtn", "badMagicBtn", "benchBtn"]) {
+          document.getElementById(id).disabled = false;
+        }
+        selectVector(VECTORS[0]);
+      } catch (err) {
+        const stLoad = document.getElementById("stLoad");
+        stLoad.textContent = `Load failed: ${err.message || err}`;
+        stLoad.className = "v warn";
+        document.getElementById("verdictKv").innerHTML =
+          `<span class="k">Error</span><span class="v bad">${String(err)}</span>`;
+      }
+    }
+
+    boot();
+  </script>
+</body>
+</html>

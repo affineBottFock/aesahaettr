@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { AesaNodeApi, createAesaApiServer } from "../../api/index.ts";
 import {
@@ -220,9 +222,131 @@ describe("M8 Phase 8D — Versioned REST/JSON-RPC API, `aesa` CLI & 2-Node Local
       const queried = runCli(["query", "--modulus", "3", "--residue", "1", "--store", dir2]);
       expect(queried.total).toBe(1);
       expect(queried.mints[0].decodedUtf8).toBe("cli-molecule");
+      expect(queried.mints[0].wireHex).toBeUndefined();
+      expect("modelMatesRationals" in queried.mints[0]).toBe(false);
+      // Compact query omits null/false default fields
+      expect("encrypted" in queried.mints[0]).toBe(false);
+      expect("isVisit" in queried.mints[0]).toBe(false);
+      expect("mediaManifestCid" in queried.mints[0]).toBe(false);
+      expect("nextCursor" in queried).toBe(false);
+      expect(queried.baseTable).toHaveLength(1);
+      expect(queried.mints[0].baseRef).toBe(0);
+      expect(queried.mints[0].bases).toBeUndefined();
+
+      const queriedWithWire = runCli([
+        "query",
+        "--modulus",
+        "3",
+        "--residue",
+        "1",
+        "--wire",
+        "--store",
+        dir2,
+      ]);
+      expect(queriedWithWire.mints[0].wireHex).toBe(minted.mint.wireHex);
+
+      // Verify `keygen --out` + `--key-file` round-trip without env vars or CLI key args
+      const keyFile = join(dir1, "vault.key");
+      const gen = runCli(["keygen", "--out", keyFile]);
+      expect(gen.savedTo).toBe(keyFile);
+      expect(gen.mode).toBe("0600");
+
+      const sealed = runCli([
+        "mint",
+        "secret-file-key-molecule",
+        "--modulus",
+        "5",
+        "--residue",
+        "2",
+        "--key-file",
+        keyFile,
+        "--store",
+        dir1,
+      ]);
+      expect(sealed.mint.encrypted).toBe(true);
+      expect(sealed.mint.decodedUtf8).toBeNull();
+
+      const decrypted = runCli([
+        "query",
+        "--modulus",
+        "5",
+        "--residue",
+        "2",
+        "--key-file",
+        keyFile,
+        "--store",
+        dir1,
+      ]);
+      expect(decrypted.total).toBe(1);
+      expect(decrypted.mints[0].encrypted).toBe(true);
+      expect(decrypted.mints[0].decodedUtf8).toBe("secret-file-key-molecule");
     } finally {
       rmSync(dir1, { recursive: true, force: true });
       rmSync(dir2, { recursive: true, force: true });
+    }
+  }, 20_000);
+
+  it("negotiates br and gzip HTTP response compression on JSON endpoints", async () => {
+    const api = new AesaNodeApi(new WitnessDagStore());
+    for (let i = 0; i < 8; i++) {
+      api.mint({
+        text: `compressible-payload-${i}`,
+        bases: [{ B0: "01", B1: "10", label: "P2" }],
+      });
+    }
+    const srv = createAesaApiServer(api);
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const port = (srv.address() as AddressInfo).port;
+
+    const rawGet = (acceptEncoding?: string) =>
+      new Promise<{ status: number; encoding: string | undefined; vary: string | undefined; body: Buffer }>(
+        (resolve, reject) => {
+          const headers: Record<string, string> = {};
+          if (acceptEncoding !== undefined) headers["accept-encoding"] = acceptEncoding;
+          const req = httpRequest(
+            { hostname: "127.0.0.1", port, path: "/v1/query", method: "GET", headers },
+            (res) => {
+              const chunks: Buffer[] = [];
+              res.on("data", (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+              res.on("end", () =>
+                resolve({
+                  status: res.statusCode ?? 0,
+                  encoding: res.headers["content-encoding"],
+                  vary: res.headers["vary"],
+                  body: Buffer.concat(chunks),
+                }),
+              );
+            },
+          );
+          req.on("error", reject);
+          req.end();
+        },
+      );
+
+    try {
+      const plain = await rawGet("identity");
+      const br = await rawGet("gzip, br");
+      const gz = await rawGet("gzip");
+
+      expect(plain.status).toBe(200);
+      expect(plain.encoding).toBeUndefined();
+      expect(plain.vary).toBe("Accept-Encoding");
+
+      expect(br.status).toBe(200);
+      expect(br.encoding).toBe("br");
+      expect(br.body.length).toBeLessThan(plain.body.length);
+      expect(JSON.parse(brotliDecompressSync(br.body).toString("utf8"))).toEqual(
+        JSON.parse(plain.body.toString("utf8")),
+      );
+
+      expect(gz.status).toBe(200);
+      expect(gz.encoding).toBe("gzip");
+      expect(gz.body.length).toBeLessThan(plain.body.length);
+      expect(JSON.parse(gunzipSync(gz.body).toString("utf8"))).toEqual(
+        JSON.parse(plain.body.toString("utf8")),
+      );
+    } finally {
+      await new Promise<void>((r) => srv.close(() => r()));
     }
   });
 });

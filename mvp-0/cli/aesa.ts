@@ -16,8 +16,8 @@
  *   aesa status [--store dir]
  */
 
-import { readFileSync, writeFileSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import {
   type ApiBaseSpec,
   type DagBundleV1,
@@ -27,7 +27,13 @@ import {
 import { WitnessDagStore } from "../storage/index.ts";
 import { AesaP2pNode, pullCarFromIpfs, pushCarToKubo } from "../transport/index.ts";
 import {
+  BlindVaultSyncClient,
+  BlindWitnessRelay,
+  createLocalPaymentRails,
+} from "../relay/index.ts";
+import {
   type SignatureAlgorithm,
+  decodeVaultKey,
   encodeVaultKey,
   generateVaultKey,
 } from "../userland/index.ts";
@@ -55,7 +61,7 @@ function parseArgs(argv: readonly string[]): {
     } else if (tok.startsWith("--")) {
       const key = tok.slice(2);
       const next = argv[i + 1];
-      if (next && !next.startsWith("--")) {
+      if (next !== undefined && !next.startsWith("--")) {
         flags[key] = next;
         i++;
       } else {
@@ -73,13 +79,13 @@ function usage(): string {
     "aesa — headless Æsahættr CLI (core v0.4 / Layer-1 IPLD Witness DAG)",
     "",
     "Usage:",
-    "  aesa mint <text> [--p 1009] [--modulus Q --residue r] [--base B0:B1[:label]] [--key B64|HEX | --passphrase P] [--store .aesa-store]",
-    "  aesa cut <text> [--profile aesa-cut-v1-default|...] [--file path] [--base B0:B1[:label]] [--key B64|HEX | --passphrase P] [--store .aesa-store]",
-    "  aesa verify <wireHex> [--modulus Q --residue r] [--key B64|HEX | --passphrase P] [--store .aesa-store]",
+    "  aesa mint <text> [--p 1009] [--modulus Q --residue r] [--base B0:B1[:label]] [--key-file path | --key B64|HEX | --passphrase P] [--store .aesa-store]",
+    "  aesa cut <text> [--profile aesa-cut-v1-default|...] [--file path] [--base B0:B1[:label]] [--key-file path | --key B64|HEX | --passphrase P] [--store .aesa-store]",
+    "  aesa verify <wireHex> [--modulus Q --residue r] [--key-file path | --key B64|HEX | --passphrase P] [--store .aesa-store]",
     "  aesa certify [--center B0:B1 | --text str | --cert-file path] [--base B0:B1[:label]] [--kind center|misiurewicz --period P --preperiod M --re X --im Y]",
     "  aesa frame [--base B0:B1[:label]] [--maxPortals N] [--modulus Q --residue r] [--store .aesa-store]",
-    "  aesa query [--modulus Q --residue r] [--depth N] [--maxDepth N] [--text substr] [--key B64|HEX | --passphrase P] [--limit N] [--cursor cid] [--store .aesa-store]",
-    "  aesa keygen",
+    "  aesa query [--modulus Q --residue r] [--depth N] [--maxDepth N] [--text substr] [--key-file path | --key B64|HEX | --passphrase P] [--wire] [--limit N] [--cursor cid] [--store .aesa-store]",
+    "  aesa keygen [--out path]",
     "  aesa spectrum [--store .aesa-store]",
     "  aesa export [--format json|0x84|car] [--base B0:B1[:label]] [--subtree] [--out file] [--store .aesa-store]",
     "  aesa import <bundle.json|witness.car> [--format car] [--no-pin] [--store .aesa-store]",
@@ -91,8 +97,25 @@ function usage(): string {
     "  aesa announce <http://broker-host:port> [--endpoint URL] [--modulus Q --residue r] [--ttl 3600] [--token SECRET] [--store .aesa-store]",
     "  aesa discover <http://broker-host:port> [--top 5] [--min-sim 0.3] [--modulus Q --residue r] [--auto-sync] [--token SECRET] [--store .aesa-store]",
     "  aesa serve [--port 4180] [--host 127.0.0.1] [--token SECRET] [--cors '*'] [--store .aesa-store] [--alg ed25519|ml-dsa-65]",
+    "  aesa relay [--port 4202] [--host 127.0.0.1] [--root .aesa-relay] [--admin-token SECRET] [--public-reads] [--allow-plaintext] [--cors '*']",
+    "  aesa watch <folderDir> --relay <url> --vault <id> --auth <L402|XMR402|Bearer header> (--key-file path | --key B64|HEX | --passphrase P) [--interval 5000] [--once]",
     "  aesa status [--store .aesa-store]",
   ].join("\n");
+}
+
+function readKeyFile(pathSpec: string): string {
+  const fullPath = resolve(pathSpec);
+  const raw = readFileSync(fullPath, "utf8").trim();
+  if (!raw) throw new Error(`Key file is empty: ${fullPath}`);
+  if (raw.startsWith("{")) {
+    const parsed = JSON.parse(raw) as { keyBase64Url?: string; keyHex?: string };
+    const val = parsed.keyBase64Url ?? parsed.keyHex;
+    if (!val || typeof val !== "string") {
+      throw new Error(`JSON key file missing keyBase64Url/keyHex: ${fullPath}`);
+    }
+    return val.trim();
+  }
+  return raw;
 }
 
 async function main(): Promise<void> {
@@ -100,6 +123,49 @@ async function main(): Promise<void> {
   const cmd = positional[0];
   if (!cmd || cmd === "help" || flags["help"]) {
     console.log(usage());
+    return;
+  }
+
+  if (cmd === "keygen") {
+    const key = generateVaultKey();
+    const keyBase64Url = encodeVaultKey(key);
+    const keyHex = Buffer.from(key).toString("hex");
+    if (flags["out"] === true || (typeof flags["out"] === "string" && flags["out"].trim() === "")) {
+      throw new Error("Empty --out path for keygen");
+    }
+    if (typeof flags["out"] === "string") {
+      const outPath = resolve(flags["out"]);
+      mkdirSync(dirname(outPath), { recursive: true });
+      writeFileSync(outPath, `${keyBase64Url}\n`, { mode: 0o600 });
+      try {
+        chmodSync(outPath, 0o600);
+      } catch {
+        // ignore chmod errors on filesystems that don't support POSIX modes
+      }
+      console.log(
+        JSON.stringify(
+          {
+            algorithm: "aes-256-gcm",
+            savedTo: outPath,
+            mode: "0600",
+          },
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    console.log(
+      JSON.stringify(
+        {
+          algorithm: "aes-256-gcm",
+          keyBase64Url,
+          keyHex,
+        },
+        null,
+        2,
+      ),
+    );
     return;
   }
 
@@ -112,28 +178,31 @@ async function main(): Promise<void> {
   const store = new WitnessDagStore({ storeDir, algorithm: alg });
   const api = new AesaNodeApi(store);
 
-  if (cmd === "keygen") {
-    const key = generateVaultKey();
-    console.log(
-      JSON.stringify(
-        {
-          algorithm: "aes-256-gcm",
-          keyBase64Url: encodeVaultKey(key),
-          keyHex: Buffer.from(key).toString("hex"),
-        },
-        null,
-        2,
-      ),
+  if (flags["key"] === true || (typeof flags["key"] === "string" && flags["key"].trim() === "")) {
+    throw new Error(
+      "Empty --key value (did an environment variable like \"$KEY\" expand to empty in this shell?)",
     );
-    return;
   }
-
+  if (
+    flags["key-file"] === true ||
+    (typeof flags["key-file"] === "string" && flags["key-file"].trim() === "")
+  ) {
+    throw new Error("Empty --key-file path");
+  }
+  const keyFilePath =
+    typeof flags["key-file"] === "string"
+      ? flags["key-file"]
+      : process.env["AESA_VAULT_KEY_FILE"] ?? undefined;
   const vaultKey =
-    typeof flags["key"] === "string" ? flags["key"] : process.env["AESA_VAULT_KEY"] ?? undefined;
+    typeof flags["key"] === "string"
+      ? flags["key"]
+      : keyFilePath
+        ? readKeyFile(keyFilePath)
+        : process.env["AESA_VAULT_KEY"] ?? undefined;
   const passphrase =
     typeof flags["passphrase"] === "string"
       ? flags["passphrase"]
-      : process.env["AESA_PASSPHRASE"] ?? undefined;
+      : process.env["AESA_PASSPHRASE"] ?? process.env["AESA_VAULT_PASSPHRASE"] ?? undefined;
 
   if (cmd === "status" || cmd === "health") {
     console.log(JSON.stringify(api.health(), null, 2));
@@ -216,6 +285,7 @@ async function main(): Promise<void> {
       ...(typeof flags["text"] === "string" ? { textContains: flags["text"] } : {}),
       ...(typeof flags["cursor"] === "string" ? { cursor: flags["cursor"] } : {}),
       ...(typeof flags["limit"] === "string" ? { limit: Number(flags["limit"]) } : {}),
+      ...(flags["wire"] === true || flags["include-wire"] === true ? { includeWire: true } : {}),
       ...(vaultKey ? { decryptKey: vaultKey } : {}),
       ...(passphrase ? { passphrase } : {}),
     });
@@ -544,6 +614,76 @@ async function main(): Promise<void> {
         `Æsahættr API listening at http://${host}:${port} (store=${storeDir}, key=${s.authorKeyId}, auth=${bearerToken ? "bearer" : "open"})`,
       );
     });
+    return;
+  }
+
+  if (cmd === "relay") {
+    const port = Number(typeof flags["port"] === "string" ? flags["port"] : 4202);
+    const host = typeof flags["host"] === "string" ? flags["host"] : "127.0.0.1";
+    const rootDir = resolve(
+      typeof flags["root"] === "string" ? flags["root"] : process.env["AESA_RELAY_ROOT"] ?? ".aesa-relay",
+    );
+    const adminToken =
+      typeof flags["admin-token"] === "string"
+        ? flags["admin-token"]
+        : process.env["AESA_RELAY_ADMIN_TOKEN"];
+    const corsOrigin =
+      typeof flags["cors"] === "string" ? flags["cors"] : process.env["AESA_CORS_ORIGIN"];
+    const { l402, xmr402 } = createLocalPaymentRails();
+    const relay = new BlindWitnessRelay({
+      rootDir,
+      rails: [l402, xmr402],
+      requireEncryptedPayloads: !Boolean(flags["allow-plaintext"]),
+      publicReads: Boolean(flags["public-reads"]),
+      algorithm: alg,
+      ...(adminToken ? { adminToken } : {}),
+      ...(corsOrigin ? { corsOrigin } : {}),
+    });
+    const server = relay.createServer();
+    server.listen(port, host, () => {
+      console.log(
+        `Æsahættr Blind Witness Relay listening at http://${host}:${port} (root=${rootDir}, blind=${!Boolean(flags["allow-plaintext"])}, rails=l402,xmr402)`,
+      );
+    });
+    return;
+  }
+
+  if (cmd === "watch") {
+    const folderDir = positional[1];
+    const relayUrl = typeof flags["relay"] === "string" ? flags["relay"] : process.env["AESA_RELAY_URL"];
+    const vaultId = typeof flags["vault"] === "string" ? flags["vault"] : process.env["AESA_VAULT_ID"];
+    const authHeader = typeof flags["auth"] === "string" ? flags["auth"] : process.env["AESA_RELAY_AUTH"];
+
+    if (!folderDir || !relayUrl || !vaultId || !authHeader || (!vaultKey && !passphrase)) {
+      throw new Error(
+        "Usage: aesa watch <folderDir> --relay <url> --vault <id> --auth <header> (--key-file path | --key B64|HEX | --passphrase P) [--interval 5000] [--once]",
+      );
+    }
+    const keyMaterial = vaultKey ? { key: decodeVaultKey(vaultKey) } : { passphrase: passphrase! };
+    const client = new BlindVaultSyncClient({
+      folderDir: resolve(folderDir),
+      ...(typeof flags["store"] === "string" ? { storeDir: resolve(flags["store"]) } : {}),
+      relayUrl,
+      vaultId,
+      authHeader,
+      keyMaterial,
+    });
+
+    const runCycle = async () => {
+      const res = await client.syncOnce();
+      console.log(JSON.stringify(res));
+      return res;
+    };
+
+    await runCycle();
+    if (flags["once"]) return;
+
+    const intervalMs = Math.max(1000, Number(typeof flags["interval"] === "string" ? flags["interval"] : 5000));
+    setInterval(() => {
+      runCycle().catch((err) => {
+        console.error(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+      });
+    }, intervalMs);
     return;
   }
 

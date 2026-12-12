@@ -25,6 +25,7 @@ export * as userland from "./userland/index.ts";
 export * as api from "./api/index.ts";
 export * as numerics from "./numerics/index.ts";
 export * as transport from "./transport/index.ts";
+export * as relay from "./relay/index.ts";
 
 export { AesaNodeApi, createAesaApiServer } from "./api/index.ts";
 export type {

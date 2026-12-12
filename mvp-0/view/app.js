@@ -48,6 +48,8 @@ import {
   handlePeerSyncPull,
   handleReplay,
   handleUrlIngest,
+  handleWasmVerifyFrame,
+  handleWasmVerifySelected,
   keepLockedTargetCentered,
   refreshGroove,
   renderBreadcrumbs,
@@ -389,6 +391,11 @@ window.addEventListener("keydown", (e) => {
       if (target) {
         state.lockedTargetId = target.id;
         keepLockedTargetCentered();
+        if (state.viewMode === "2d") {
+          state.highPrecReStr = null;
+          state.highPrecImStr = null;
+          renderMain(false, updateHud);
+        }
         drawOverlay();
         updateHud();
         showToast(`◎ Locked onto ${target.label} (hold Space while zooming)`, 1400);
@@ -677,6 +684,18 @@ document.getElementById("inspRecoverBaseBtn").addEventListener("click", () => {
   const m = state.mints.find((x) => x.id === state.selectedMintId);
   if (!m) return;
   setContainerStack([...m.baseSpecs], "force", { resetFlight: true });
+});
+document.getElementById("inspWasmVerifyBtn")?.addEventListener("click", () => {
+  handleWasmVerifySelected(false);
+});
+document.getElementById("inspWasmTamperBtn")?.addEventListener("click", () => {
+  handleWasmVerifySelected(true);
+});
+document.getElementById("wasmVerifyFrameBtn")?.addEventListener("click", () => {
+  handleWasmVerifyFrame(false);
+});
+document.getElementById("wasmTamperFrameBtn")?.addEventListener("click", () => {
+  handleWasmVerifyFrame(true);
 });
 
 document.getElementById("prevPrimeBtn").addEventListener("click", () => {

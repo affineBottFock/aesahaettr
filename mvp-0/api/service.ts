@@ -21,6 +21,7 @@
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
 import {
   type Address,
   addressFromModelWord,
@@ -29,7 +30,7 @@ import {
   modelLeafFromBytes,
   tunedLeafFromBytes,
 } from "../core/address/index.ts";
-import { bytesFromWord, rationalToString } from "../core/codec/index.ts";
+import { bytesFromWord } from "../core/codec/index.ts";
 import {
   type Mint,
   type TimelineBall,
@@ -184,19 +185,36 @@ export type ApiMintSummary = {
   readonly p: string;
   readonly kind: Address["kind"];
   readonly depth: number;
+  /** Inline base path (present on single-mint responses; deduplicated via `baseTable`/`baseRef` in `query`). */
+  readonly bases?: readonly ApiBaseSpec[];
+  /** Index into the parent response's deduplicated `baseTable` when `bases` is hoisted. */
+  readonly baseRef?: number;
+  /** Decoded UTF-8 leaf payload (`null` on full single-mint summaries if center/undecrypted; omitted in compact `query` when null). */
+  readonly decodedUtf8?: string | null;
+  /** `true` when leaf payload carries an `AENC` AEAD envelope (omitted in compact `query` when `false`). */
+  readonly encrypted?: boolean;
+  /** `true` for empty `.1(0)` visit mints (omitted in compact `query` when `false`). */
+  readonly isVisit?: boolean;
+  /** Layer-1 media manifest CID (omitted in compact `query` when null). */
+  readonly mediaManifestCid?: string | null;
+  readonly wireBytes: number;
+  readonly relativeWireBytes: number;
+  /** Raw v4 wire hex (always included on `mint`/`mintCut`; opt-in via `includeWire` on `query`). */
+  readonly wireHex?: string;
+  readonly matchedDepth: number;
+  readonly consistent: boolean;
+  readonly label?: string;
+  readonly containerLabel?: string;
+};
+
+/** Mint summary guaranteed to include full `wireHex`, inline `bases`, and explicit nullable/flag fields (returned by `mint`/`mintCut`). */
+export type ApiFullMintSummary = ApiMintSummary & {
   readonly bases: readonly ApiBaseSpec[];
+  readonly wireHex: string;
   readonly decodedUtf8: string | null;
   readonly encrypted: boolean;
   readonly isVisit: boolean;
   readonly mediaManifestCid: string | null;
-  readonly wireBytes: number;
-  readonly relativeWireBytes: number;
-  readonly wireHex: string;
-  readonly matchedDepth: number;
-  readonly consistent: boolean;
-  readonly modelMatesRationals: readonly string[];
-  readonly label?: string;
-  readonly containerLabel?: string;
 };
 
 export type DagBundleV1 = {
@@ -343,11 +361,38 @@ export function summarizeStoredMint(
   mint: Mint,
   wireBytes: Uint8Array,
   decryptMaterial?: SealKeyMaterial | null,
+): ApiFullMintSummary;
+export function summarizeStoredMint(
+  store: WitnessDagStore,
+  cid: string,
+  mint: Mint,
+  wireBytes: Uint8Array,
+  decryptMaterial: SealKeyMaterial | null | undefined,
+  opts: {
+    readonly includeWire?: boolean;
+    readonly includeBases?: boolean;
+    readonly omitDefaults?: boolean;
+  },
+): ApiMintSummary;
+export function summarizeStoredMint(
+  store: WitnessDagStore,
+  cid: string,
+  mint: Mint,
+  wireBytes: Uint8Array,
+  decryptMaterial?: SealKeyMaterial | null,
+  opts: {
+    readonly includeWire?: boolean;
+    readonly includeBases?: boolean;
+    readonly omitDefaults?: boolean;
+  } = {},
 ): ApiMintSummary {
   const verify = verifyMintGroove(mint);
   const exact = resolveExactMicro(verify.cell, mint.place);
   const relWire = serializeRelativeMint(mint, mint.place.bases);
   const meta = store.getMintMeta(cid);
+  const includeWire = opts.includeWire ?? true;
+  const includeBases = opts.includeBases ?? true;
+  const omitDefaults = opts.omitDefaults ?? false;
 
   let decodedUtf8: string | null = null;
   let mediaManifestCid: string | null = null;
@@ -375,26 +420,31 @@ export function summarizeStoredMint(
     }
   }
 
+  const isVisit = isEmptyVisitMint(mint);
+
   return {
     cid,
     p: mint.p.toString(),
     kind: mint.place.kind,
     depth: mint.place.bases.length,
-    bases: mint.place.bases.map((b, i) => ({
-      B0: b.B0,
-      B1: b.B1,
-      ...(meta?.baseLabels?.[i] !== undefined ? { label: meta.baseLabels[i]! } : {}),
-    })),
-    decodedUtf8,
-    encrypted,
-    isVisit: isEmptyVisitMint(mint),
-    mediaManifestCid,
+    ...(includeBases
+      ? {
+          bases: mint.place.bases.map((b, i) => ({
+            B0: b.B0,
+            B1: b.B1,
+            ...(meta?.baseLabels?.[i] !== undefined ? { label: meta.baseLabels[i]! } : {}),
+          })),
+        }
+      : {}),
+    ...(!omitDefaults || decodedUtf8 !== null ? { decodedUtf8 } : {}),
+    ...(!omitDefaults || encrypted ? { encrypted } : {}),
+    ...(!omitDefaults || isVisit ? { isVisit } : {}),
+    ...(!omitDefaults || mediaManifestCid !== null ? { mediaManifestCid } : {}),
     wireBytes: wireBytes.length,
     relativeWireBytes: relWire.length,
-    wireHex: bytesToHex(wireBytes),
+    ...(includeWire ? { wireHex: bytesToHex(wireBytes) } : {}),
     matchedDepth: exact.matchedDepth,
     consistent: verify.consistent,
-    modelMatesRationals: mint.place.modelMates.map((m) => rationalToString(toRational(m))),
     ...(meta?.label !== undefined ? { label: meta.label } : {}),
     ...(meta?.containerLabel !== undefined ? { containerLabel: meta.containerLabel } : {}),
   };
@@ -459,7 +509,7 @@ export class AesaNodeApi {
     /** Optional `#userLand` passphrase (scrypt + AES-256-GCM) to seal leaf bytes. */
     readonly passphrase?: string;
   }): {
-    readonly mint: ApiMintSummary;
+    readonly mint: ApiFullMintSummary;
     readonly snapshotCid: string;
     readonly timeline: string;
   } {
@@ -574,7 +624,7 @@ export class AesaNodeApi {
     readonly sourceSha256: string;
     readonly kind: "mints" | "media";
     readonly manifestCid: string | null;
-    readonly mints: readonly ApiMintSummary[];
+    readonly mints: readonly ApiFullMintSummary[];
     readonly snapshotCid: string;
     readonly timeline: string;
   } {
@@ -638,7 +688,7 @@ export class AesaNodeApi {
             })
           : plan.pieces;
 
-    const storedMints: ApiMintSummary[] = [];
+    const storedMints: ApiFullMintSummary[] = [];
     const mintCIDs: string[] = [];
 
     const snap = this.store.withIndexBatch(() => {
@@ -819,6 +869,8 @@ export class AesaNodeApi {
     readonly kind?: Address["kind"];
     readonly textContains?: string;
     readonly includeVisits?: boolean;
+    /** Include full `wireHex` on each returned mint (default `false` to keep responses compact). */
+    readonly includeWire?: boolean;
     readonly cursor?: string;
     readonly limit?: number;
     readonly maxBytes?: number;
@@ -831,20 +883,24 @@ export class AesaNodeApi {
     readonly timeline: string;
     readonly total: number;
     readonly limit: number;
-    readonly nextCursor: string | null;
+    /** Present only when more pages follow. */
+    readonly nextCursor?: string;
+    /** Deduplicated container base paths referenced by `mints[*].baseRef` (omitted when all mints are depth 0). */
+    readonly baseTable?: readonly (readonly ApiBaseSpec[])[];
     readonly mints: readonly ApiMintSummary[];
   } {
     const workspace = params.workspace ?? this.store.getActiveWorkspace();
     const headCid = this.store.getHeadCid(workspace);
     const timeline = parseTimeline(params.modulus, params.residue);
     const needle = params.textContains?.toLowerCase();
+    const includeWire = params.includeWire === true;
     const decryptMat = resolveSealKeyMaterial({
       ...(params.decryptKey !== undefined ? { encryptKey: params.decryptKey } : {}),
       ...(params.passphrase !== undefined ? { passphrase: params.passphrase } : {}),
     });
 
     const stored = this.store.collectReachableMints(headCid);
-    const out: ApiMintSummary[] = [];
+    const candidates: { readonly summary: ApiMintSummary; readonly bases: readonly ApiBaseSpec[] }[] = [];
 
     for (const rec of stored) {
       if (!inTimelineBall(rec.mint.p, timeline)) continue;
@@ -853,33 +909,58 @@ export class AesaNodeApi {
       if (params.kind !== undefined && rec.mint.place.kind !== params.kind) continue;
       if (params.includeVisits === false && isEmptyVisitMint(rec.mint)) continue;
 
-      const summary = summarizeStoredMint(this.store, rec.cid, rec.mint, rec.wireBytes, decryptMat);
+      const meta = this.store.getMintMeta(rec.cid);
+      const summary = summarizeStoredMint(this.store, rec.cid, rec.mint, rec.wireBytes, decryptMat, {
+        includeWire,
+        includeBases: false,
+        omitDefaults: true,
+      });
       if (needle) {
         const hay = `${summary.decodedUtf8 ?? ""} ${summary.label ?? ""} ${summary.containerLabel ?? ""}`.toLowerCase();
         if (!hay.includes(needle)) continue;
       }
-      out.push(summary);
+      const bases: ApiBaseSpec[] = rec.mint.place.bases.map((b, i) => ({
+        B0: b.B0,
+        B1: b.B1,
+        ...(meta?.baseLabels?.[i] !== undefined ? { label: meta.baseLabels[i]! } : {}),
+      }));
+      candidates.push({ summary, bases });
     }
 
     // Sort by ascending prime p (canonical Prüfer replay order), tie-broken deterministically by CID
-    out.sort((a, b) =>
-      BigInt(a.p) < BigInt(b.p)
+    candidates.sort((a, b) =>
+      BigInt(a.summary.p) < BigInt(b.summary.p)
         ? -1
-        : BigInt(a.p) > BigInt(b.p)
+        : BigInt(a.summary.p) > BigInt(b.summary.p)
           ? 1
-          : a.cid < b.cid
+          : a.summary.cid < b.summary.cid
             ? -1
-            : a.cid > b.cid
+            : a.summary.cid > b.summary.cid
               ? 1
               : 0,
     );
 
-    const page = pageByCursor(out, {
+    const page = pageByCursor(candidates, {
       cursor: params.cursor,
       limit: clampLimit(params.limit),
       maxBytes: clampMaxBytes(params.maxBytes),
-      cursorOf: (mint) => mint.cid,
-      byteSize: (mint) => mint.wireBytes,
+      cursorOf: (entry) => entry.summary.cid,
+      byteSize: (entry) => entry.summary.wireBytes,
+    });
+
+    // Deduplicate base paths across the returned page so deep-nested batches aren't repeated per mint
+    const baseTable: (readonly ApiBaseSpec[])[] = [];
+    const baseKeyToIdx = new Map<string, number>();
+    const mints: ApiMintSummary[] = page.items.map(({ summary, bases }) => {
+      if (bases.length === 0) return summary;
+      const key = JSON.stringify(bases);
+      let ref = baseKeyToIdx.get(key);
+      if (ref === undefined) {
+        ref = baseTable.length;
+        baseKeyToIdx.set(key, ref);
+        baseTable.push(bases);
+      }
+      return { ...summary, baseRef: ref };
     });
 
     return {
@@ -887,8 +968,9 @@ export class AesaNodeApi {
       timeline: formatTimelineBall(timeline),
       total: page.total,
       limit: page.limit,
-      nextCursor: page.nextCursor,
-      mints: page.items,
+      ...(page.nextCursor !== null ? { nextCursor: page.nextCursor } : {}),
+      ...(baseTable.length > 0 ? { baseTable } : {}),
+      mints,
     };
   }
 
@@ -2079,18 +2161,67 @@ export class AesaNodeApi {
   }
 }
 
-function sendJson(
+const COMPRESS_MIN_BYTES = 256;
+
+function negotiateEncoding(req?: IncomingMessage): "br" | "gzip" | null {
+  const raw = req?.headers["accept-encoding"];
+  if (!raw) return null;
+  const header = (Array.isArray(raw) ? raw.join(",") : raw).toLowerCase();
+  // Parse q-values; skip encodings explicitly rejected with q=0
+  const quality = (enc: string): number => {
+    const m = header.match(new RegExp(`(?:^|[,\\s])${enc}(?:\\s*;\\s*q=([0-9.]+))?(?:[,\\s]|$)`));
+    if (!m) return -1;
+    return m[1] !== undefined ? Number(m[1]) : 1;
+  };
+  const qBr = quality("br");
+  const qGz = quality("gzip");
+  if (qBr > 0 && qBr >= qGz) return "br";
+  if (qGz > 0) return "gzip";
+  return null;
+}
+
+export function sendCompressedJson(
+  req: IncomingMessage | undefined,
   res: ServerResponse,
   status: number,
   payload: unknown,
   extraHeaders: Record<string, string> = {},
 ): void {
-  res.writeHead(status, {
+  const raw = Buffer.from(JSON.stringify(payload), "utf8");
+  const headers: Record<string, string> = {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
+    vary: "Accept-Encoding",
     ...extraHeaders,
-  });
-  res.end(JSON.stringify(payload));
+  };
+  const enc = raw.length >= COMPRESS_MIN_BYTES ? negotiateEncoding(req) : null;
+  if (enc === "br") {
+    const body = brotliCompressSync(raw, {
+      params: {
+        [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+        [zlibConstants.BROTLI_PARAM_QUALITY]: 4,
+      },
+    });
+    if (body.length < raw.length) {
+      headers["content-encoding"] = "br";
+      headers["content-length"] = String(body.length);
+      res.writeHead(status, headers);
+      res.end(body);
+      return;
+    }
+  } else if (enc === "gzip") {
+    const body = gzipSync(raw, { level: 6 });
+    if (body.length < raw.length) {
+      headers["content-encoding"] = "gzip";
+      headers["content-length"] = String(body.length);
+      res.writeHead(status, headers);
+      res.end(body);
+      return;
+    }
+  }
+  headers["content-length"] = String(raw.length);
+  res.writeHead(status, headers);
+  res.end(raw);
 }
 
 async function readRawBody(req: IncomingMessage, maxBytes = 32 * 1024 * 1024): Promise<Uint8Array> {
@@ -2125,6 +2256,12 @@ export function createAesaApiServer(
     : {};
 
   return createServer(async (req, res) => {
+    const sendJson = (
+      r: ServerResponse,
+      status: number,
+      payload: unknown,
+      extraHeaders: Record<string, string> = {},
+    ): void => sendCompressedJson(req, r, status, payload, extraHeaders);
     try {
       if (req.method === "OPTIONS" && opts.corsOrigin) {
         res.writeHead(204, corsHeaders);
@@ -2268,6 +2405,9 @@ export function createAesaApiServer(
         const qKind = url.searchParams.get("kind") as Address["kind"] | null;
         const qText = url.searchParams.get("text") ?? undefined;
         const qWs = url.searchParams.get("workspace") ?? undefined;
+        const qIncludeWire =
+          url.searchParams.get("includeWire") === "1" ||
+          url.searchParams.get("includeWire") === "true";
         sendJson(
           res,
           200,
@@ -2279,6 +2419,7 @@ export function createAesaApiServer(
             ...(qMaxDepth !== undefined ? { maxDepth: qMaxDepth } : {}),
             ...(qKind ? { kind: qKind } : {}),
             ...(qText ? { textContains: qText } : {}),
+            ...(qIncludeWire ? { includeWire: true } : {}),
             ...(url.searchParams.get("cursor")
               ? { cursor: url.searchParams.get("cursor")! }
               : {}),

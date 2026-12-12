@@ -25,6 +25,7 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -223,6 +224,7 @@ export class WitnessDagStore {
   private readonly knownDiskBlocks = new Set<string>();
   private batchDepth = 0;
   private indexDirty = false;
+  private lastHeadsStamp = "";
   private author: AuthorKeyPair;
 
   constructor(
@@ -245,8 +247,42 @@ export class WitnessDagStore {
 
     this.author = opts.author ?? this.loadOrCreateIdentity(opts.algorithm ?? "ed25519");
     this.index = this.loadOrCreateIndex(defaultWs);
+    this.syncIndexSetsFromMemory();
+  }
+
+  private computeHeadsStamp(): string {
+    if (!this.headsPath || !existsSync(this.headsPath)) return "";
+    const st = statSync(this.headsPath);
+    return `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+  }
+
+  private syncIndexSetsFromMemory(): void {
+    this.snapshotCidSet.clear();
+    this.mintCidSet.clear();
     for (const cid of this.index.snapshotCids) this.snapshotCidSet.add(cid);
     for (const cid of this.index.mintCids) this.mintCidSet.add(cid);
+  }
+
+  /**
+   * Reload `heads.json` if another process (e.g. `aesa cut` / `aesa mint` CLI running while
+   * `aesa serve` is open against the same `--store` directory) atomically replaced `heads.json`.
+   */
+  reloadIndexIfChanged(): void {
+    if (!this.headsPath || this.batchDepth > 0 || !existsSync(this.headsPath)) return;
+    const stamp = this.computeHeadsStamp();
+    if (!stamp || stamp === this.lastHeadsStamp) return;
+    const raw = JSON.parse(readFileSync(this.headsPath, "utf8")) as Partial<HeadsIndexFile>;
+    const fallbackWs = this.index.activeWorkspace || "default";
+    this.index = {
+      version: 1,
+      activeWorkspace: raw.activeWorkspace ?? fallbackWs,
+      heads: raw.heads ?? { [fallbackWs]: null },
+      snapshotCids: raw.snapshotCids ?? [],
+      mintCids: raw.mintCids ?? [],
+      mintMeta: raw.mintMeta ?? {},
+    };
+    this.lastHeadsStamp = stamp;
+    this.syncIndexSetsFromMemory();
   }
 
   getAuthor(): AuthorKeyPair {
@@ -254,15 +290,19 @@ export class WitnessDagStore {
   }
 
   getActiveWorkspace(): string {
+    this.reloadIndexIfChanged();
     return this.index.activeWorkspace;
   }
 
   getWorkspaces(): string[] {
+    this.reloadIndexIfChanged();
     return Object.keys(this.index.heads).sort();
   }
 
-  getHeadCid(workspace = this.index.activeWorkspace): string | null {
-    return this.index.heads[workspace] ?? null;
+  getHeadCid(workspace?: string): string | null {
+    this.reloadIndexIfChanged();
+    const ws = workspace ?? this.index.activeWorkspace;
+    return this.index.heads[ws] ?? null;
   }
 
   private loadOrCreateIdentity(algorithm: SignatureAlgorithm): AuthorKeyPair {
@@ -294,6 +334,7 @@ export class WitnessDagStore {
   private loadOrCreateIndex(defaultWorkspace: string): HeadsIndexFile {
     if (this.headsPath && existsSync(this.headsPath)) {
       const raw = JSON.parse(readFileSync(this.headsPath, "utf8")) as Partial<HeadsIndexFile>;
+      this.lastHeadsStamp = this.computeHeadsStamp();
       return {
         version: 1,
         activeWorkspace: raw.activeWorkspace ?? defaultWorkspace,
@@ -336,6 +377,7 @@ export class WitnessDagStore {
    * Turns 1,500-mint writes from O(N^2) gigabytes of index rewrites into O(N) + 1 atomic rename.
    */
   withIndexBatch<T>(fn: () => T): T {
+    if (this.batchDepth === 0) this.reloadIndexIfChanged();
     this.batchDepth++;
     try {
       return fn();
@@ -355,6 +397,7 @@ export class WitnessDagStore {
       return;
     }
     this.atomicWriteFile(this.headsPath, JSON.stringify(index, null, 2) + "\n");
+    this.lastHeadsStamp = this.computeHeadsStamp();
   }
 
   private blockPathFor(cid: string): string {
@@ -421,6 +464,7 @@ export class WitnessDagStore {
     mintOrWire: Mint | Uint8Array,
     meta?: HeadsIndexFile["mintMeta"][string],
   ): StoredMintRecord {
+    this.reloadIndexIfChanged();
     const wireBytes =
       mintOrWire instanceof Uint8Array ? new Uint8Array(mintOrWire) : serializeMint(mintOrWire);
     const mint = deserializeMint(wireBytes);
@@ -465,6 +509,7 @@ export class WitnessDagStore {
   }
 
   getMintMeta(cid: string): HeadsIndexFile["mintMeta"][string] | undefined {
+    this.reloadIndexIfChanged();
     return this.index.mintMeta[cid];
   }
 
@@ -493,6 +538,7 @@ export class WitnessDagStore {
     readonly sign?: boolean;
     readonly authorOverride?: AuthorKeyPair;
   }): StoredSnapshotRecord {
+    this.reloadIndexIfChanged();
     const workspace = params.workspace ?? this.index.activeWorkspace;
     const currentHead = this.index.heads[workspace] ?? null;
 
@@ -611,6 +657,7 @@ export class WitnessDagStore {
    * existing CID blocks and prior workspaces remain 100% immutable on disk!).
    */
   switchWorkspace(name: string): { readonly workspace: string; readonly headCid: string | null } {
+    this.reloadIndexIfChanged();
     const clean = name.trim().replace(/[^a-zA-Z0-9._-]/g, "-").slice(0, 48) || "default";
     if (!(clean in this.index.heads)) {
       this.index.heads[clean] = null;
@@ -639,6 +686,7 @@ export class WitnessDagStore {
 
   /** Collect all distinct `StoredMintRecord`s reachable from `startCid` (default: active workspace head). */
   collectReachableMints(startCid: string | null = this.getHeadCid()): StoredMintRecord[] {
+    this.reloadIndexIfChanged();
     if (!startCid) return [];
     const snapCids = this.collectAncestorSnapshotCids(startCid);
     // Preserve chronological snapshot insertion order
@@ -664,6 +712,7 @@ export class WitnessDagStore {
 
   /** Register an already-stored external snapshot CID in the local index (for bundle import & equivocation checks). */
   registerExternalSnapshotCid(cid: string): void {
+    this.reloadIndexIfChanged();
     if (!this.hasBlock(cid)) throw new Error(`Cannot register missing snapshot block ${cid}`);
     if (this.addSnapshotCid(cid)) {
       this.saveIndex();
@@ -672,6 +721,7 @@ export class WitnessDagStore {
 
   /** Return all stored snapshots (newest last). */
   listSnapshots(workspace?: string): StoredSnapshotRecord[] {
+    this.reloadIndexIfChanged();
     const out: StoredSnapshotRecord[] = [];
     for (const cid of this.index.snapshotCids) {
       const rec = this.getSnapshot(cid);
@@ -692,6 +742,7 @@ export class WitnessDagStore {
    * within the same workspace unless `acrossWorkspaces: true` is passed.
    */
   detectEquivocation(opts: { readonly acrossWorkspaces?: boolean } = {}): EquivocationProof[] {
+    this.reloadIndexIfChanged();
     const byAuthor = new Map<string, StoredSnapshotRecord[]>();
 
     for (const cid of this.index.snapshotCids) {

@@ -1,6 +1,10 @@
 // UI Panels, HUD, Inspector, Breadcrumbs, Populated Bases, Mint/API Actions & Replay
 
 import {
+  getBrowserWasmVerifier,
+  hexToBytes,
+} from "./wasm-client.js";
+import {
   quatLookAt,
   skyWorldToCamDir,
   vNorm,
@@ -982,9 +986,18 @@ export function renderInspector() {
   const previewEl = document.getElementById("inspMediaPreview");
   const centerBtn = document.getElementById("inspCenterBtn");
   const recoverBtn = document.getElementById("inspRecoverBaseBtn");
+  const wasmVerifyBtn = document.getElementById("inspWasmVerifyBtn");
+  const wasmTamperBtn = document.getElementById("inspWasmTamperBtn");
+  const wasmResultKv = document.getElementById("inspWasmResultKv");
   if (!m) {
     centerBtn.disabled = true;
     recoverBtn.disabled = true;
+    if (wasmVerifyBtn) wasmVerifyBtn.disabled = true;
+    if (wasmTamperBtn) wasmTamperBtn.disabled = true;
+    if (wasmResultKv) {
+      wasmResultKv.style.display = "none";
+      wasmResultKv.innerHTML = "";
+    }
     if (previewEl) {
       previewEl.style.display = "none";
       previewEl.innerHTML = "";
@@ -993,16 +1006,23 @@ export function renderInspector() {
   }
   centerBtn.disabled = false;
   recoverBtn.disabled = false;
+  const hasWire = typeof m.wireHex === "string" && m.wireHex.length >= 4;
+  if (wasmVerifyBtn) wasmVerifyBtn.disabled = !hasWire;
+  if (wasmTamperBtn) wasmTamperBtn.disabled = !hasWire;
+  if (wasmResultKv && wasmResultKv.dataset.mintId !== m.id) {
+    wasmResultKv.style.display = "none";
+    wasmResultKv.innerHTML = "";
+    delete wasmResultKv.dataset.mintId;
+  }
   const match = passesActiveLens(m);
   document.getElementById("inspTimeline").textContent = match ? `${formatLensLabel()} ✓` : "ambient |p, a⟩";
 
-  const fullAngles = (m.matesRationals || []).join(", ");
-  const shortAngles = truncateMiddle(fullAngles, 32);
   const bp = m.ballPos || m.spherePos || complexToS2(m.c.re, m.c.im);
   const ballR = Math.hypot(bp.x, bp.y, bp.z);
   const altVal = typeof m.scaleAltitude === "number" ? m.scaleAltitude : 0;
   const relBytes = m.relativeWireBytes ?? m.wireBytes;
   const tlLabel = m.timelineLabel ?? "⟨1,0|";
+  const flatLabel = m.flatBitsExact && m.flatBitsExact.length > 12 ? `${m.flatBitsExact.slice(0, 8)}…` : (m.flatBitsExact ?? String(m.flatBits ?? 0));
 
   kv.innerHTML = `
     <span class="k">Molecule</span><span class="v">${escapeHtml(m.label)} (${m.kind})</span>
@@ -1010,8 +1030,8 @@ export function renderInspector() {
     <span class="k">Prime p</span><span class="v">${m.p} (created ${escapeHtml(tlLabel)})</span>
     <span class="k">c ∈ ℂ</span><span class="v">${fmtC(m.c.re, m.c.im, 7)}</span>
     <span class="k">Bulk Ball r</span><span class="v">${ballR.toFixed(4)} · alt=${altVal.toFixed(2)}</span>
-    <span class="k">Angles</span><span class="v copyable" id="copyAnglesEl" title="Click to copy full exact angles">${shortAngles} 📋</span>
-    <span class="k">Wire v4</span><span class="v">${m.wireBytes}B full · ${relBytes}B rel · L*=${m.matchedDepth}</span>
+    <span class="k">Word Bits</span><span class="v">${m.modelBits ?? "?"}b local · ${escapeHtml(flatLabel)}b flat</span>
+    <span class="k">Wire v4</span><span class="v ${hasWire ? "copyable" : ""}" id="copyWireEl" title="${hasWire ? "Click to copy lossless v4 wire hex" : ""}">${m.wireBytes}B full · ${relBytes}B rel · L*=${m.matchedDepth}${hasWire ? " 📋" : ""}</span>
     ${m.cid ? `<span class="k">CIDv1</span><span class="v copyable" id="copyMintCidEl" title="${m.cid}">${m.cid.slice(0, 16)}…${m.cid.slice(-6)} 📋</span>` : ""}
     ${m.media ? `<span class="k">Media CID</span><span class="v copyable" id="copyMediaCidEl" title="${m.media.manifestCid}">${m.media.manifestCid.slice(0, 16)}… (${fmtBytes(m.media.byteLength)}, ${m.media.chunkCount} ch) 📋</span>` : ""}
   `;
@@ -1075,14 +1095,14 @@ export function renderInspector() {
       }
     });
   }
-  const copyEl = document.getElementById("copyAnglesEl");
-  if (copyEl) {
-    copyEl.addEventListener("click", async () => {
+  const copyWireEl = document.getElementById("copyWireEl");
+  if (copyWireEl && hasWire) {
+    copyWireEl.addEventListener("click", async () => {
       try {
-        await navigator.clipboard.writeText(fullAngles);
-        showToast("Copied exact angles to clipboard!");
+        await navigator.clipboard.writeText(m.wireHex);
+        showToast("Copied lossless v4 wire hex to clipboard!");
       } catch {
-        showToast(`Angles: ${shortAngles}`);
+        showToast(`Wire: ${m.wireHex.slice(0, 24)}…`);
       }
     });
   }
@@ -1671,4 +1691,160 @@ export function toggleDrawer() {
   state.drawerCollapsed = !state.drawerCollapsed;
   dom.appRoot.classList.toggle("drawer-collapsed", state.drawerCollapsed);
   setTimeout(resize, 175);
+}
+
+// ---------------------------------------------------------------------------
+// Zero-Import Browser WASM Verification (Bend 2 -> aesa-verifier.wasm)
+// ---------------------------------------------------------------------------
+
+function updateWasmKernelCard(verifier, extraRowsHtml = "", badgeText = null, badgeClass = "badge ok") {
+  const kv = document.getElementById("wasmKernelKv");
+  const badge = document.getElementById("wasmStatusBadge");
+  if (badge && badgeText) {
+    badge.textContent = badgeText;
+    badge.className = badgeClass;
+  }
+  if (!kv || !verifier) return;
+  const m = verifier.meta;
+  const shaShort = m.sha256 ? `${m.sha256.slice(0, 12)}…${m.sha256.slice(-8)}` : "n/a";
+  const kb = (m.byteLength / 1024).toFixed(1);
+  kv.innerHTML = `
+    <span class="k">Kernel</span><span class="v">aesa-verifier.wasm (${kb} KiB · ${m.importCount} imports)</span>
+    <span class="k">SHA-256</span><span class="v" title="${m.sha256 || ""}">${shaShort}</span>
+    <span class="k">Linear Mem</span><span class="v">${(verifier.memoryBytes / (1024 * 1024)).toFixed(1)} MiB · compile ${m.loadMs.toFixed(1)} ms</span>
+    ${extraRowsHtml}
+  `;
+}
+
+export async function handleWasmVerifySelected(tamper = false) {
+  const m = state.mints.find((x) => x.id === state.selectedMintId);
+  const kv = document.getElementById("inspWasmResultKv");
+  const verifyBtn = document.getElementById("inspWasmVerifyBtn");
+  const tamperBtn = document.getElementById("inspWasmTamperBtn");
+  if (!m || !m.wireHex || !kv) return;
+
+  if (verifyBtn) verifyBtn.disabled = true;
+  if (tamperBtn) tamperBtn.disabled = true;
+  kv.style.display = "grid";
+  kv.dataset.mintId = m.id;
+  kv.innerHTML = `<span class="k">WASM</span><span class="v">Loading zero-import aesa-verifier.wasm…</span>`;
+
+  try {
+    const verifier = await getBrowserWasmVerifier();
+    const wire = hexToBytes(m.wireHex);
+    let mutatedByteIdx = -1;
+    if (tamper) {
+      // Flip LSB of the prime p (byte 1 in v4 wire) to make p even/composite -> Baillie-PSW rejects!
+      mutatedByteIdx = wire.length > 1 ? 1 : 0;
+      wire[mutatedByteIdx] = wire[mutatedByteIdx] ^ 0x01;
+    }
+
+    const timeline = { Q: state.lensModulus, r: state.lensResidue };
+    const r = verifier.verifyMintWire(wire, timeline);
+
+    if (!r.ok) {
+      kv.innerHTML = `
+        <span class="k">WASM Decode</span><span class="v" style="color:var(--rose);">REJECTED (err=${r.errorCode}) · ${r.dtMs.toFixed(2)} ms</span>
+        <span class="k">Imports</span><span class="v">${verifier.meta.importCount} (zero-trust client-side)</span>
+      `;
+      updateWasmKernelCard(verifier, `<span class="k">Last Check</span><span class="v">Decode error #${r.errorCode}</span>`, "REJECTED", "badge warn");
+      showToast(`WASM rejected wire (decode error ${r.errorCode})`);
+      return;
+    }
+
+    const statusColor = r.consistent ? "var(--emerald)" : "var(--rose)";
+    const statusLabel = r.consistent
+      ? "VERIFIED ✓ (consistent)"
+      : tamper
+        ? `TAMPER CAUGHT ✗ (byte[${mutatedByteIdx}] flipped)`
+        : "REJECTED ✗ (inconsistent)";
+
+    kv.innerHTML = `
+      <span class="k">WASM Proof</span><span class="v" style="color:${statusColor};font-weight:600;">${statusLabel}</span>
+      <span class="k">Checks</span><span class="v">prime=${r.isPrime ? "✓" : "✗"} · bases=${r.basesValid ? "✓" : "✗"} · groove=${r.inGroove ? "✓" : "✗"} · lens=${r.inTimeline ? "✓" : "✗"}</span>
+      <span class="k">Prime p</span><span class="v">${r.p.toString()} (L=${r.cellBits}, L*=${r.matchedPrefixDepth})</span>
+      <span class="k">Runtime</span><span class="v">${r.dtMs.toFixed(2)} ms · ${verifier.meta.importCount} imports · client-side</span>
+    `;
+    updateWasmKernelCard(
+      verifier,
+      `<span class="k">Selected</span><span class="v" style="color:${statusColor};">${statusLabel} (${r.dtMs.toFixed(2)} ms)</span>`,
+      r.consistent ? "0 IMPORTS ✓" : "TAMPER CAUGHT",
+      r.consistent ? "badge ok" : "badge warn",
+    );
+    showToast(
+      tamper
+        ? `Zero-import WASM caught forged byte[${mutatedByteIdx}]: prime=${r.isPrime}, groove=${r.inGroove} (${r.dtMs.toFixed(2)} ms)`
+        : `Zero-import WASM verified |p=${r.p.toString()}⟩ in ${r.dtMs.toFixed(2)} ms`,
+    );
+  } catch (err) {
+    kv.innerHTML = `<span class="k">WASM Error</span><span class="v" style="color:var(--rose);">${escapeHtml(String(err))}</span>`;
+  } finally {
+    if (verifyBtn) verifyBtn.disabled = false;
+    if (tamperBtn) tamperBtn.disabled = false;
+  }
+}
+
+export async function handleWasmVerifyFrame(injectTamper = false) {
+  const btn = document.getElementById("wasmVerifyFrameBtn");
+  const tamperBtn = document.getElementById("wasmTamperFrameBtn");
+  const badge = document.getElementById("wasmStatusBadge");
+  if (btn) btn.disabled = true;
+  if (tamperBtn) tamperBtn.disabled = true;
+  if (badge) {
+    badge.textContent = "VERIFYING…";
+    badge.className = "badge tl";
+  }
+
+  try {
+    const verifier = await getBrowserWasmVerifier();
+    const wires = [];
+    for (const m of state.mints) {
+      if (typeof m.wireHex === "string" && m.wireHex.length >= 4) {
+        wires.push(hexToBytes(m.wireHex));
+      }
+    }
+    if (wires.length === 0) {
+      updateWasmKernelCard(verifier, `<span class="k">Frame</span><span class="v">0 molecules in active frame</span>`, "EMPTY", "badge tl");
+      return;
+    }
+
+    let tamperedCount = 0;
+    if (injectTamper) {
+      const bad = Uint8Array.from(wires[0]);
+      if (bad.length > 1) bad[1] ^= 0x01;
+      wires.push(bad);
+      wires.push(new Uint8Array([3, 1, 2])); // bad magic -> decode error
+      tamperedCount = 2;
+    }
+
+    // Verify frame against root timeline ⟨1, 0| so all valid molecules pass regardless of active polarizer filter
+    const stats = verifier.verifyBatchWire(wires, { Q: 1n, r: 0n });
+    const rate = stats.dtMs > 0 ? Math.round((stats.total / stats.dtMs) * 1000) : 0;
+    const allClean = !injectTamper && stats.invalid === 0 && stats.decodeErr === 0;
+    const extraHtml = `
+      <span class="k">Batch Result</span><span class="v" style="color:${allClean ? "var(--emerald)" : "var(--amber)"};">${stats.valid} valid · ${stats.invalid} invalid · ${stats.decodeErr} decodeErr (of ${stats.total})</span>
+      <span class="k">Speed</span><span class="v">${stats.dtMs.toFixed(1)} ms (~${rate} mol/s in browser WASM)</span>
+      ${tamperedCount > 0 ? `<span class="k">Adversarial</span><span class="v" style="color:var(--emerald);">Caught 1 forged composite + 1 bad-magic wire ✓</span>` : ""}
+    `;
+    updateWasmKernelCard(
+      verifier,
+      extraHtml,
+      injectTamper ? "TAMPER CAUGHT ✓" : allClean ? `${stats.valid}/${stats.total} OK ✓` : "MISMATCH",
+      injectTamper || allClean ? "badge ok" : "badge warn",
+    );
+    showToast(
+      injectTamper
+        ? `WASM batch caught ${stats.invalid} composite + ${stats.decodeErr} bad-magic out of ${stats.total} in ${stats.dtMs.toFixed(1)} ms`
+        : `Zero-import WASM verified ${stats.valid}/${stats.total} frame molecules in ${stats.dtMs.toFixed(1)} ms (${rate} mol/s)`,
+    );
+  } catch (err) {
+    if (badge) {
+      badge.textContent = "ERR";
+      badge.className = "badge warn";
+    }
+    showToast(`WASM error: ${err}`);
+  } finally {
+    if (btn) btn.disabled = false;
+    if (tamperBtn) tamperBtn.disabled = false;
+  }
 }

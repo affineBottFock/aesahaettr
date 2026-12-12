@@ -580,8 +580,6 @@ export type LandedMintPacket = {
   readonly modelBits: number;
   readonly flatBits: number;
   readonly flatBitsExact: string;
-  readonly matesRationals: readonly string[];
-  readonly modelMatesRationals: readonly string[];
   readonly decodedUtf8: string | null;
   /** Global root-M approximate coordinate `c ∈ ℂ`. */
   readonly c: Complex;
@@ -771,12 +769,6 @@ export function mintAndLandPlace(params: {
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 
-  const modelMatesRationals = place.modelMates.map((m) => rationalToString(toRational(m)));
-  // Avoid flat expansion of `place.mates` on deep stacks (Fix #1)!
-  const matesRationals = shallow
-    ? place.mates.map((m) => rationalToString(toRational(m)))
-    : modelMatesRationals.map((r) => `local:${r}`);
-
   return {
     id: `m-${era.cell.p.toString()}-${wireHex.slice(0, 14)}`,
     ...(params.media !== undefined ? { media: params.media } : {}),
@@ -800,8 +792,6 @@ export function mintAndLandPlace(params: {
     modelBits: exact.modelBits,
     flatBits: exact.flatBits,
     flatBitsExact: exact.flatBitsBigInt.toString(),
-    matesRationals,
-    modelMatesRationals,
     decodedUtf8,
     c: cPt,
     localC: localCPt,
@@ -1053,10 +1043,6 @@ export function landPersistedMint(
   const wireHex = Array.from(wire)
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
-  const modelMatesRationals = place.modelMates.map((m) => rationalToString(toRational(m)));
-  const matesRationals = shallow
-    ? place.mates.map((m) => rationalToString(toRational(m)))
-    : modelMatesRationals.map((r) => `local:${r}`);
 
   return {
     id: `m-${mint.p.toString()}-${wireHex.slice(0, 14)}`,
@@ -1083,8 +1069,6 @@ export function landPersistedMint(
     modelBits: exact.modelBits,
     flatBits: exact.flatBits,
     flatBitsExact: exact.flatBitsBigInt.toString(),
-    matesRationals,
-    modelMatesRationals,
     decodedUtf8,
     c: cPt,
     localC: localCPt,

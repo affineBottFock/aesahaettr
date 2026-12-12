@@ -13,13 +13,14 @@ core/          Layer 0 — 13 pure-bigint files, zero numerics/external imports
 numerics/      Derived geometry (directed-rounding interval arithmetic, Krawczyk certifier, ray landing, Green potential, FrameStack, perturbation, H³/S³)
 storage/       Layer 1 — atomic CIDv1 IPLD blockstore, CAR v1, batched WitnessDagStore, CrossProfileIndexer, SpectralBroker, DFT wave headers, AESA media
 transport/     Live libp2p mesh (TCP/Noise/Yamux/GossipSub/mDNS + /aesa/v1/car-sync/1.0.0) & Kubo/IPFS gateway bridge
+relay/         Multi-tenant Blind Witness Relay (HTTP 402 L402/XMR402 rails, strict AENC blind mode, quotas) & encrypted folder sync (`aesa watch`)
 session/       Bounded pagination (`bounds.ts`), frame `ProjectionPlan` (`open-chi` / `shared-chi-fallback`), deny-all gatekeeper
 userland/      Deterministic `CutProfile` v1 (`cut.ts`), AEAD payload encryption (`crypto.ts`: AES-256-GCM + scrypt), & envelopes (Ed25519, ML-DSA-44/65, SLH-DSA)
 api/           Versioned REST v1 + JSON-RPC 2.0 + `0x84` & CAR v1 streams + broker/indexer/certify routes + incremental delta sync
 cli/           Headless scriptable `aesa` CLI (`npm run aesa`)
-view/          Interactive lazy-loaded #camSphere SO⁺(3,1) sky-dome & 2D explorer + broker discovery + disposable landing cache
+view/          Interactive lazy-loaded #camSphere SO⁺(3,1) sky-dome & 2D explorer + browser WASM verifier + broker discovery + disposable landing cache
 bend/          11 formally checked Bend 2 modules (`ALL PROOFS CHECK`), freestanding zero-import `wasm/aesa-verifier.wasm` (32 KiB Brotli) & TS loader (`wasm-verifier.ts`)
-tests/vectors/ 31 verification suites (141 tests)
+tests/vectors/ 32 verification suites (144 tests)
 ```
 
 ## Commands
@@ -28,12 +29,12 @@ tests/vectors/ 31 verification suites (141 tests)
 npm install
 npm run typecheck        # strict TypeScript check across all layers
 npm run check:boundary   # enforces core/ purity (zero numerics/external imports)
-npm test                 # runs all 31 test suites (141 tests)
+npm test                 # runs all 32 test suites (144 tests)
 npm run build:wasm       # rebuilds bend/wasm/aesa-verifier.wasm from Bend 2 (requires bend, clang, wasm-ld)
 npm run bench            # end-to-end storage, AEAD, 0x84, Krawczyk, indexer, CAR v1, HTTP & libp2p benchmark
 npm run view             # starts #camSphere explorer at http://127.0.0.1:4173
 npm run api              # starts headless REST v1 + JSON-RPC server at http://127.0.0.1:4180
-npm run aesa -- --help   # headless CLI (mint, cut, verify, certify, index, announce, discover, export, import, ipfs-push/pull, mesh, sync, serve)
+npm run aesa -- --help   # headless CLI (mint, cut, verify, certify, index, announce, discover, export, import, ipfs-push/pull, mesh, sync, serve, relay, watch)
 ```
 
 ## Embedding in an App
@@ -51,4 +52,4 @@ await node.startP2p();
 await node.p2p.publishBeacon();
 ```
 
-Package subpath exports are available for `./core`, `./storage`, `./transport`, `./session`, `./userland`, `./api`, `./numerics`, and `./bend/wasm`.
+Package subpath exports are available for `./core`, `./storage`, `./transport`, `./relay`, `./session`, `./userland`, `./api`, `./numerics`, and `./bend/wasm`.
