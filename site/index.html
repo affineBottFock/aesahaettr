@@ -656,8 +656,7 @@
     </p>
     <div class="hero-actions">
       <button class="hero-btn" id="enterSkyBtn">Enter the Universe ↵</button>
-      <button class="hero-btn secondary" id="openInspectorBtn">Open Dev Inspector</button>
-      <a class="hero-link" href="./verify.html" target="_blank" rel="noopener noreferrer">WASM Verifier ↗</a>
+      <a class="hero-btn secondary" href="./verify.html" target="_blank" rel="noopener noreferrer">Open Verifier ↗</a>
       <a class="hero-link" href="https://github.com/affineBottFock/aesahaettr" target="_blank" rel="noopener noreferrer">GitHub</a>
       <a class="hero-link" href="https://github.com/affineBottFock/aesahaettr/blob/main/PAPER.md" target="_blank" rel="noopener noreferrer">Paper</a>
       <a class="hero-link" href="https://github.com/affineBottFock/aesahaettr/blob/main/docs/00-genesis.md" target="_blank" rel="noopener noreferrer">Genesis</a>
@@ -727,9 +726,7 @@
 
   const hero = document.getElementById("heroOverlay");
   const enterBtn = document.getElementById("enterSkyBtn");
-  const inspBtn = document.getElementById("openInspectorBtn");
   const hudHeroBtn = document.getElementById("hudHeroBtn");
-  const hudMinimalBtn = document.getElementById("hudMinimalBtn");
 
   function setHeroVisible(visible) {
     if (!hero) return;
@@ -756,13 +753,6 @@
   hero?.addEventListener("click", (e) => {
     if (e.target === hero) {
       setHeroVisible(false);
-    }
-  });
-
-  inspBtn?.addEventListener("click", () => {
-    setHeroVisible(false);
-    if (document.getElementById("appRoot")?.classList.contains("minimal-mode")) {
-      hudMinimalBtn?.click();
     }
   });
 
