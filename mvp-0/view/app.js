@@ -653,11 +653,11 @@ if (resetLocalSkyBtn) {
       return;
     }
     const ok = window.confirm(
-      "Wipe all local IndexedDB mints, snapshots, and custom base labels in this browser?\n\n(Export a .car backup first if you want to keep anything!)",
+      "Reset your local browser sky to the default Æsahættr self-hosting sky (wiping local IndexedDB mints, snapshots, and custom labels)?\n\n(Export a .car backup first if you want to keep anything!)",
     );
     if (!ok) return;
     try {
-      const data = await backend.dagReset(false);
+      const data = await backend.dagReset(true);
       state.mints = data.mints || [];
       state.groove = data.groove || state.groove;
       state.dagSummary = data.dag || null;
@@ -679,7 +679,11 @@ if (resetLocalSkyBtn) {
       renderMintList();
       renderInspector();
       drawOverlay();
-      showToast("Local IndexedDB sky wiped clean ✓ (0 mints)");
+      showToast(
+        state.totalWorkspaceMints > 0
+          ? `Reset to default Æsahættr sky ✓ (${state.totalWorkspaceMints} verified molecules)`
+          : "Local IndexedDB sky wiped clean ✓ (0 mints)",
+      );
     } catch (err) {
       showToast(`Reset error: ${err.message || err}`);
     }

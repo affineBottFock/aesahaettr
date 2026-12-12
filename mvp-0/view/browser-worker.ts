@@ -834,14 +834,14 @@ async function handleRpc(method: string, params: Record<string, unknown> = {}): 
     case "dag-reset": {
       const reloadGenesis = Boolean(params["reloadGenesis"]);
       await dagStore.resetAll({ keepGenesisFlag: !reloadGenesis });
-      if (reloadGenesis) {
+      if (reloadGenesis && genesisUrl) {
         try {
           const res = await fetch(genesisUrl);
           if (res.ok) {
             const bytes = new Uint8Array(await res.arrayBuffer());
             await dagStore.importCarV1(bytes, {
               pinToActiveWorkspace: true,
-              note: "Æsahættr Genesis Sky CAR v1",
+              note: "Æsahættr Default Sky CAR v1",
             });
             await dagStore.markGenesisLoaded();
           }
