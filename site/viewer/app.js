@@ -45,6 +45,7 @@ import {
   flyToMintSmooth,
   handleFileIngest,
   handleFindLocalMinibrot,
+  handleHashFileToPointer,
   handleMint,
   handleOmniSubmit,
   handleBrokerDiscover,
@@ -671,6 +672,8 @@ document.getElementById("replayBtn").addEventListener("click", handleReplay);
 // Phase 8C: Multimedia file upload, drag-and-drop & URL snapshot ingestion
 const mediaFileInput = document.getElementById("mediaFileInput");
 const mediaDropzone = document.getElementById("mediaDropzone");
+const hashFilePointerBtn = document.getElementById("hashFilePointerBtn");
+const hashFilePointerInput = document.getElementById("hashFilePointerInput");
 const omniBarEl = document.getElementById("omniBar");
 const urlIngestInput = document.getElementById("urlIngestInput");
 const urlIngestBtn = document.getElementById("urlIngestBtn");
@@ -687,6 +690,16 @@ if (mediaFileInput) {
     mediaFileInput.value = "";
   });
 }
+if (hashFilePointerBtn && hashFilePointerInput) {
+  hashFilePointerBtn.addEventListener("click", () => hashFilePointerInput.click());
+  hashFilePointerInput.addEventListener("change", async () => {
+    const files = Array.from(hashFilePointerInput.files || []);
+    for (const f of files) {
+      await handleHashFileToPointer(f);
+    }
+    hashFilePointerInput.value = "";
+  });
+}
 
 function wireDropTarget(el) {
   if (!el) return;
@@ -700,9 +713,10 @@ function wireDropTarget(el) {
   el.addEventListener("drop", async (e) => {
     e.preventDefault();
     el.classList.remove("drag-over");
+    const pointerOnly = Boolean(e.shiftKey);
     const files = Array.from(e.dataTransfer?.files || []);
     for (const f of files) {
-      await handleFileIngest(f);
+      await handleFileIngest(f, { pointerOnly });
     }
   });
 }

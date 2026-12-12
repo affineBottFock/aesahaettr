@@ -6,6 +6,13 @@ import {
   hexToBytes,
 } from "./wasm-client.js";
 import {
+  detectPointersInText,
+  formatLocalFilePointer,
+  isChecksumManifestFilename,
+  parseSha256SumsManifest,
+  sha256HexClient,
+} from "./pointer-utils.js";
+import {
   qRot,
   quatLookAt,
   skyWorldToCamDir,
@@ -1027,6 +1034,11 @@ export function renderInspector() {
       previewEl.style.display = "none";
       previewEl.innerHTML = "";
     }
+    const ptrBoxEmpty = document.getElementById("inspPointerCard");
+    if (ptrBoxEmpty) {
+      ptrBoxEmpty.style.display = "none";
+      ptrBoxEmpty.innerHTML = "";
+    }
     return;
   }
   centerBtn.disabled = false;
@@ -1115,7 +1127,14 @@ export function renderInspector() {
   const copyStarLinkEl = document.getElementById("copyStarLinkEl");
   if (copyStarLinkEl && hasWire) {
     copyStarLinkEl.addEventListener("click", async () => {
-      const shareUrl = `${window.location.origin}${window.location.pathname}#m=${m.wireHex}`;
+      const url = new URL(window.location.href);
+      const roomInput = document.getElementById("swarmRoomInput");
+      const activeRoom = (roomInput?.value || "").trim();
+      if (activeRoom && activeRoom !== "commons") {
+        url.searchParams.set("room", activeRoom);
+      }
+      url.hash = `m=${m.wireHex}`;
+      const shareUrl = url.toString();
       try {
         await navigator.clipboard.writeText(shareUrl);
         showToast("Copied #m= star permalink (anyone can open & verify in WASM)!");
@@ -1124,6 +1143,95 @@ export function renderInspector() {
         showToast("Updated URL hash with #m= star permalink!");
       }
     });
+  }
+
+  // Actionable Pointer & Checksum Verification Card (magnet:, ipfs://, sha256:, CID, URL)
+  const ptrBox = document.getElementById("inspPointerCard");
+  if (ptrBox) {
+    const pointers = detectPointersInText(m.label || "");
+    if (pointers.length === 0) {
+      ptrBox.style.display = "none";
+      ptrBox.innerHTML = "";
+    } else {
+      ptrBox.style.display = "block";
+      ptrBox.innerHTML = pointers
+        .map((p, idx) => {
+          const openBtn = p.openHref
+            ? `<a class="btn small" href="${escapeHtml(p.openHref)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">Open ↗</a>`
+            : "";
+          const verifyBtn = p.sha256Hex
+            ? `<button class="btn emerald small" type="button" data-verify-sha="${escapeHtml(p.sha256Hex)}" data-ptr-idx="${idx}" title="Pick a local file to verify its SHA-256 locally in-browser (zero upload)">Verify Local File</button>`
+            : "";
+          return `
+            <div style="border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin-top:6px;background:rgba(10,16,30,0.65);">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
+                <span class="badge ok">${escapeHtml(p.badge)}</span>
+                <span class="mono" style="font-size:10px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(p.value)}">${escapeHtml(p.displayLabel)}</span>
+              </div>
+              <div class="row" style="gap:5px;">
+                <button class="btn small" type="button" data-copy-ptr="${idx}">Copy Pointer</button>
+                ${openBtn}
+                ${verifyBtn}
+              </div>
+              ${p.sha256Hex ? `<div class="mint-sub" id="ptrVerifyOut_${idx}" style="margin-top:4px;display:none;"></div>` : ""}
+            </div>
+          `;
+        })
+        .join("");
+
+      ptrBox.querySelectorAll("[data-copy-ptr]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const p = pointers[Number(btn.getAttribute("data-copy-ptr"))];
+          if (!p) return;
+          try {
+            await navigator.clipboard.writeText(p.value);
+            showToast(`Copied ${p.badge} pointer ✓`);
+          } catch {
+            showToast(p.value, 5000);
+          }
+        });
+      });
+
+      ptrBox.querySelectorAll("[data-verify-sha]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const expected = (btn.getAttribute("data-verify-sha") || "").toLowerCase();
+          const idx = btn.getAttribute("data-ptr-idx") || "0";
+          const outEl = document.getElementById(`ptrVerifyOut_${idx}`);
+          const picker = document.createElement("input");
+          picker.type = "file";
+          picker.addEventListener("change", async () => {
+            const f = picker.files?.[0];
+            if (!f) return;
+            if (outEl) {
+              outEl.style.display = "block";
+              outEl.style.color = "var(--muted)";
+              outEl.textContent = `Hashing ${f.name} (${fmtBytes(f.size)}) locally…`;
+            }
+            try {
+              const buf = await f.arrayBuffer();
+              const actual = await sha256HexClient(buf);
+              const matched = actual === expected;
+              if (outEl) {
+                outEl.style.color = matched ? "var(--emerald)" : "#f87171";
+                outEl.textContent = matched
+                  ? `✓ SHA-256 MATCH (${f.name} · ${fmtBytes(f.size)}) — zero upload`
+                  : `✗ MISMATCH! Local file is ${actual.slice(0, 16)}… (expected ${expected.slice(0, 16)}…)`;
+              }
+              showToast(
+                matched ? `SHA-256 MATCH ✓ (${f.name})` : `SHA-256 MISMATCH ✗ (${f.name})`,
+                5000,
+              );
+            } catch (err) {
+              if (outEl) {
+                outEl.style.color = "#f87171";
+                outEl.textContent = `Hash error: ${String(err?.message || err)}`;
+              }
+            }
+          });
+          picker.click();
+        });
+      });
+    }
   }
 
   const copyMediaEl = document.getElementById("copyMediaCidEl");
@@ -1422,10 +1530,22 @@ export async function handleMint(overrideText = null, overrideProfile = null) {
 
     // Route all non-empty UTF-8 text mints through canonical `#userLand` CutProfile v1
     // (zero silent truncation, lossless across token / grapheme / branching / linear-chi / line / atom).
+    // Smart guard: if the payload is a single-line content pointer (`magnet:`, `ipfs://`, `sha256:`,
+    // `https://`, etc.) and the user didn't explicitly pick `line`, keep it intact as an `atom`
+    // leaf so `grapheme` / `token` never accidentally shreds a magnet URI or checksum into pieces!
     if (rawText.length > 0 && mode === "text") {
+      const trimmed = rawText.trim();
+      const isSingleLine = !trimmed.includes("\n");
+      const effectiveProfile =
+        overrideProfile === null &&
+        isSingleLine &&
+        profileId !== "aesa-cut-v1-atom" &&
+        detectPointersInText(trimmed).length > 0
+          ? "aesa-cut-v1-atom"
+          : profileId;
       const data = await backend.mintSequence({
         text: rawText,
-        profile: profileId,
+        profile: effectiveProfile,
         timelineModulus: state.lensModulus.toString(),
         timelineResidue: state.lensResidue.toString(),
         baseSpecs: state.baseSpecs,
@@ -1478,7 +1598,7 @@ export async function handleMint(overrideText = null, overrideProfile = null) {
       drawOverlay();
       const depths = new Set(data.mints.map((m) => (m.baseSpecs || []).length));
       const nestNote = depths.size > 1 ? ` across ${depths.size} nest depths` : "";
-      const shortProf = profileId.replace(/^aesa-cut-v1-/, "");
+      const shortProf = effectiveProfile.replace(/^aesa-cut-v1-/, "");
       showToast(
         `Cut [${shortProf}] → ${data.mints.length} molecule${data.mints.length === 1 ? "" : "s"} |p, a⟩${nestNote} on ${formatLensLabel()}`,
       );
@@ -1535,8 +1655,57 @@ export async function handleMint(overrideText = null, overrideProfile = null) {
   }
 }
 
-export async function handleFileIngest(file) {
+export async function handleHashFileToPointer(file) {
   if (!file) return;
+  const errEl = document.getElementById("mintErr");
+  if (errEl) errEl.textContent = "";
+  const pStart = document.getElementById("mintPStart").value.trim() || "1009";
+  const searchCellBits = Number(document.getElementById("mintSearchL").value) || 7;
+  showToast(`Hashing ${file.name} (${fmtBytes(file.size)}) locally — zero bytes stored…`, 4000);
+  try {
+    const buf = await file.arrayBuffer();
+    const sha256Hex = await sha256HexClient(buf);
+    const pointerText = formatLocalFilePointer(file.name, sha256Hex, file.size);
+    const data = await backend.mint({
+      baseSpecs: state.baseSpecs,
+      timelineModulus: state.lensModulus.toString(),
+      timelineResidue: state.lensResidue.toString(),
+      mode: "text",
+      text: pointerText,
+      pStart,
+      searchCellBits,
+    });
+    state.mints.unshift(data);
+    if (data.dag) state.dagSummary = data.dag;
+    state.selectedMintId = data.id;
+    try {
+      document.getElementById("mintPStart").value = (BigInt(data.p) + 1n).toString();
+    } catch {}
+    renderMintList();
+    renderInspector();
+    renderPopulatedBasesAndResources();
+    await refreshGroove(data.p);
+    if (!document.getElementById("lockCameraChk").checked) {
+      centerCameraOnMint(data, false);
+    }
+    drawOverlay();
+    showToast(`Minted zero-upload SHA-256 pointer for ${file.name} (${data.wireBytes}B v4) ✓`, 5000);
+    window.dispatchEvent(
+      new CustomEvent("aesa:local-mint", {
+        detail: { count: 1, wiresHex: data.wireHex ? [data.wireHex] : [] },
+      }),
+    );
+  } catch (e) {
+    if (errEl) errEl.textContent = String(e);
+    showToast(`Pointer hash error: ${String(e)}`, 5000);
+  }
+}
+
+export async function handleFileIngest(file, opts = {}) {
+  if (!file) return;
+  if (opts.pointerOnly) {
+    return handleHashFileToPointer(file);
+  }
   const errEl = document.getElementById("mintErr");
   if (errEl) errEl.textContent = "";
   const pStart = document.getElementById("mintPStart").value.trim() || "1009";
@@ -1545,6 +1714,59 @@ export async function handleFileIngest(file) {
   showToast(`Ingesting ${file.name} (${fmtBytes(file.size)})…`, 5000);
   try {
     const buf = new Uint8Array(await file.arrayBuffer());
+
+    // Dropping a standard `SHA256SUMS` / `*.sha256` manifest batch-mints each checksum as a
+    // compact ~220B verifiable pointer leaf (zero payload bytes hosted!)
+    if (isChecksumManifestFilename(file.name) && buf.byteLength <= 512 * 1024) {
+      const text = new TextDecoder("utf-8", { fatal: false }).decode(buf);
+      const entries = parseSha256SumsManifest(text);
+      if (entries.length > 0) {
+        const joinedLines = entries.map((e) => e.pointerText).join("\n");
+        const data = await backend.mintSequence({
+          text: joinedLines,
+          profile: "aesa-cut-v1-line",
+          timelineModulus: state.lensModulus.toString(),
+          timelineResidue: state.lensResidue.toString(),
+          baseSpecs: state.baseSpecs,
+          pStart,
+          searchCellBits,
+        });
+        const activeKey = baseSpecsKey(state.baseSpecs);
+        const activeAdded = data.mints.filter((m) => baseSpecsKey(m.baseSpecs || []) === activeKey);
+        for (const m of activeAdded) state.mints.unshift(m);
+        state.totalActiveMints = Math.max(state.totalActiveMints + activeAdded.length, state.mints.length);
+        state.totalWorkspaceMints = Math.max(state.totalWorkspaceMints + data.mints.length, state.mints.length);
+        if (data.dag) state.dagSummary = data.dag;
+        const last = activeAdded[activeAdded.length - 1] || data.mints[data.mints.length - 1];
+        if (last) {
+          try {
+            document.getElementById("mintPStart").value = (BigInt(last.p) + 1n).toString();
+          } catch {}
+          state.selectedMintId = last.id;
+          await refreshGroove(last.p);
+          if (!document.getElementById("lockCameraChk").checked) {
+            centerCameraOnMint(last, false);
+          }
+        }
+        renderPopulatedBasesAndResources();
+        renderMintList();
+        renderInspector();
+        drawOverlay();
+        showToast(
+          `Minted ${data.mints.length} SHA-256 pointer(s) from "${file.name}" ✓ (0 payload bytes stored)`,
+          5500,
+        );
+        window.dispatchEvent(
+          new CustomEvent("aesa:local-mint", {
+            detail: {
+              count: data.mints.length,
+              wiresHex: data.mints.map((x) => x.wireHex).filter(Boolean),
+            },
+          }),
+        );
+        return;
+      }
+    }
 
     // Dropping a standard IPLD `.car` file in browser mode imports the entire witness DAG!
     if (backend.isWorker && file.name.toLowerCase().endsWith(".car")) {

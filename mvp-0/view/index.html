@@ -124,9 +124,13 @@
         <div class="row" style="margin-top:8px;">
           <button class="btn primary" id="mintBtn">CRT AP-Jump Mint |p, a⟩</button>
         </div>
-        <div class="media-dropzone" id="mediaDropzone" title="Drop or click to ingest any image, audio, video, or binary file as a content-addressed CID leaf">
-          📎 Drop file or click to ingest media (image / audio / file → 36B CID leaf)
+        <div class="media-dropzone" id="mediaDropzone" title="Drop a file (→ 36B CID leaf), SHA256SUMS manifest (→ batch pointer mint), or Shift+drop (→ zero-upload SHA-256 pointer)">
+          📎 Drop file, <code>SHA256SUMS</code>, or Shift+drop = hash-only pointer
           <input type="file" id="mediaFileInput" style="display:none;" />
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <button class="btn small" id="hashFilePointerBtn" title="Compute local SHA-256 of any file without uploading or storing file bytes, and mint a tiny verifiable pointer leaf">Hash File → Pointer (0B stored)</button>
+          <input type="file" id="hashFilePointerInput" style="display:none;" />
         </div>
         <div class="row" style="margin-top:6px;">
           <input type="text" id="urlIngestInput" class="mono" placeholder="https://… ingest URL snapshot as CID leaf" />
@@ -143,6 +147,7 @@
         <div class="kv" id="inspectorKv">
           <span class="k">Hint</span><span class="v">Click any mint (double-click to fly in) or glowing portal.</span>
         </div>
+        <div id="inspPointerCard" style="display:none;margin-top:6px;"></div>
         <div class="insp-media-preview" id="inspMediaPreview"></div>
         <div class="row" style="margin-top:7px;" id="inspActions">
           <button class="btn small" id="inspCenterBtn" disabled>Center Active Mint</button>

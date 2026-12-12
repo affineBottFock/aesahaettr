@@ -92,6 +92,7 @@ const viewerAssets = [
   "render2d.js",
   "render3d.js",
   "wasm-client.js",
+  "pointer-utils.js",
   "swarm-ui.js",
   "ui.js",
   "app.js",

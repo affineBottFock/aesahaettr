@@ -13,6 +13,7 @@
 import { backend, isBrowserWorkerMode } from "./backend.js";
 import { state, showToast } from "./state.js";
 import { hexToBytes, getBrowserWasmVerifier } from "./wasm-client.js";
+import { parseRoomSlugFromLocation } from "./pointer-utils.js";
 import {
   drawOverlay,
   renderBreadcrumbs,
@@ -135,15 +136,19 @@ export function renderSwarmStatus(status = lastStatus) {
   }
 
   if (hudBtn) {
+    const roomTag = status?.room && status.room !== "commons" ? `${status.room} · ` : "";
     if (!active) {
       hudBtn.textContent = "⚡ Swarm: Off";
       hudBtn.classList.remove("primary");
+      hudBtn.title = "Join/Leave $0 Serverless WebRTC + Nostr P2P Swarm";
     } else if (connected > 0) {
-      hudBtn.textContent = `⚡ Swarm: ${connected} P2P`;
+      hudBtn.textContent = `⚡ ${roomTag}${connected} P2P`;
       hudBtn.classList.add("primary");
+      hudBtn.title = `Swarm room "${status.room}" — ${connected} direct WebRTC peer(s), ${openRelays}/${totalRelays} Nostr relays`;
     } else {
-      hudBtn.textContent = `⚡ Swarm: ${openRelays}R`;
+      hudBtn.textContent = `⚡ ${roomTag}${openRelays}R`;
       hudBtn.classList.add("primary");
+      hudBtn.title = `Swarm room "${status.room}" — ${openRelays}/${totalRelays} Nostr relays listening`;
     }
   }
 
@@ -342,9 +347,38 @@ export function notifySwarmLocalMint(wiresHex = undefined) {
     .catch(() => {});
 }
 
+export function getActiveSwarmRoom() {
+  if (swarmInstance && swarmInstance.getStatus().active) {
+    return swarmInstance.getStatus().room;
+  }
+  const roomInput = document.getElementById("swarmRoomInput");
+  const fromInput = (roomInput?.value || "").trim();
+  return fromInput || null;
+}
+
+export function buildSwarmRoomUrl(roomOverride = null) {
+  const room = (roomOverride || getActiveSwarmRoom() || "commons").trim();
+  const url = new URL(window.location.href);
+  url.searchParams.set("room", room);
+  url.hash = "";
+  return url.toString();
+}
+
+export async function copySwarmRoomLink() {
+  const room = (document.getElementById("swarmRoomInput")?.value || "").trim() || "commons";
+  const link = buildSwarmRoomUrl(room);
+  try {
+    await navigator.clipboard.writeText(link);
+    showToast(`Copied room link (?room=${room}) — anyone opening it auto-joins! 🔗`, 4500);
+  } catch {
+    showToast(link, 5000);
+  }
+}
+
 export function initSwarmControls() {
   const toggleBtn = document.getElementById("swarmToggleBtn");
   const publishBtn = document.getElementById("swarmPublishBtn");
+  const copyLinkBtn = document.getElementById("swarmCopyLinkBtn");
   const hudBtn = document.getElementById("hudSwarmBtn");
   const wasmChk = document.getElementById("swarmWasmChk");
   const roomInput = document.getElementById("swarmRoomInput");
@@ -363,6 +397,9 @@ export function initSwarmControls() {
   });
   publishBtn?.addEventListener("click", () => {
     void publishToSwarmNow();
+  });
+  copyLinkBtn?.addEventListener("click", () => {
+    void copySwarmRoomLink();
   });
 
   // Pressing Enter in the room field while active immediately switches rooms (rejoins the new room!)
@@ -387,4 +424,11 @@ export function initSwarmControls() {
   roomInput?.addEventListener("change", rejoinIfActive);
 
   renderSwarmStatus(null);
+
+  // Zero-click URL room entry: `?room=<slug>` or `#room=<slug>` auto-fills & joins the swarm!
+  const urlRoom = parseRoomSlugFromLocation(window.location.search, window.location.hash);
+  if (urlRoom && isBrowserWorkerMode) {
+    if (roomInput) roomInput.value = urlRoom;
+    void toggleBrowserSwarm(true);
+  }
 }

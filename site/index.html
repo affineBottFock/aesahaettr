@@ -318,9 +318,13 @@
         <div class="row" style="margin-top:8px;">
           <button class="btn primary" id="mintBtn">CRT AP-Jump Mint |p, a⟩</button>
         </div>
-        <div class="media-dropzone" id="mediaDropzone" title="Drop any file (image / audio / binary → 36B CID leaf) OR drop a .car witness archive to import">
-          📎 Drop media file (→ 36B CID leaf) or .car archive (→ import DAG)
+        <div class="media-dropzone" id="mediaDropzone" title="Drop a file (→ 36B CID leaf), SHA256SUMS manifest (→ batch pointer mint), Shift+drop (→ zero-upload SHA-256 pointer), or .car archive (→ import DAG)">
+          📎 Drop file, <code>SHA256SUMS</code>, or <code>.car</code> · Shift+drop = hash-only pointer
           <input type="file" id="mediaFileInput" style="display:none;" />
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <button class="btn small" id="hashFilePointerBtn" title="Compute local SHA-256 of any file without uploading or storing file bytes, and mint a tiny verifiable pointer leaf">Hash File → Pointer (0B stored)</button>
+          <input type="file" id="hashFilePointerInput" style="display:none;" />
         </div>
         <div class="row" style="margin-top:6px;">
           <input type="text" id="urlIngestInput" class="mono" placeholder="https://… (local Node viewer only)" />
@@ -337,6 +341,7 @@
         <div class="kv" id="inspectorKv">
           <span class="k">Hint</span><span class="v">Click any star (double-click to fly in) or glowing portal.</span>
         </div>
+        <div id="inspPointerCard" style="display:none;margin-top:6px;"></div>
         <div class="insp-media-preview" id="inspMediaPreview"></div>
         <div class="row" style="margin-top:7px;" id="inspActions">
           <button class="btn small" id="inspCenterBtn" disabled>Center Active Mint</button>
@@ -542,6 +547,7 @@
         <div class="row" style="margin-top:7px;">
           <button class="btn primary small" id="swarmToggleBtn">Join Swarm ($0)</button>
           <button class="btn emerald small" id="swarmPublishBtn" disabled>Publish Sky</button>
+          <button class="btn small shrink" id="swarmCopyLinkBtn" title="Copy shareable ?room=<slug> link that auto-joins this room">Copy Link</button>
         </div>
         <div class="kv" id="swarmStatusKv" style="margin-top:6px;">
           <span class="k">Status</span><span class="v">Zero-server WebRTC + Nostr P2P mesh (click Join Swarm).</span>
@@ -770,9 +776,13 @@
     }
   }
 
-  // If opened with a direct `#m=<wireHex>` star link (initially or via hashchange), jump straight into the live sky!
+  // If opened with a direct `#m=<wireHex>` star link OR `?room=<slug>` / `#room=<slug>` room link,
+  // jump straight into the live sky!
   function syncHeroWithHash() {
-    if (window.location.hash && window.location.hash.startsWith("#m=")) {
+    const hasStarHash = Boolean(window.location.hash && window.location.hash.startsWith("#m="));
+    const hasRoomHash = Boolean(window.location.hash && /(?:^|[#&])room=/.test(window.location.hash));
+    const hasRoomQuery = new URLSearchParams(window.location.search).has("room");
+    if (hasStarHash || hasRoomHash || hasRoomQuery) {
       setHeroVisible(false);
     }
   }
