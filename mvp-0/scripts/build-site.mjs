@@ -59,6 +59,30 @@ console.log(
   `[build:site] bundled site/aesa-worker.js (${(workerCode.length / 1024).toFixed(1)} KiB, 0 node:* imports)`,
 );
 
+// 1b. Bundle `view/swarm-client.ts` -> `site/aesa-swarm.js` (zero-server WebRTC + Nostr P2P swarm)
+const swarmOut = join(siteDir, "aesa-swarm.js");
+execFileSync(
+  rolldownBin,
+  [
+    join(mvpRoot, "view", "swarm-client.ts"),
+    "--format",
+    "esm",
+    "--platform",
+    "browser",
+    "--minify",
+    "--file",
+    swarmOut,
+  ],
+  { cwd: mvpRoot, stdio: "inherit" },
+);
+const swarmCode = readFileSync(swarmOut, "utf8");
+if (/from\s*["']node:|require\(\s*["']node:/.test(swarmCode)) {
+  throw new Error("FATAL: node:* import leaked into site/aesa-swarm.js!");
+}
+console.log(
+  `[build:site] bundled site/aesa-swarm.js (${(swarmCode.length / 1024).toFixed(1)} KiB, 0 node:* imports)`,
+);
+
 // 2. Copy shared browser ES modules & CSS from `view/` into `site/viewer/`
 const viewerAssets = [
   "styles.css",
@@ -68,6 +92,7 @@ const viewerAssets = [
   "render2d.js",
   "render3d.js",
   "wasm-client.js",
+  "swarm-ui.js",
   "ui.js",
   "app.js",
 ];

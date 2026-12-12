@@ -427,7 +427,7 @@
           <label><input type="checkbox" id="lockCameraChk" /> Lock camera</label>
           <label><input type="checkbox" id="localFrameChk" checked /> Soft-rebase local frame</label>
           <label><input type="checkbox" id="chkGroove" checked /> Φ v2 Groove wedge</label>
-          <label><input type="checkbox" id="chkWakes" /> Default landmarks (P2/P3/P4)</label>
+          <label><input type="checkbox" id="chkWakes" checked /> Default landmarks (P2/P3/P4)</label>
           <label><input type="checkbox" id="chkRays" checked /> Selected mint rays</label>
           <label><input type="checkbox" id="chkWorldline" /> Lens ⟨Q,r| worldline (W)</label>
           <label><input type="checkbox" id="chkLabels" checked /> Place labels</label>
@@ -516,6 +516,38 @@
           <button class="btn primary small" id="exportDagBtn">Export CAR v1</button>
           <button class="btn small" id="refreshDagBtn">Refresh DAG</button>
         </div>
+        <div class="row" style="margin-top:6px;">
+          <button class="btn small" id="resetLocalSkyBtn" title="Wipe all local IndexedDB mints & labels to start with a completely clean sky">Reset Local Sky</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>$0 Serverless P2P Swarm (WebRTC + Nostr)</span>
+          <span class="badge" id="swarmStatusBadge">OFFLINE</span>
+        </h2>
+        <label for="swarmRoomInput">Swarm Room (shared sky topic)</label>
+        <input type="text" id="swarmRoomInput" class="mono" value="commons" placeholder="commons or private room slug" />
+        <label for="swarmRelaysInput">Public Nostr Relays (signaling + async wire dead-drops)</label>
+        <input
+          type="text"
+          id="swarmRelaysInput"
+          class="mono"
+          value="wss://relay.damus.io, wss://nos.lol, wss://relay.primal.net, wss://relay.snort.social"
+        />
+        <div class="checks" style="margin-top:6px;">
+          <label><input type="checkbox" id="swarmAutoPublishChk" checked /> Auto-broadcast new mints</label>
+          <label><input type="checkbox" id="swarmWasmChk" checked /> Verify incoming via WASM</label>
+        </div>
+        <div class="row" style="margin-top:7px;">
+          <button class="btn primary small" id="swarmToggleBtn">Join Swarm ($0)</button>
+          <button class="btn emerald small" id="swarmPublishBtn" disabled>Publish Sky</button>
+        </div>
+        <div class="kv" id="swarmStatusKv" style="margin-top:6px;">
+          <span class="k">Status</span><span class="v">Zero-server WebRTC + Nostr P2P mesh (click Join Swarm).</span>
+        </div>
+        <div id="swarmPeersList" style="display:none;margin-top:6px;padding-top:6px;border-top:1px solid var(--line);"></div>
+        <div class="error-msg" id="swarmErr"></div>
       </div>
 
       <div class="card">
@@ -591,6 +623,7 @@
 
     <div class="hud-top">
       <button class="btn small hero-reopen-btn" id="hudHeroBtn" title="Toggle Æsahættr Title Overlay (H)">Æ About</button>
+      <button class="btn small" id="hudSwarmBtn" title="Join/Leave $0 Serverless WebRTC + Nostr P2P Swarm">⚡ Swarm: Off</button>
       <button class="btn small" id="hudMinimalBtn" title="Toggle Dev Inspector Drawer (M)">☰ Inspector</button>
       <button class="btn small" id="hudBlackSkyBtn" title="Toggle Black Sky — hide backdrop graphics (B)">◼ Black Sky</button>
       <button class="btn small" id="hudAscendBtn" disabled title="Ascend to parent container (Alt+Enter)">↑ Ascend</button>
@@ -715,8 +748,9 @@
   window.__AESA_CONFIG__ = {
     mode: "worker",
     workerUrl: "./aesa-worker.js",
+    swarmUrl: "./aesa-swarm.js",
     wasmUrl: "./aesa-verifier.wasm",
-    genesisUrl: "./genesis.car",
+    genesisUrl: null,
     startMinimal: true,
     startBlackSky: false,
   };

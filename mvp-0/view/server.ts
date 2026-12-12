@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import {
   type BasePairSpec,
   type LandedMintPacket,
+  allocateNamedBaseMinibrot,
   buildGrooveState,
   buildInitialShowcase,
   buildPerturbationTilePacket,
@@ -71,6 +72,7 @@ const STATIC_ASSETS: Readonly<Record<string, { file: string; mime: string }>> = 
   "/render2d.js": { file: "render2d.js", mime: "application/javascript; charset=utf-8" },
   "/render3d.js": { file: "render3d.js", mime: "application/javascript; charset=utf-8" },
   "/wasm-client.js": { file: "wasm-client.js", mime: "application/javascript; charset=utf-8" },
+  "/swarm-ui.js": { file: "swarm-ui.js", mime: "application/javascript; charset=utf-8" },
   "/ui.js": { file: "ui.js", mime: "application/javascript; charset=utf-8" },
   "/app.js": { file: "app.js", mime: "application/javascript; charset=utf-8" },
 };
@@ -740,6 +742,17 @@ const server = createServer(async (req, res) => {
       const halfW = Number(body["halfW"] ?? 0.5);
       const hit = findLocalMinibrotAtViewport({ centerRe, centerIm, halfW });
       sendJson(res, 200, hit ?? { found: false });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/allocate-named-base") {
+      const body = await readJsonBody(req);
+      const label = typeof body["label"] === "string" ? body["label"].trim() : "";
+      const occupiedStepKeys = Array.isArray(body["occupiedStepKeys"])
+        ? body["occupiedStepKeys"].filter((x): x is string => typeof x === "string")
+        : [];
+      const hit = allocateNamedBaseMinibrot({ label, occupiedStepKeys });
+      sendJson(res, 200, hit);
       return;
     }
 

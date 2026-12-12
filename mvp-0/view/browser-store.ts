@@ -13,7 +13,8 @@
  * Zero `node:*` imports — runs inside a browser Web Worker (or main thread) with zero server trust.
  */
 
-import { type Mint, deserializeMint } from "../core/record/index.ts";
+import { type Mint, deserializeMint, verifyMintGroove } from "../core/record/index.ts";
+import { ROOT_TIMELINE } from "../core/time/index.ts";
 import {
   CODEC_DAG_JSON,
   CODEC_RAW,
@@ -305,6 +306,7 @@ type AnyIdbStore = {
   openCursor(): AnyIdbRequest;
   put(value: unknown, key: string): AnyIdbRequest;
   get(key: string): AnyIdbRequest;
+  clear(): AnyIdbRequest;
 };
 
 type AnyIdbTx = {
@@ -403,6 +405,22 @@ class IdbKv {
       tx.onerror = () => reject(tx.error);
     });
   }
+
+  async clearAll(): Promise<void> {
+    if (!this.db) return;
+    await new Promise<void>((resolve, reject) => {
+      const tx = this.db!.transaction(STORE_BLOCKS, "readwrite");
+      tx.objectStore(STORE_BLOCKS).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const tx = this.db!.transaction(STORE_META, "readwrite");
+      tx.objectStore(STORE_META).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
 }
 
 type PersistedState = {
@@ -410,6 +428,8 @@ type PersistedState = {
   heads: Record<string, string | null>;
   genesisLoaded: boolean;
   witnessPubKeyHex: string;
+  /** Optional user-assigned friendly labels keyed by canonical base-pair `B0:B1` (e.g. `"01:10" -> "Mandarin"`). */
+  baseLabels?: Record<string, string>;
 };
 
 /**
@@ -423,6 +443,7 @@ export class BrowserWitnessDagStore {
   private readonly mediaManifests = new Map<string, MediaManifest>();
   private activeWorkspace = "sky";
   private heads: Record<string, string | null> = { sky: null };
+  private baseLabels: Record<string, string> = {};
   private genesisLoaded = false;
   private witnessPubKeyHex = "";
   private ed25519KeyPair: AnyCryptoKeyPair | null = null;
@@ -442,6 +463,9 @@ export class BrowserWitnessDagStore {
         this.heads = saved.heads && typeof saved.heads === "object" ? { ...saved.heads } : { sky: null };
         this.genesisLoaded = Boolean(saved.genesisLoaded);
         if (saved.witnessPubKeyHex) this.witnessPubKeyHex = saved.witnessPubKeyHex;
+        if (saved.baseLabels && typeof saved.baseLabels === "object") {
+          this.baseLabels = { ...saved.baseLabels };
+        }
       }
       const savedKp = await this.idb.getMeta<AnyCryptoKeyPair>("ed25519-keypair");
       if (savedKp) this.ed25519KeyPair = savedKp;
@@ -492,8 +516,54 @@ export class BrowserWitnessDagStore {
       heads: this.heads,
       genesisLoaded: this.genesisLoaded,
       witnessPubKeyHex: this.witnessPubKeyHex,
+      baseLabels: this.baseLabels,
     };
     await this.idb.putMeta("state", state);
+  }
+
+  /** Remember a human-friendly container label for a canonical `(B0, B1)` base pair (or container path key). */
+  async rememberBaseLabels(
+    specs: readonly { readonly B0: string; readonly B1: string; readonly label?: string }[],
+  ): Promise<void> {
+    let changed = false;
+    let prefix = "";
+    for (const s of specs) {
+      const stepKey = `${s.B0}:${s.B1}`;
+      prefix = prefix ? `${prefix}/${stepKey}` : stepKey;
+      const lbl = s.label?.trim();
+      if (!lbl || /^P\d+/.test(lbl) || /^χ\d+$/.test(lbl)) continue;
+      if (this.baseLabels[prefix] !== lbl) {
+        this.baseLabels[prefix] = lbl;
+        changed = true;
+      }
+    }
+    if (changed) await this.saveState();
+  }
+
+  /** Look up a user-assigned label for a container step path `B0:B1/B0:B1/...`. */
+  getBaseLabelForPath(pathKey: string): string | undefined {
+    return this.baseLabels[pathKey];
+  }
+
+  /** Export all user-assigned container labels (for snapshot metadata or swarm sync). */
+  getAllBaseLabels(): Record<string, string> {
+    return { ...this.baseLabels };
+  }
+
+  /** Merge incoming base labels without overwriting non-empty local ones. */
+  async mergeBaseLabels(incoming: Record<string, string> | undefined | null): Promise<void> {
+    if (!incoming || typeof incoming !== "object") return;
+    let changed = false;
+    for (const [k, v] of Object.entries(incoming)) {
+      if (typeof v !== "string") continue;
+      const clean = v.trim().slice(0, 64);
+      if (!clean || /^P\d+/.test(clean) || /^χ\d+$/.test(clean)) continue;
+      if (!this.baseLabels[k]) {
+        this.baseLabels[k] = clean;
+        changed = true;
+      }
+    }
+    if (changed) await this.saveState();
   }
 
   private indexBlock(cid: string, bytes: Uint8Array): void {
@@ -522,6 +592,29 @@ export class BrowserWitnessDagStore {
 
   async markGenesisLoaded(): Promise<void> {
     this.genesisLoaded = true;
+    await this.saveState();
+  }
+
+  /**
+   * Wipe all local IndexedDB blocks, snapshots, workspaces, and baseLabels.
+   * Marks `genesisLoaded = true` by default so the next reload stays clean unless `reloadGenesis` is requested.
+   */
+  async resetAll(opts: { readonly keepGenesisFlag?: boolean } = {}): Promise<void> {
+    this.blocks.clear();
+    this.snapshots.clear();
+    this.mediaManifests.clear();
+    this.activeWorkspace = "sky";
+    this.heads = { sky: null };
+    this.baseLabels = {};
+    this.genesisLoaded = opts.keepGenesisFlag !== false;
+    await this.idb.clearAll();
+    if (this.idbAvailable && this.ed25519KeyPair) {
+      try {
+        await this.idb.putMeta("ed25519-keypair", this.ed25519KeyPair);
+      } catch {
+        // ignore
+      }
+    }
     await this.saveState();
   }
 
@@ -760,32 +853,99 @@ export class BrowserWitnessDagStore {
     return out;
   }
 
-  /** Import a standard IPLD CAR v1 byte stream, verifying every CIDv1 multihash and merging its root into the active workspace. */
+  /** Import a standard IPLD CAR v1 byte stream, verifying every CIDv1 multihash + Layer-0 groove and merging its root into the active workspace. */
   async importCarV1(
     carBytes: Uint8Array,
-    opts: { readonly pinToActiveWorkspace?: boolean; readonly note?: string } = {},
+    opts: {
+      readonly pinToActiveWorkspace?: boolean;
+      readonly note?: string;
+      readonly verifyGrooves?: boolean;
+    } = {},
   ): Promise<{
     readonly roots: readonly string[];
     readonly importedBlocks: number;
     readonly importedMints: number;
     readonly importedSnapshots: number;
+    readonly rejectedMints: number;
+    readonly importedWiresHex: readonly string[];
   }> {
     const decoded = await decodeCarV1Async(carBytes, true);
+    const verifyGrooves = opts.verifyGrooves !== false;
+
+    // Pre-validate every raw mint block (referenced by any snapshot or decoded as v4 mint)
+    // before mutating IndexedDB so tampered/forged molecules from untrusted peers are rejected.
+    const referencedMintCids = new Set<string>();
+    for (const blk of decoded.blocks) {
+      if (blk.codec === CODEC_DAG_JSON) {
+        try {
+          const obj = JSON.parse(new TextDecoder().decode(blk.bytes)) as Record<string, unknown>;
+          if (obj && obj["version"] === 1 && Array.isArray(obj["mintCIDs"])) {
+            for (const mCid of obj["mintCIDs"]) {
+              if (typeof mCid === "string") referencedMintCids.add(mCid);
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    let rejectedMints = 0;
+    const validMintCids = new Set<string>();
+    const validMintWires = new Map<string, Uint8Array>();
+    for (const blk of decoded.blocks) {
+      if (blk.codec !== CODEC_RAW) continue;
+      if (!referencedMintCids.has(blk.cid)) continue;
+      try {
+        const mint = deserializeMint(blk.bytes);
+        if (verifyGrooves) {
+          const check = verifyMintGroove(mint, { timeline: ROOT_TIMELINE });
+          if (!check.consistent) {
+            rejectedMints++;
+            continue;
+          }
+        }
+        validMintCids.add(blk.cid);
+        validMintWires.set(blk.cid, blk.bytes);
+      } catch {
+        rejectedMints++;
+      }
+    }
+
+    // If a CAR references forged mints, refuse to trust its snapshots wholesale (import only verified mints)
+    const carHasForgedMints = rejectedMints > 0;
     let importedBlocks = 0;
     let importedMints = 0;
     let importedSnapshots = 0;
+    const importedWiresHex: string[] = [];
+    const newlyVerifiedMintCids: string[] = [];
 
     for (const blk of decoded.blocks) {
+      if (carHasForgedMints && blk.codec === CODEC_DAG_JSON) {
+        // Do not persist snapshots pointing to forged mints
+        continue;
+      }
+      if (referencedMintCids.has(blk.cid) && !validMintCids.has(blk.cid)) {
+        continue;
+      }
       const existed = this.blocks.has(blk.cid);
       await this.putBlock(blk.cid, blk.bytes);
       if (!existed) {
         importedBlocks++;
         if (this.snapshots.has(blk.cid)) {
           importedSnapshots++;
+        } else if (validMintCids.has(blk.cid)) {
+          importedMints++;
+          newlyVerifiedMintCids.push(blk.cid);
+          importedWiresHex.push(bytesToHex(blk.bytes));
         } else if (blk.codec === CODEC_RAW) {
           try {
-            deserializeMint(blk.bytes);
-            importedMints++;
+            const m = deserializeMint(blk.bytes);
+            if (!verifyGrooves || verifyMintGroove(m, { timeline: ROOT_TIMELINE }).consistent) {
+              importedMints++;
+              newlyVerifiedMintCids.push(blk.cid);
+              importedWiresHex.push(bytesToHex(blk.bytes));
+            }
           } catch {
             // media chunk or other raw block
           }
@@ -793,20 +953,30 @@ export class BrowserWitnessDagStore {
       }
     }
 
-    if (opts.pinToActiveWorkspace !== false && decoded.roots.length > 0) {
-      const currentHead = this.getActiveHeadCid();
-      const rootSnapshots = decoded.roots.filter((r) => this.snapshots.has(r));
-      if (rootSnapshots.length > 0) {
-        if (!currentHead) {
-          this.heads[this.activeWorkspace] = rootSnapshots[0]!;
-          await this.saveState();
-        } else if (!rootSnapshots.includes(currentHead)) {
+    if (opts.pinToActiveWorkspace !== false) {
+      if (carHasForgedMints) {
+        if (newlyVerifiedMintCids.length > 0) {
           await this.commitSnapshot({
-            mintCids: [],
+            mintCids: newlyVerifiedMintCids,
             reason: "peer-witness",
-            note: opts.note ?? "Imported CAR v1",
-            extraPrevCids: rootSnapshots,
+            note: `${opts.note ?? "Imported CAR v1"} (quarantined ${rejectedMints} invalid mint(s))`,
           });
+        }
+      } else if (decoded.roots.length > 0) {
+        const currentHead = this.getActiveHeadCid();
+        const rootSnapshots = decoded.roots.filter((r) => this.snapshots.has(r));
+        if (rootSnapshots.length > 0) {
+          if (!currentHead) {
+            this.heads[this.activeWorkspace] = rootSnapshots[0]!;
+            await this.saveState();
+          } else if (!rootSnapshots.includes(currentHead)) {
+            await this.commitSnapshot({
+              mintCids: [],
+              reason: "peer-witness",
+              note: opts.note ?? "Imported CAR v1",
+              extraPrevCids: rootSnapshots,
+            });
+          }
         }
       }
     }
@@ -816,6 +986,8 @@ export class BrowserWitnessDagStore {
       importedBlocks,
       importedMints,
       importedSnapshots,
+      rejectedMints,
+      importedWiresHex,
     };
   }
 

@@ -792,7 +792,7 @@ export function mintAndLandPlace(params: {
     .join("");
 
   return {
-    id: `m-${era.cell.p.toString()}-${wireHex.slice(0, 14)}`,
+    id: `m-${era.cell.p.toString()}-${wireHex}`,
     ...(params.media !== undefined ? { media: params.media } : {}),
     label,
     kind: place.kind,
@@ -1070,7 +1070,7 @@ export function landPersistedMint(
     .join("");
 
   return {
-    id: `m-${mint.p.toString()}-${wireHex.slice(0, 14)}`,
+    id: `m-${mint.p.toString()}-${wireHex}`,
     ...(meta.cid !== undefined ? { cid: meta.cid } : {}),
     ...(media !== undefined ? { media } : {}),
     isVisit,
@@ -1392,6 +1392,75 @@ export function findLocalMinibrotAtViewport(params: {
     loPath: trimPathToViewport(landed.loRay.path, 4.5),
     hiPath: trimPathToViewport(landed.hiRay.path, 4.5),
     label: `Primitive P${period} (${rationalToString(a)}, ${rationalToString(b)})`,
+  };
+}
+
+/**
+ * Deterministically pick a fresh, unoccupied primitive Lavaurs minibrot for a new custom
+ * container label (e.g. `"Hiragana"`, `"Mandarin"`).
+ *
+ * Uses FNV-1a hashing of the label to spread distinct labels across period 3..8 primitive
+ * components while skipping any `(B0, B1)` key already in `occupiedStepKeys`, so creating
+ * a new named base never silently collides with or renames an already-populated container.
+ */
+export function allocateNamedBaseMinibrot(params: {
+  readonly label: string;
+  readonly occupiedStepKeys?: readonly string[];
+}): LocalMinibrotHit {
+  const occupied = new Set(params.occupiedStepKeys ?? []);
+  const norm = params.label.trim().toLowerCase();
+
+  // Build deterministic catalog of distinct primitive/hyperbolic Lavaurs components (periods 3..7)
+  const catalog: Array<{ period: number; pairIndex: number; alpha: Alphabet }> = [];
+  for (let period = 3; period <= 7; period++) {
+    for (let idx = 0; idx < 64; idx++) {
+      try {
+        const alpha = alphabetFromPeriod(period, idx);
+        catalog.push({ period, pairIndex: idx, alpha });
+      } catch {
+        break;
+      }
+    }
+  }
+  // Always ensure Period-2 Basilica is available as ultimate fallback
+  catalog.push({ period: 2, pairIndex: 0, alpha: PERIOD2_ALPHABET });
+
+  // FNV-1a 32-bit hash of the normalized label -> starting probe index
+  let h = 0x811c9dc5;
+  for (let i = 0; i < norm.length; i++) {
+    h ^= norm.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+
+  let chosen = catalog[h % catalog.length]!;
+  for (let off = 0; off < catalog.length; off++) {
+    const cand = catalog[(h + off) % catalog.length]!;
+    const key = `${cand.alpha.B0}:${cand.alpha.B1}`;
+    if (!occupied.has(key)) {
+      chosen = cand;
+      break;
+    }
+  }
+
+  const { period, alpha } = chosen;
+  const landed = landAlphabetWake(alpha, { depth: Math.min(48, period * 3 + 20), sharpness: 5 });
+  const den = (1n << BigInt(period)) - 1n;
+  const loRat = reduceRational(BigInt(`0b${alpha.B0}`), den);
+  const hiRat = reduceRational(BigInt(`0b${alpha.B1}`), den);
+  return {
+    found: true,
+    estimatedAngle: Number(loRat.num) / Number(loRat.den),
+    period,
+    B0: alpha.B0,
+    B1: alpha.B1,
+    loRational: rationalToString(loRat),
+    hiRational: rationalToString(hiRat),
+    center: landed.center,
+    root: landed.root,
+    radius: landed.radius,
+    loPath: trimPathToViewport(landed.loRay.path, 4.5),
+    hiPath: trimPathToViewport(landed.hiRay.path, 4.5),
+    label: params.label.trim() || `Primitive P${period}`,
   };
 }
 

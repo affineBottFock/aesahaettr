@@ -28,6 +28,7 @@ import {
   type BasePairSpec,
   type LandedMintPacket,
   type LandingCoordsCacheLike,
+  allocateNamedBaseMinibrot,
   buildGrooveState,
   buildPerturbationTilePacket,
   describeContainerStack,
@@ -158,7 +159,18 @@ function loadLazyBrowserFrame(opts: {
     1,
     Math.min(HARD_MAX_ACTIVE_MINTS, Math.trunc(opts.maxActiveMints ?? DEFAULT_MAX_ACTIVE_MINTS)),
   );
-  const frame = describeContainerStack(activeBases);
+  const decoratedActive: BasePairSpec[] = activeBases.map((s, idx) => {
+    const prefix = activeBases
+      .slice(0, idx + 1)
+      .map((x) => `${x.B0}:${x.B1}`)
+      .join("/");
+    const label = s.label || dagStore.getBaseLabelForPath(prefix);
+    return {
+      ...s,
+      ...(label !== undefined ? { label } : {}),
+    };
+  });
+  const frame = describeContainerStack(decoratedActive);
   const storedMints = dagStore.collectReachableMints();
 
   let totalWorkspaceWireBytes = 0;
@@ -182,9 +194,26 @@ function loadLazyBrowserFrame(opts: {
     fullBytes: 0,
   });
 
+  const decorateSteps = (
+    raw: readonly { readonly B0: string; readonly B1: string; readonly label?: string }[],
+  ): FrameStep[] => {
+    let prefix = "";
+    return raw.map((s) => {
+      const stepKey = `${s.B0}:${s.B1}`;
+      prefix = prefix ? `${prefix}/${stepKey}` : stepKey;
+      const savedLbl = dagStore.getBaseLabelForPath(prefix);
+      const label = s.label || savedLbl;
+      return {
+        B0: s.B0,
+        B1: s.B1,
+        ...(label !== undefined ? { label } : {}),
+      };
+    });
+  };
+
   const indexed = storedMints.map((sm) => {
     totalWorkspaceWireBytes += sm.wire.length;
-    const steps: FrameStep[] = sm.mint.place.bases.map((b) => ({ B0: b.B0, B1: b.B1 }));
+    const steps: FrameStep[] = decorateSteps(sm.mint.place.bases);
     const key = containerKey(steps);
     let grp = containerMap.get(key);
     if (!grp) {
@@ -203,11 +232,7 @@ function loadLazyBrowserFrame(opts: {
     return { sm, steps };
   });
 
-  const activeSteps: FrameStep[] = activeBases.map((s) => ({
-    B0: s.B0,
-    B1: s.B1,
-    ...(s.label !== undefined ? { label: s.label } : {}),
-  }));
+  const activeSteps: FrameStep[] = decorateSteps(activeBases);
 
   const plan: ProjectionPlan = projectFrame({
     mints: indexed.map((e) => ({ bases: e.steps })),
@@ -253,24 +278,31 @@ function loadLazyBrowserFrame(opts: {
   const pageEntries = activeEntries.slice(activeOffset, activeOffset + maxActiveMints);
   const hasMoreActiveMints = activeOffset > 0 || activeOffset + pageEntries.length < totalActiveMints;
 
-  const landedMints: LandedMintPacket[] = pageEntries.map((entry) =>
-    landPersistedMint(entry.sm.wire, {
+  const landedMints: LandedMintPacket[] = pageEntries.map((entry) => {
+    const baseLabels = entry.steps.map((s) => s.label);
+    return landPersistedMint(entry.sm.wire, {
       cid: entry.sm.cid,
+      ...(baseLabels.some((l) => l !== undefined) ? { baseLabels } : {}),
       includeRays: false,
       landingCache: coordsCache,
       resolveMediaManifest: (cid) => dagStore.getMediaManifest(cid),
-    }),
-  );
+    });
+  });
 
+  const activePrefix = activeSteps.map((s) => `${s.B0}:${s.B1}`).join("/");
   const portals = plan.portals.map((pp) => {
     const localCenter = resolveStepLocalCenter(pp.step);
+    const stepPath = activePrefix
+      ? `${activePrefix}/${pp.step.B0}:${pp.step.B1}`
+      : `${pp.step.B0}:${pp.step.B1}`;
+    const resolvedLabel = pp.step.label || dagStore.getBaseLabelForPath(stepPath);
     const enrichedStep: BasePairSpec = {
       B0: pp.step.B0,
       B1: pp.step.B1,
-      ...(pp.step.label !== undefined ? { label: pp.step.label } : {}),
+      ...(resolvedLabel !== undefined ? { label: resolvedLabel } : {}),
       localCenter,
     };
-    const childSpecs = [...activeBases, enrichedStep];
+    const childSpecs = [...activeSteps, enrichedStep];
     return {
       key: pp.key,
       depth: pp.depth,
@@ -312,6 +344,9 @@ async function persistPackets(
   const mintCids: string[] = [];
   const outPackets: LandedMintPacket[] = [];
   for (const pkt of packets) {
+    if (pkt.baseSpecs && pkt.baseSpecs.length > 0) {
+      await dagStore.rememberBaseLabels(pkt.baseSpecs);
+    }
     const wire = hexToBytes(pkt.wireHex);
     const { cid } = await dagStore.putMintWire(wire);
     mintCids.push(cid);
@@ -329,14 +364,14 @@ async function persistPackets(
   return { packets: outPackets, snapshotCid: snap.cid };
 }
 
-async function ensureInit(opts?: { genesisUrl?: string }): Promise<void> {
-  if (opts?.genesisUrl) genesisUrl = opts.genesisUrl;
+async function ensureInit(opts?: { genesisUrl?: string | null }): Promise<void> {
+  if (opts && "genesisUrl" in opts) genesisUrl = opts.genesisUrl || "";
   if (initialized) return;
   if (!initPromise) {
     initPromise = (async () => {
       await dagStore.init();
-      // First visit: load signed genesis.car to populate the initial live sky!
-      if (!dagStore.hasLoadedGenesis && dagStore.getActiveHeadCid() === null) {
+      // Optional genesis CAR bootstrap when `genesisUrl` is configured (empty = pristine 0-mint sky!)
+      if (genesisUrl && !dagStore.hasLoadedGenesis && dagStore.getActiveHeadCid() === null) {
         try {
           const res = await fetch(genesisUrl);
           if (res.ok) {
@@ -385,7 +420,9 @@ function buildInitPayload() {
 
 async function handleRpc(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
   await ensureInit(
-    typeof params["genesisUrl"] === "string" ? { genesisUrl: params["genesisUrl"] } : undefined,
+    "genesisUrl" in params
+      ? { genesisUrl: typeof params["genesisUrl"] === "string" ? params["genesisUrl"] : null }
+      : undefined,
   );
 
   switch (method) {
@@ -415,6 +452,9 @@ async function handleRpc(method: string, params: Record<string, unknown> = {}): 
 
     case "frame": {
       const baseSpecs = parseBaseSpecs(params["baseSpecs"]) ?? [];
+      if (baseSpecs.some((s) => s.label)) {
+        await dagStore.rememberBaseLabels(baseSpecs);
+      }
       const timeline = parseTimelineBall(params);
       const maxPortals =
         typeof params["maxPortals"] === "number" ? params["maxPortals"] : undefined;
@@ -594,6 +634,14 @@ async function handleRpc(method: string, params: Record<string, unknown> = {}): 
       return findLocalMinibrotAtViewport({ centerRe, centerIm, halfW }) ?? { found: false };
     }
 
+    case "allocate-named-base": {
+      const label = typeof params["label"] === "string" ? params["label"].trim() : "";
+      const occupiedStepKeys = Array.isArray(params["occupiedStepKeys"])
+        ? params["occupiedStepKeys"].filter((x): x is string => typeof x === "string")
+        : [];
+      return allocateNamedBaseMinibrot({ label, occupiedStepKeys });
+    }
+
     case "perturb-tile":
       return buildPerturbationTilePacket({
         centerRe:
@@ -636,11 +684,85 @@ async function handleRpc(method: string, params: Record<string, unknown> = {}): 
         pinToActiveWorkspace: true,
         note: typeof params["note"] === "string" ? params["note"] : "Imported CAR v1",
       });
+      if (params["baseLabels"] && typeof params["baseLabels"] === "object") {
+        await dagStore.mergeBaseLabels(params["baseLabels"] as Record<string, string>);
+      }
       const baseSpecs = parseBaseSpecs(params["baseSpecs"]) ?? [];
       const timeline = parseTimelineBall(params);
       const lazy = loadLazyBrowserFrame({ activeBases: baseSpecs, timeline });
       return {
         imported: res,
+        dag: dagStore.getSummary(),
+        frame: {
+          ...lazy.frame,
+          plan: lazy.plan,
+          portals: lazy.portals,
+          mints: lazy.mints,
+          containers: lazy.containers,
+          totalActiveMints: lazy.totalActiveMints,
+          activeOffset: lazy.activeOffset,
+          hasMoreActiveMints: lazy.hasMoreActiveMints,
+          totalWorkspaceMints: lazy.totalWorkspaceMints,
+          totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
+        },
+      };
+    }
+
+    case "dag-export-wires": {
+      const limitRaw = typeof params["limit"] === "number" ? params["limit"] : 64;
+      const limit = Math.max(1, Math.min(256, Math.trunc(limitRaw)));
+      const all = dagStore.collectReachableMints();
+      const recent = all.slice(Math.max(0, all.length - limit));
+      const wiresHex = recent.map((m) => {
+        let hex = "";
+        for (let i = 0; i < m.wire.length; i++) hex += m.wire[i]!.toString(16).padStart(2, "0");
+        return hex;
+      });
+      return { wiresHex, total: all.length, baseLabels: dagStore.getAllBaseLabels() };
+    }
+
+    case "import-wires": {
+      const rawList = Array.isArray(params["wiresHex"]) ? params["wiresHex"] : [];
+      const existing = new Set(dagStore.collectReachableMints().map((m) => m.cid));
+      const newlyMintedCids: string[] = [];
+      let rejectedMints = 0;
+      for (const item of rawList) {
+        if (typeof item !== "string") continue;
+        try {
+          const wire = hexToBytes(item);
+          const mint = deserializeMint(wire);
+          const v = verifyMintGroove(mint, { timeline: ROOT_TIMELINE });
+          if (!v.consistent) {
+            rejectedMints++;
+            continue;
+          }
+          const { cid } = await dagStore.putMintWire(wire);
+          if (!existing.has(cid)) {
+            existing.add(cid);
+            newlyMintedCids.push(cid);
+          }
+        } catch {
+          rejectedMints++;
+        }
+      }
+      if (params["baseLabels"] && typeof params["baseLabels"] === "object") {
+        await dagStore.mergeBaseLabels(params["baseLabels"] as Record<string, string>);
+      }
+      if (newlyMintedCids.length > 0) {
+        await dagStore.commitSnapshot({
+          mintCids: newlyMintedCids,
+          reason: "peer-witness",
+          note: typeof params["note"] === "string" ? params["note"] : "Imported swarm wires",
+        });
+      }
+      const baseSpecs = parseBaseSpecs(params["baseSpecs"]) ?? [];
+      const timeline = parseTimelineBall(params);
+      const lazy = loadLazyBrowserFrame({ activeBases: baseSpecs, timeline });
+      return {
+        imported: {
+          importedMints: newlyMintedCids.length,
+          rejectedMints,
+        },
         dag: dagStore.getSummary(),
         frame: {
           ...lazy.frame,
@@ -706,6 +828,27 @@ async function handleRpc(method: string, params: Record<string, unknown> = {}): 
     case "dag-workspace": {
       const name = typeof params["name"] === "string" ? params["name"] : "sky";
       await dagStore.switchWorkspace(name);
+      return buildInitPayload();
+    }
+
+    case "dag-reset": {
+      const reloadGenesis = Boolean(params["reloadGenesis"]);
+      await dagStore.resetAll({ keepGenesisFlag: !reloadGenesis });
+      if (reloadGenesis) {
+        try {
+          const res = await fetch(genesisUrl);
+          if (res.ok) {
+            const bytes = new Uint8Array(await res.arrayBuffer());
+            await dagStore.importCarV1(bytes, {
+              pinToActiveWorkspace: true,
+              note: "Æsahættr Genesis Sky CAR v1",
+            });
+            await dagStore.markGenesisLoaded();
+          }
+        } catch {
+          // stay empty if offline
+        }
+      }
       return buildInitPayload();
     }
 

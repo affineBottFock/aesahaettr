@@ -1276,6 +1276,41 @@ export async function resolveOmniBase(baseLabelRaw) {
     await setContainerStack([], false, { resetFlight: true });
     return state.baseSpecs;
   }
+
+  // 1. Check existing populated workspace containers across the ENTIRE sky (not just active frame!)
+  const existingContainer = (state.workspaceContainers || []).find((c) => {
+    const specs = c.baseSpecs || [];
+    if (specs.length === 0) return false;
+    if ((c.label || "").toLowerCase() === lower) return true;
+    const tip = specs[specs.length - 1];
+    return tip && (tip.label || "").toLowerCase() === lower;
+  });
+  if (existingContainer && Array.isArray(existingContainer.baseSpecs)) {
+    await setContainerStack([...existingContainer.baseSpecs], false, { resetFlight: true });
+    return state.baseSpecs;
+  }
+
+  // 2. Check existing active-frame mints & child portals by label
+  const existingPortal = (state.planPortals || []).find(
+    (p) =>
+      (p.fullLabel || "").toLowerCase() === lower ||
+      (p.step?.label || "").toLowerCase() === lower,
+  );
+  if (existingPortal && Array.isArray(existingPortal.childSpecs)) {
+    await setContainerStack([...existingPortal.childSpecs], false, { resetFlight: true });
+    return state.baseSpecs;
+  }
+  const existing = state.mints.find(
+    (m) =>
+      (m.containerLabel || "").toLowerCase() === lower ||
+      (m.baseSpecs || []).some((s) => (s.label || "").toLowerCase() === lower),
+  );
+  if (existing) {
+    await setContainerStack([...existing.baseSpecs], false, { resetFlight: true });
+    return state.baseSpecs;
+  }
+
+  // 3. Exact preset or landmark wake match (e.g. "p2", "p3-rabbit", "Basilica")
   const preset = state.presets.find(
     (p) => p.id.toLowerCase() === lower || p.label.toLowerCase().includes(lower),
   );
@@ -1286,30 +1321,62 @@ export async function resolveOmniBase(baseLabelRaw) {
     await setContainerStack(specs, false, { resetFlight: true });
     return state.baseSpecs;
   }
-  const existing = state.mints.find(
-    (m) => (m.containerLabel || "").toLowerCase() === lower ||
-      (m.baseSpecs || []).some((s) => (s.label || "").toLowerCase() === lower),
+  const wk = state.wakes.find(
+    (w) => w.id.toLowerCase() === lower || w.label.toLowerCase().includes(lower),
   );
-  if (existing) {
-    await setContainerStack([...existing.baseSpecs], false, { resetFlight: true });
-    return state.baseSpecs;
-  }
-  const wk = state.wakes.find((w) => w.id.toLowerCase() === lower || w.label.toLowerCase().includes(lower));
   if (wk) {
     const next = [...state.baseSpecs, { B0: wk.B0, B1: wk.B1, label, localCenter: wk.center }];
     await setContainerStack(next, false, { resetFlight: true });
     return state.baseSpecs;
   }
+
+  // 4. Brand-new custom label: collect all child (B0:B1) steps ALREADY occupied under current base
+  //    so a new namespace (e.g. "Hiragana" vs "Mandarin") never silently collides with or renames
+  //    an already-populated minibrot!
+  const activeDepth = state.baseSpecs.length;
+  const activePrefix = state.baseSpecs.map((s) => `${s.B0}:${s.B1}`).join("/");
+  const occupiedStepKeys = new Set();
+  for (const c of state.workspaceContainers || []) {
+    const specs = c.baseSpecs || [];
+    if (specs.length <= activeDepth || (c.count || 0) <= 0) continue;
+    const pref = specs.slice(0, activeDepth).map((s) => `${s.B0}:${s.B1}`).join("/");
+    if (pref === activePrefix) {
+      const child = specs[activeDepth];
+      if (child) occupiedStepKeys.add(`${child.B0}:${child.B1}`);
+    }
+  }
+  for (const p of state.planPortals || []) {
+    if (p.step && (p.descendantCount || 0) > 0) {
+      occupiedStepKeys.add(`${p.step.B0}:${p.step.B1}`);
+    }
+  }
+
+  // Prefer the crosshair's local minibrot ONLY if it is currently unoccupied!
   const cTarget = crosshairComplexInActiveFrame();
   let hit = null;
   try {
     hit = await backend.localMinibrot({ centerRe: cTarget.re, centerIm: cTarget.im, halfW: 0.18 });
   } catch {}
-  if (hit && hit.found) {
+  if (hit && hit.found && !occupiedStepKeys.has(`${hit.B0}:${hit.B1}`)) {
     const next = [...state.baseSpecs, { B0: hit.B0, B1: hit.B1, label, localCenter: hit.center }];
     await setContainerStack(next, false, { resetFlight: true });
     return state.baseSpecs;
   }
+
+  // Crosshair minibrot is already occupied (or not found) -> deterministically allocate a fresh
+  // unoccupied primitive minibrot seeded by `label`!
+  try {
+    const fresh = await backend.allocateNamedBase({
+      label,
+      occupiedStepKeys: Array.from(occupiedStepKeys),
+    });
+    if (fresh && fresh.found) {
+      const next = [...state.baseSpecs, { B0: fresh.B0, B1: fresh.B1, label, localCenter: fresh.center }];
+      await setContainerStack(next, false, { resetFlight: true });
+      return state.baseSpecs;
+    }
+  } catch {}
+
   const p2 = state.presets.find((p) => p.id === "p2");
   if (p2 && p2.baseSpecs[0]) {
     const next = [...state.baseSpecs, { ...p2.baseSpecs[0], label }];
@@ -1365,11 +1432,13 @@ export async function handleMint(overrideText = null, overrideProfile = null) {
         pStart,
         searchCellBits,
       });
-      for (const m of data.mints) state.mints.unshift(m);
-      state.totalActiveMints = Math.max(state.totalActiveMints + data.mints.length, state.mints.length);
+      const activeKey = baseSpecsKey(state.baseSpecs);
+      const activeAdded = data.mints.filter((m) => baseSpecsKey(m.baseSpecs || []) === activeKey);
+      for (const m of activeAdded) state.mints.unshift(m);
+      state.totalActiveMints = Math.max(state.totalActiveMints + activeAdded.length, state.mints.length);
       state.totalWorkspaceMints = Math.max(state.totalWorkspaceMints + data.mints.length, state.mints.length);
       if (data.dag) state.dagSummary = data.dag;
-      const last = data.mints[data.mints.length - 1];
+      const last = activeAdded[activeAdded.length - 1] || data.mints[data.mints.length - 1];
       if (last) {
         document.getElementById("mintPStart").value = (BigInt(last.p) + 1n).toString();
         state.selectedMintId = last.id;
@@ -1378,6 +1447,31 @@ export async function handleMint(overrideText = null, overrideProfile = null) {
           centerCameraOnMint(last, false);
         }
       }
+      // Refresh active frame portals & Populated Bases dropdown so nested child containers & custom labels appear immediately
+      try {
+        const refreshed = await backend.frame({
+          baseSpecs: state.baseSpecs,
+          timelineModulus: state.lensModulus.toString(),
+          timelineResidue: state.lensResidue.toString(),
+          maxActiveMints: state.framePageSize,
+        });
+        if (refreshed) {
+          if (Array.isArray(refreshed.enrichedSpecs) && refreshed.enrichedSpecs.length === state.baseSpecs.length) {
+            state.baseSpecs = refreshed.enrichedSpecs;
+            renderBreadcrumbs();
+          }
+          if (refreshed.plan) state.projectionPlan = refreshed.plan;
+          if (Array.isArray(refreshed.portals)) state.planPortals = refreshed.portals;
+          if (Array.isArray(refreshed.containers)) state.workspaceContainers = refreshed.containers;
+          if (typeof refreshed.totalWorkspaceMints === "number") {
+            state.totalWorkspaceMints = refreshed.totalWorkspaceMints;
+          }
+          if (typeof refreshed.totalWorkspaceWireBytes === "number") {
+            state.totalWorkspaceWireBytes = refreshed.totalWorkspaceWireBytes;
+          }
+        }
+      } catch {}
+      renderPopulatedBasesAndResources();
       renderMintList();
       renderInspector();
       if (state.viewMode === "2d") fitViewportToMints(data.mints);
@@ -1387,6 +1481,14 @@ export async function handleMint(overrideText = null, overrideProfile = null) {
       const shortProf = profileId.replace(/^aesa-cut-v1-/, "");
       showToast(
         `Cut [${shortProf}] → ${data.mints.length} molecule${data.mints.length === 1 ? "" : "s"} |p, a⟩${nestNote} on ${formatLensLabel()}`,
+      );
+      window.dispatchEvent(
+        new CustomEvent("aesa:local-mint", {
+          detail: {
+            count: data.mints.length,
+            wiresHex: data.mints.map((x) => x.wireHex).filter(Boolean),
+          },
+        }),
       );
       return;
     }
@@ -1420,6 +1522,11 @@ export async function handleMint(overrideText = null, overrideProfile = null) {
       centerCameraOnMint(data, false);
     }
     showToast(`Minted ${data.label} @ p=${data.p} (${data.wireBytes}B v4, rel ${data.relativeWireBytes}B)`);
+    window.dispatchEvent(
+      new CustomEvent("aesa:local-mint", {
+        detail: { count: 1, wiresHex: data.wireHex ? [data.wireHex] : [] },
+      }),
+    );
   } catch (e) {
     errEl.textContent = String(e);
   } finally {
@@ -1498,6 +1605,11 @@ export async function handleFileIngest(file) {
       centerCameraOnMint(data, false);
     }
     showToast(`Ingested ${data.label} → 36B CID leaf @ p=${data.p} (${data.wireBytes}B v4)`);
+    window.dispatchEvent(
+      new CustomEvent("aesa:local-mint", {
+        detail: { count: 1, wiresHex: data.wireHex ? [data.wireHex] : [] },
+      }),
+    );
   } catch (e) {
     if (errEl) errEl.textContent = String(e);
     showToast(`File ingest error: ${String(e)}`, 4000);

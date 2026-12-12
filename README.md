@@ -14,7 +14,7 @@ Every record is a self-verifying **spacetime molecule** $|p, a\rangle$ pairing:
 
 Everything else — 2D/3D geometry, $\mathrm{SL}(2,\mathbb{C})$ Lorentz sky-dome flight (`#camSphere`), Layer-1 IPLD Witness DAG persistence, post-quantum signatures (`ML-DSA`, `SLH-DSA`), multimedia chunk indirection, and local witness sync — lives strictly *outside* `core/`.
 
-This `v0.3c` (`mvp-0` / `core/` v0.4 frozen) release ships a **zero-server browser-native `#camSphere` universe in a static page (`aesahaettr.com` / `site/`)** — running the exact frozen Layer-0 `core/` v0.4 + `numerics/` + `CutProfile` v1 + IndexedDB IPLD Witness DAG + CAR v1 codec inside a Web Worker (`site/aesa-worker.js`, `0` `node:*` imports) alongside the **zero-import Bend 2 WebAssembly verifier (`aesa-verifier.wasm`, 32 KiB Brotli)**, seeded from a signed `genesis.car` with `#m=<wireHex>` shareable star permalinks — plus **rigorous interval-arithmetic Krawczyk certification**, a **disposable cross-profile & spectral broker layer**, **standard IPLD CAR v1 archives + Kubo/IPFS gateway bridge**, a **live libp2p mesh (`TCP` + `Noise` + `Yamux` + `GossipSub` + `mDNS` + `/aesa/v1/car-sync/1.0.0`)**, and a **multi-tenant Blind Witness Relay (`relay/`, HTTP 402 `L402`/`XMR402`, strict `AENC` blind mode, encrypted folder sync via `aesa watch`)**. See [viewer scope](./docs/06-viewer-status.md) and Status below.
+This `v0.3d` (`mvp-0` / `core/` v0.4 frozen) release ships a **zero-server browser-native `#camSphere` universe in a static page (`aesahaettr.com` / `site/`)** with a **$0 serverless browser-to-browser P2P swarm (`site/aesa-swarm.js`: WebRTC DataChannels + public Nostr NIP-78 signaling & chunked wire dead-drops + same-origin `BroadcastChannel`)** — running the exact frozen Layer-0 `core/` v0.4 + `numerics/` + `CutProfile` v1 + IndexedDB IPLD Witness DAG + CAR v1 codec inside a Web Worker (`site/aesa-worker.js`, `0` `node:*` imports) alongside the **zero-import Bend 2 WebAssembly verifier (`aesa-verifier.wasm`, 32 KiB Brotli)**, seeded from a signed `genesis.car` with `#m=<wireHex>` shareable star permalinks and clickable 2D/3D named-base portals — plus **rigorous interval-arithmetic Krawczyk certification**, a **disposable cross-profile & spectral broker layer**, **standard IPLD CAR v1 archives + Kubo/IPFS gateway bridge**, a **live libp2p mesh (`TCP` + `Noise` + `Yamux` + `GossipSub` + `mDNS` + `/aesa/v1/car-sync/1.0.0`)**, and a **multi-tenant Blind Witness Relay (`relay/`, HTTP 402 `L402`/`XMR402`, strict `AENC` blind mode, encrypted folder sync via `aesa watch`)**. See [viewer scope](./docs/06-viewer-status.md) and Status below.
 
 ---
 
@@ -134,7 +134,7 @@ rm -rf /tmp/aesa
 ```
 
 ---
-![Hopf S³ GodMode constellation](static/hopf_god_crop.jpg)
+![Serverless WebRTC + Nostr P2P swarm syncing live across browsers](static/swarm.jpg)
 
 ## Documentation & Paper
 
@@ -149,7 +149,7 @@ rm -rf /tmp/aesa
 | [`docs/06-viewer-status.md`](./docs/06-viewer-status.md) | Interactive viewer scope: lazy frames, lineage portals, browser WASM verifier, and `#userLand` non-goals |
 | [`identity/`](./identity/) | Public keys, fingerprints, and detached authorship signatures (`node mvp-0/scripts/seal-identity.mjs --verify`) |
 | [`PAPER.md`](./PAPER.md) | Formal technical paper: combinatorial spacetime, profinite timelines, Lorentz navigation, and consensus-free mutual witnessing |
-| [`site/`](./site/) | Zero-server `aesahaettr.com` static `#camSphere` universe (`aesa-worker.js` + `genesis.car` + IndexedDB DAG + `verify.html` zero-import WASM verifier) |
+| [`site/`](./site/) | Zero-server `aesahaettr.com` static `#camSphere` universe (`aesa-worker.js` + `aesa-swarm.js` WebRTC/Nostr P2P + `genesis.car` + IndexedDB DAG + `verify.html` zero-import WASM verifier) |
 
 Authoritative frozen core specification: [`mvp-0/spec/laws.md`](./mvp-0/spec/laws.md), [`mvp-0/spec/conventions.md`](./mvp-0/spec/conventions.md), [`mvp-0/spec/glossary.md`](./mvp-0/spec/glossary.md).
 

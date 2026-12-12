@@ -15,7 +15,7 @@
 const cfg = (typeof window !== "undefined" && window.__AESA_CONFIG__) || {};
 export const isBrowserWorkerMode = cfg.mode === "worker";
 export const wasmAssetUrl = cfg.wasmUrl || "/wasm/aesa-verifier.wasm";
-export const genesisCarUrl = cfg.genesisUrl || "./genesis.car";
+export const genesisCarUrl = cfg.genesisUrl !== undefined ? cfg.genesisUrl : "./genesis.car";
 
 let workerInstance = null;
 let rpcSeq = 0;
@@ -190,6 +190,17 @@ export const backend = {
     });
   },
 
+  async allocateNamedBase(body) {
+    if (isBrowserWorkerMode) {
+      return workerCall("allocate-named-base", body);
+    }
+    return httpJson("/api/allocate-named-base", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  },
+
   async perturbTile(body) {
     if (isBrowserWorkerMode) {
       return workerCall("perturb-tile", body);
@@ -225,11 +236,25 @@ export const backend = {
     return { workspace: bundle.workspace || "default", jsonBundle: bundle };
   },
 
+  async dagExportWires(limit = 64) {
+    if (isBrowserWorkerMode) {
+      return workerCall("dag-export-wires", { limit });
+    }
+    return { wiresHex: [], total: 0 };
+  },
+
   async dagImportCar(bytes, extra = {}) {
     if (isBrowserWorkerMode) {
       return workerCall("dag-import-car", { bytes, ...extra });
     }
     throw new Error("Drop .car import directly into browser mode or use `aesa import-car` on Node CLI.");
+  },
+
+  async importWires(wiresHex, extra = {}) {
+    if (isBrowserWorkerMode) {
+      return workerCall("import-wires", { wiresHex, ...extra });
+    }
+    return { imported: { importedMints: 0, rejectedMints: 0 } };
   },
 
   async importWire(wireHex) {
@@ -248,6 +273,13 @@ export const backend = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name }),
     });
+  },
+
+  async dagReset(reloadGenesis = false) {
+    if (isBrowserWorkerMode) {
+      return workerCall("dag-reset", { reloadGenesis });
+    }
+    throw new Error("Local sky reset is available in browser IndexedDB mode; on Node switch workspaces.");
   },
 
   async dagSyncPull(body) {

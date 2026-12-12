@@ -1,6 +1,7 @@
 // Æsahættr Viewer Entry Point: Event Listeners, Pointer/Wheel/Keyboard Ergonomics & Bootstrap
 
 import { backend } from "./backend.js";
+import { initSwarmControls, notifySwarmLocalMint } from "./swarm-ui.js";
 import {
   defaultCamQuat,
   qFromAxisAngle,
@@ -268,7 +269,7 @@ dom.stage.addEventListener("click", (e) => {
     return;
   }
 
-  if (state.viewMode !== "2d" && state.viewMode !== "hopf") {
+  if (state.viewMode !== "hopf") {
     for (const vp of state.visiblePortals) {
       if (Math.hypot(vp.sx - sx, vp.sy - sy) <= vp.rPx) {
         setContainerStack(vp.portal.childSpecs, false, { resetFlight: true });
@@ -588,6 +589,46 @@ document.getElementById("refreshDagBtn").addEventListener("click", async () => {
     showToast(`DAG refresh error: ${err.message || err}`);
   }
 });
+const resetLocalSkyBtn = document.getElementById("resetLocalSkyBtn");
+if (resetLocalSkyBtn) {
+  resetLocalSkyBtn.addEventListener("click", async () => {
+    if (!backend.isWorker) {
+      showToast("Reset Local Sky is for browser IndexedDB mode; use '+ New' workspace on Node.");
+      return;
+    }
+    const ok = window.confirm(
+      "Wipe all local IndexedDB mints, snapshots, and custom base labels in this browser?\n\n(Export a .car backup first if you want to keep anything!)",
+    );
+    if (!ok) return;
+    try {
+      const data = await backend.dagReset(false);
+      state.mints = data.mints || [];
+      state.groove = data.groove || state.groove;
+      state.dagSummary = data.dag || null;
+      state.projectionPlan = data.plan || null;
+      state.planPortals = data.portals || [];
+      state.workspaceContainers = data.containers || [];
+      state.totalActiveMints = data.totalActiveMints ?? 0;
+      state.activeOffset = 0;
+      state.hasMoreActiveMints = false;
+      state.totalWorkspaceMints = data.totalWorkspaceMints ?? 0;
+      state.totalWorkspaceWireBytes = data.totalWorkspaceWireBytes ?? 0;
+      state.selectedMintId = null;
+      const pInput = document.getElementById("mintPStart");
+      if (pInput) pInput.value = "1009";
+      await setContainerStack([], "force", { resetFlight: true, skipVisitEmit: true });
+      renderDagPanel();
+      renderPopulatedBasesAndResources();
+      renderGroovePanel();
+      renderMintList();
+      renderInspector();
+      drawOverlay();
+      showToast("Local IndexedDB sky wiped clean ✓ (0 mints)");
+    } catch (err) {
+      showToast(`Reset error: ${err.message || err}`);
+    }
+  });
+}
 
 document.getElementById("mintMode").addEventListener("change", () => {
   const isCenter = document.getElementById("mintMode").value === "center";
@@ -963,6 +1004,10 @@ async function init() {
   renderMintList();
   renderInspector();
   renderPopulatedBasesAndResources();
+  initSwarmControls();
+  window.addEventListener("aesa:local-mint", (ev) => {
+    notifySwarmLocalMint(ev?.detail?.wiresHex);
+  });
   if (state.selectedMintId) {
     ensureSelectedMintRays(state.selectedMintId);
   }

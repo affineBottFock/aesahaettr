@@ -4,6 +4,7 @@ import { qRot } from "./lorentz.js";
 import { backend } from "./backend.js";
 import {
   dom,
+  getActiveChildPortals,
   getMintDrawCoord,
   getMintDrawRays,
   isLocalRebaseMode,
@@ -385,6 +386,7 @@ export function draw2DOverlay() {
   const w = dom.stage.clientWidth;
   const h = dom.stage.clientHeight;
   oCtx.clearRect(0, 0, w, h);
+  state.visiblePortals = [];
   const blackSky = state.blackSky;
 
   if (!blackSky) {
@@ -463,6 +465,48 @@ export function draw2DOverlay() {
   const showLabels = document.getElementById("chkLabels").checked;
   const declutter = document.getElementById("chkDeclutterLabels")?.checked ?? true;
   const labelPlacer = createLabelPlacer();
+
+  // Child container portals in 2D plane (clickable halos matching #camSphere!)
+  const portals = getActiveChildPortals();
+  for (const pt of portals) {
+    if (blackSky && !pt.populated) continue;
+    if (!pt.localCenter) continue;
+    const [px, py] = worldToScreen(pt.localCenter.re, pt.localCenter.im);
+    if (px < -40 || px > w + 40 || py < -40 || py > h + 40) continue;
+
+    const rPx = pt.populated ? 10 : 6;
+    state.visiblePortals.push({ portal: pt, sx: px, sy: py, rPx: Math.max(14, rPx + 5) });
+
+    oCtx.save();
+    oCtx.beginPath();
+    oCtx.arc(px, py, rPx, 0, Math.PI * 2);
+    oCtx.strokeStyle = pt.populated ? "rgba(167, 139, 250, 0.92)" : "rgba(167, 139, 250, 0.42)";
+    oCtx.lineWidth = pt.populated ? 2.0 : 1.2;
+    if (!pt.populated) oCtx.setLineDash([4, 3]);
+    oCtx.stroke();
+
+    if (pt.populated) {
+      oCtx.fillStyle = "rgba(167, 139, 250, 0.16)";
+      oCtx.fill();
+      oCtx.font = "600 10px ui-monospace, monospace";
+      oCtx.fillStyle = "#e6ddff";
+      oCtx.textAlign = "center";
+      oCtx.textBaseline = "middle";
+      oCtx.fillText(String(pt.mintCount), px, py);
+      oCtx.textAlign = "start";
+      oCtx.textBaseline = "alphabetic";
+    }
+    if (showLabels) {
+      const font = pt.populated ? "600 11px ui-monospace, monospace" : "10px ui-monospace, monospace";
+      const tag = pt.populated ? `${pt.fullLabel} [${pt.mintCount}]` : pt.fullLabel;
+      if (!declutter || labelPlacer.tryPlace(px + rPx + 6, py + 3, tag, font, pt.populated)) {
+        oCtx.font = font;
+        oCtx.fillStyle = pt.populated ? "#d8c4ff" : "rgba(167, 139, 250, 0.65)";
+        oCtx.fillText(tag, px + rPx + 6, py + 3);
+      }
+    }
+    oCtx.restore();
+  }
 
   if (document.getElementById("chkWorldline").checked) {
     const passing = state.mints
