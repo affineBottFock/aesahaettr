@@ -8,8 +8,8 @@
  * Two complementary $0 mechanisms:
  *   1. **Public Nostr Relays (NIP-01):**
  *      - Kind `29333` (ephemeral): WebRTC SDP offer/answer/ICE signaling & live peer presence
- *        scoped by room tag `["t", "aesa-sky-v1:<room>"]`.
- *      - Kind `30078` (NIP-78 parameterized replaceable app data, `["d", "aesa-v1:<room>:<headCid>"]`
+ *        scoped by room tag `["t", "aesa-sky-v2:<room>"]`.
+ *      - Kind `30078` (NIP-78 parameterized replaceable app data, `["d", "aesa-v2:<room>:<headCid>"]`
  *        or compact `0x84` / raw v4 wire dead-drops): async persistence across offline gaps so new
  *        visitors receive recent verified molecules even when zero other tabs are currently open.
  *   2. **WebRTC DataChannels (`aesa-car-v1`):**
@@ -55,7 +55,7 @@ export function normalizeSwarmRoom(raw: string | undefined | null): string {
 }
 
 export function roomTopicTag(room: string): string {
-  return `aesa-sky-v1:${normalizeSwarmRoom(room)}`;
+  return `aesa-sky-v2:${normalizeSwarmRoom(room)}`;
 }
 
 /**

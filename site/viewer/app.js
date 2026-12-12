@@ -37,12 +37,15 @@ import {
   attemptLineageAscent,
   attemptLineageDescent,
   centerCameraOnMint,
+  copyRecomposedBaseDocument,
+  downloadRecomposedBaseDocument,
   drawOverlay,
   ensureSelectedMintRays,
   findCrosshairTarget,
   fitViewportToMints,
   flyHyperbolic,
   flyToMintSmooth,
+  handleBatchFileDrop,
   handleFileIngest,
   handleFindLocalMinibrot,
   handleHashFileToPointer,
@@ -54,7 +57,9 @@ import {
   handleUrlIngest,
   handleWasmVerifyFrame,
   handleWasmVerifySelected,
+  isBaseDocumentOverlayOpen,
   keepLockedTargetCentered,
+  navigateBackBaseDocument,
   refreshGroove,
   renderBreadcrumbs,
   renderDagPanel,
@@ -69,6 +74,8 @@ import {
   setViewMode,
   stepFramePage,
   switchWorkspace,
+  toggleBaseDocumentOverlay,
+  toggleBaseDocumentRawMode,
   toggleBlackSky,
   toggleDrawer,
   toggleMinimalMode,
@@ -139,7 +146,12 @@ document.getElementById("chkTelemetry").addEventListener("change", (e) => {
 // ---------------------------------------------------------------------------
 
 dom.stage.addEventListener("mousedown", (e) => {
-  if (e.target.closest(".omni-bar") || e.target.closest(".hud-top") || e.target.closest(".minimap-box")) return;
+  if (
+    e.target.closest(".omni-bar") ||
+    e.target.closest(".hud-top") ||
+    e.target.closest(".minimap-box") ||
+    e.target.closest(".doc-overlay")
+  ) return;
   dom.stage.focus();
   state.dragging = true;
   state.dragStartX = e.clientX;
@@ -163,7 +175,13 @@ window.addEventListener("mousemove", (e) => {
 
   if (!state.dragging) {
     // Hover-to-reveal decluttered mint labels without clicking
-    if (inStage && !e.target.closest(".omni-bar") && !e.target.closest(".hud-top") && !e.target.closest(".minimap-box")) {
+    if (
+      inStage &&
+      !e.target.closest(".omni-bar") &&
+      !e.target.closest(".hud-top") &&
+      !e.target.closest(".minimap-box") &&
+      !e.target.closest(".doc-overlay")
+    ) {
       const hit = hitTestMint(e.clientX - rect.left, e.clientY - rect.top, 14);
       const nextId = hit ? hit.id : null;
       if (nextId !== state.hoveredMintId) {
@@ -220,7 +238,11 @@ window.addEventListener("mouseup", () => {
 
 // Wheel zoom (proportional to deltaY so trackpads & mice both feel smooth!)
 dom.stage.addEventListener("wheel", (e) => {
-  if (e.target.closest(".omni-bar") || e.target.closest(".minimap-box")) return;
+  if (
+    e.target.closest(".omni-bar") ||
+    e.target.closest(".minimap-box") ||
+    e.target.closest(".doc-overlay")
+  ) return;
   e.preventDefault();
   if (state.viewMode === "sky") {
     // Normalize pixel vs line wheel deltas for buttery smooth trackpad & mouse-wheel flight
@@ -394,6 +416,12 @@ window.addEventListener("keydown", (e) => {
   if (heroVisible) return;
 
   const noMod = !e.ctrlKey && !e.altKey && !e.metaKey;
+  if (noMod && e.key === "Escape" && isBaseDocumentOverlayOpen()) {
+    e.preventDefault();
+    toggleBaseDocumentOverlay(false);
+    return;
+  }
+  if (noMod && (e.key === "d" || e.key === "D")) { e.preventDefault(); toggleBaseDocumentOverlay(); return; }
   if (noMod && (e.key === "b" || e.key === "B")) { e.preventDefault(); toggleBlackSky(); return; }
   if (noMod && (e.key === "m" || e.key === "M")) { e.preventDefault(); toggleMinimalMode(); return; }
   if (noMod && (e.key === "w" || e.key === "W")) { e.preventDefault(); toggleWorldlines(); return; }
@@ -500,6 +528,33 @@ document.getElementById("focusContainerBtn").addEventListener("click", () => {
 });
 document.getElementById("stepOutBtn").addEventListener("click", attemptLineageAscent);
 document.getElementById("hudAscendBtn").addEventListener("click", attemptLineageAscent);
+const hudDocBtn = document.getElementById("hudDocBtn");
+if (hudDocBtn) hudDocBtn.addEventListener("click", () => toggleBaseDocumentOverlay());
+const docCloseBtn = document.getElementById("docCloseBtn");
+if (docCloseBtn) docCloseBtn.addEventListener("click", () => toggleBaseDocumentOverlay(false));
+const docRawToggleBtn = document.getElementById("docRawToggleBtn");
+if (docRawToggleBtn) docRawToggleBtn.addEventListener("click", () => toggleBaseDocumentRawMode());
+const docCopyBtn = document.getElementById("docCopyBtn");
+if (docCopyBtn) docCopyBtn.addEventListener("click", () => copyRecomposedBaseDocument());
+const docDownloadBtn = document.getElementById("docDownloadBtn");
+if (docDownloadBtn) docDownloadBtn.addEventListener("click", () => downloadRecomposedBaseDocument());
+const docOverlayEl = document.getElementById("docOverlay");
+if (docOverlayEl) {
+  docOverlayEl.addEventListener("click", (e) => {
+    if (e.target === docOverlayEl) toggleBaseDocumentOverlay(false);
+  });
+  // Capture wheel scroll strictly inside the Reader overlay so the 3D/2D canvas behind never zooms/flies!
+  docOverlayEl.addEventListener("wheel", (e) => {
+    e.stopPropagation();
+    if (!e.target.closest(".doc-sheet")) {
+      e.preventDefault();
+    }
+  }, { passive: false });
+}
+const docBackBtn = document.getElementById("docBackBtn");
+if (docBackBtn) {
+  docBackBtn.addEventListener("click", () => navigateBackBaseDocument());
+}
 document.getElementById("findLocalBtn").addEventListener("click", handleFindLocalMinibrot);
 document.getElementById("enterLocalBtn").addEventListener("click", () => {
   if (!state.localHit || !state.localHit.found) return;
@@ -684,9 +739,8 @@ if (mediaDropzone && mediaFileInput) {
 if (mediaFileInput) {
   mediaFileInput.addEventListener("change", async () => {
     const files = Array.from(mediaFileInput.files || []);
-    for (const f of files) {
-      await handleFileIngest(f);
-    }
+    const entries = files.map((f) => ({ file: f, folderName: "" }));
+    await handleBatchFileDrop(entries, { pointerOnly: false });
     mediaFileInput.value = "";
   });
 }
@@ -699,6 +753,54 @@ if (hashFilePointerBtn && hashFilePointerInput) {
     }
     hashFilePointerInput.value = "";
   });
+}
+
+/** Recursively extract files (preserving top-level dropped folder name) from DataTransfer items. */
+async function collectDroppedFiles(dataTransfer) {
+  const items = Array.from(dataTransfer?.items || []);
+  const hasEntryApi = items.length > 0 && typeof items[0]?.webkitGetAsEntry === "function";
+  if (!hasEntryApi) {
+    return Array.from(dataTransfer?.files || []).map((file) => ({ file, folderName: "" }));
+  }
+
+  const out = [];
+  const MAX_FILES = 64;
+
+  const readEntry = async (entry, topFolder) => {
+    if (!entry || out.length >= MAX_FILES) return;
+    if (entry.name && entry.name.startsWith(".")) return;
+    if (entry.isFile) {
+      const file = await new Promise((resolve) => entry.file(resolve, () => resolve(null)));
+      if (file) out.push({ file, folderName: topFolder });
+      return;
+    }
+    if (entry.isDirectory) {
+      const folderLabel = topFolder || entry.name || "";
+      const reader = entry.createReader();
+      // readEntries() may return batches of 100 entries until empty
+      while (out.length < MAX_FILES) {
+        const batch = await new Promise((resolve) => reader.readEntries(resolve, () => resolve([])));
+        if (!batch || batch.length === 0) break;
+        for (const child of batch) {
+          await readEntry(child, folderLabel);
+          if (out.length >= MAX_FILES) break;
+        }
+      }
+    }
+  };
+
+  for (const item of items) {
+    if (item.kind !== "file") continue;
+    const entry = item.webkitGetAsEntry();
+    if (entry) {
+      await readEntry(entry, "");
+    } else {
+      const file = item.getAsFile();
+      if (file) out.push({ file, folderName: "" });
+    }
+    if (out.length >= MAX_FILES) break;
+  }
+  return out;
 }
 
 function wireDropTarget(el) {
@@ -714,10 +816,8 @@ function wireDropTarget(el) {
     e.preventDefault();
     el.classList.remove("drag-over");
     const pointerOnly = Boolean(e.shiftKey);
-    const files = Array.from(e.dataTransfer?.files || []);
-    for (const f of files) {
-      await handleFileIngest(f, { pointerOnly });
-    }
+    const entries = await collectDroppedFiles(e.dataTransfer);
+    await handleBatchFileDrop(entries, { pointerOnly });
   });
 }
 wireDropTarget(mediaDropzone);

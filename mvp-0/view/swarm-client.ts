@@ -8,7 +8,7 @@
  * Architecture ($0/mo hosting, zero server owned by Æsahættr):
  *   1. Connects to a set of free public Nostr relays (`wss://relay.damus.io`, `wss://nos.lol`, …)
  *      using an ephemeral secp256k1/BIP-340 keypair generated in pure TS (`view/nostr-sign.ts`).
- *   2. Subscribes to the chosen room tag (`aesa-sky-v1:<room>`):
+ *   2. Subscribes to the chosen room tag (`aesa-sky-v2:<room>`):
  *      - **Live WebRTC mesh (kind `29333`):** Exchanges non-trickle SDP offers/answers (complete
  *        ICE gathered before sending so signaling takes a single Nostr event per direction!) and
  *        opens a direct `RTCPeerConnection` DataChannel (`aesa-car-v1`) between browser tabs.
@@ -430,7 +430,7 @@ export class AesaBrowserSwarm {
       if (cur.length > 0) chunks.push(cur);
 
       const topic = roomTopicTag(this.room);
-      const baseTag = `aesa-v1:${this.room}:${local.headCid ? local.headCid.slice(-16) : Date.now().toString(36)}`;
+      const baseTag = `aesa-v2:${this.room}:${local.headCid ? local.headCid.slice(-16) : Date.now().toString(36)}`;
       let maxSent = 0;
       for (let ci = 0; ci < chunks.length; ci++) {
         const chunkPayload: SwarmDeadDropPayload = {
@@ -509,7 +509,7 @@ export class AesaBrowserSwarm {
     if (!payload) return 0;
 
     const topic = roomTopicTag(this.room);
-    const dTag = `aesa-v1:${this.room}:${local.headCid ? local.headCid.slice(-16) : Date.now().toString(36)}`;
+    const dTag = `aesa-v2:${this.room}:${local.headCid ? local.headCid.slice(-16) : Date.now().toString(36)}`;
     const ev = createSignedNostrEvent(
       {
         kind: NOSTR_KIND_DEADDROP,

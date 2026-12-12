@@ -19,6 +19,7 @@ const AR_URI_RE = /(ar:\/\/[a-zA-Z0-9_-]{32,})/i;
 const CIDV1_RE = /\b(baf[a-z2-7]{50,})\b/;
 const CIDV0_RE = /\b(Qm[1-9A-HJ-NP-Za-km-z]{44})\b/;
 const HTTP_URL_RE = /(https?:\/\/[^\s"'<>]+)/i;
+const WIKILINK_RE = /\[\[([^\[\]\n]+?)\]\]/g;
 
 /** Sanitize a URL so only safe, non-script protocols can ever be attached to an anchor href. */
 export function sanitizeOpenHref(raw) {
@@ -171,6 +172,25 @@ export function detectPointersInText(rawText) {
     });
   }
 
+  // 6. Obsidian / Markdown [[wikilinks]] (navigable directly into matching named bases!)
+  WIKILINK_RE.lastIndex = 0;
+  let wm;
+  while ((wm = WIKILINK_RE.exec(text)) !== null) {
+    const inner = wm[1].trim();
+    if (!inner) continue;
+    const [targetPart, aliasPart] = inner.split("|");
+    const targetRaw = (targetPart || "").split("#")[0].trim().replace(/\.md$/i, "");
+    if (!targetRaw) continue;
+    const display = (aliasPart || targetRaw).trim();
+    add({
+      kind: "wikilink",
+      value: `[[${inner}]]`,
+      displayLabel: display.length > 44 ? `${display.slice(0, 36)}…` : display,
+      wikilinkTarget: targetRaw,
+      badge: "WIKILINK",
+    });
+  }
+
   return results;
 }
 
@@ -246,6 +266,417 @@ export function formatLocalFilePointer(filename, sha256Hex, byteLength) {
     return `sha256:${hex} ${cleanName} (${byteLength}B)`;
   }
   return `sha256:${hex} ${cleanName}`;
+}
+
+/** Detect whether a dropped filename is a Markdown / Obsidian note (`*.md`, `*.markdown`). */
+export function isMarkdownFilename(filename) {
+  const lower = String(filename || "").trim().toLowerCase();
+  return lower.endsWith(".md") || lower.endsWith(".markdown");
+}
+
+/** Detect whether a dropped filename is a JSON artifact manifest (`*.json`). */
+export function isJsonManifestFilename(filename) {
+  const lower = String(filename || "").trim().toLowerCase();
+  return lower.endsWith(".json");
+}
+
+/**
+ * Lossless Markdown / Obsidian line splitter for Base Recomposition:
+ * Keeps every non-empty line intact (preserving headings, fences, prose, bullets, pointers, and
+ * `[[wikilinks]]` without truncation) so replaying the base's molecules by ascending prime `p`
+ * reconstructs the original readable document verbatim in the Reader overlay!
+ */
+export function parseMarkdownNote(rawText, filename = "note.md", maxStars = 256) {
+  const normalized = String(rawText || "").replace(/\r\n?/g, "\n");
+  const baseFromFile = String(filename || "note.md")
+    .split(/[/\\]/)
+    .pop()
+    .replace(/\.(md|markdown)$/i, "")
+    .trim();
+
+  // Extract optional frontmatter title (while keeping body intact)
+  let body = normalized;
+  let frontmatterTitle = "";
+  const fmMatch = normalized.match(/^---\n([\s\S]*?)\n---\n?/);
+  if (fmMatch) {
+    body = normalized.slice(fmMatch[0].length);
+    const titleLine = fmMatch[1].match(/^\s*title\s*:\s*["']?([^"'\n]+?)["']?\s*$/m);
+    if (titleLine && titleLine[1]) frontmatterTitle = titleLine[1].trim();
+  }
+
+  const stars = [];
+  let firstH1 = "";
+  const wikilinks = [];
+  const seenLinks = new Set();
+  let inCodeFence = false;
+
+  for (const rawLine of body.split("\n")) {
+    const trimmedEnd = rawLine.replace(/\s+$/, "");
+    const trimmed = trimmedEnd.trim();
+    if (!trimmed) continue;
+
+    if (/^```/.test(trimmed)) {
+      inCodeFence = !inCodeFence;
+    } else if (!inCodeFence) {
+      const hMatch = trimmed.match(/^(#{1,6})\s+(.+?)\s*#*$/);
+      if (hMatch && hMatch[1].length === 1 && !firstH1) {
+        firstH1 = hMatch[2].trim();
+      }
+      WIKILINK_RE.lastIndex = 0;
+      let wm;
+      while ((wm = WIKILINK_RE.exec(trimmed)) !== null) {
+        const inner = wm[1].trim();
+        const target = (inner.split("|")[0] || "").split("#")[0].trim().replace(/\.md$/i, "");
+        if (target && !seenLinks.has(target.toLowerCase())) {
+          seenLinks.add(target.toLowerCase());
+          wikilinks.push(target);
+        }
+      }
+    }
+
+    if (stars.length < maxStars) {
+      stars.push(trimmedEnd);
+    }
+  }
+
+  if (stars.length === 0) {
+    stars.push(frontmatterTitle || firstH1 || baseFromFile || "Untitled Note");
+  }
+
+  const baseLabel = (baseFromFile || frontmatterTitle || firstH1 || "Note").slice(0, 64);
+  return {
+    baseLabel,
+    title: frontmatterTitle || firstH1 || baseLabel,
+    wikilinks,
+    stars,
+  };
+}
+
+/** Strip outer display quotes that the viewer wraps around leaf labels (`"..."`). */
+export function unwrapMoleculeLabel(rawLabel) {
+  const s = String(rawLabel || "");
+  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+    return s.slice(1, -1);
+  }
+  return s;
+}
+
+/**
+ * Recompose a container's molecules in canonical ascending prime `p` order into a readable
+ * document (plus line-level metadata so clicking any line highlights its star in `#camSphere`).
+ *
+ * Joining heuristic:
+ *   - If all molecules are single graphemes / short whitespace-preserving tokens (from `grapheme`
+ *     or `token` cuts), concatenates them directly into flowing text;
+ *   - Otherwise joins line-by-line with `\n` (restoring Markdown, `SHA256SUMS`, or `manifest.json`
+ *     cleanly!).
+ */
+export function recomposeMolecules(mints) {
+  const list = Array.isArray(mints) ? [...mints] : [];
+  list.sort((a, b) => {
+    try {
+      const pa = BigInt(a.p);
+      const pb = BigInt(b.p);
+      return pa < pb ? -1 : pa > pb ? 1 : 0;
+    } catch {
+      return String(a.p || "").localeCompare(String(b.p || ""));
+    }
+  });
+
+  const entries = list.map((m) => {
+    // Prefer lossless `decodedUtf8` directly from the verified `.w1` leaf word when present,
+    // falling back to the unwrapped display label for older/center molecules!
+    const exactText =
+      typeof m.decodedUtf8 === "string" && m.decodedUtf8.length > 0
+        ? m.decodedUtf8
+        : unwrapMoleculeLabel(m.label || "");
+    return {
+      id: m.id,
+      p: String(m.p ?? ""),
+      kind: m.kind || "leaf",
+      text: exactText,
+      wireBytes: Number(m.wireBytes || 0),
+      timelineLabel: m.timelineLabel || "⟨1,0|",
+      pointers: detectPointersInText(exactText),
+    };
+  });
+
+  // Multi-line source chunks (e.g. from `mint:self` quine or `aesa-cut-v1-atom` file chunks)
+  // already contain their own `\n` terminators -> concatenate verbatim with `""`!
+  const hasMultilineChunks = entries.some((e) => e.text.includes("\n"));
+  const isMarkdown =
+    !hasMultilineChunks &&
+    entries.some(
+      (e) =>
+        /^#{1,6}\s+/.test(e.text.trim()) ||
+        /^```/.test(e.text.trim()) ||
+        /^[-*+]\s+/.test(e.text.trim()) ||
+        /\[\[[^\[\]\n]+?\]\]/.test(e.text),
+    );
+  const allSingleGraphemeOrToken =
+    entries.length > 1 &&
+    !isMarkdown &&
+    !hasMultilineChunks &&
+    entries.every((e) => e.text.length <= 2 || (/^\S+\s+$/.test(e.text) && e.text.length <= 24));
+
+  const rawText =
+    hasMultilineChunks || allSingleGraphemeOrToken
+      ? entries.map((e) => e.text).join("")
+      : entries.map((e) => e.text).join("\n");
+
+  const mode = hasMultilineChunks
+    ? "code"
+    : isMarkdown
+      ? "markdown"
+      : allSingleGraphemeOrToken
+        ? "stream"
+        : "lines";
+  return { mode, rawText, entries };
+}
+
+function escapeHtmlBasic(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function renderInlineMarkdownSafe(line) {
+  let html = escapeHtmlBasic(line);
+  // Inline code `...`
+  html = html.replace(/`([^`]+)`/g, '<code class="doc-inline-code">$1</code>');
+  // Bold **...**
+  html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  // Italic *...*
+  html = html.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, "$1<em>$2</em>");
+  // Obsidian [[Target|Alias]] -> clickable jump button
+  html = html.replace(/\[\[([^\[\]]+?)\]\]/g, (_m, inner) => {
+    const [targetPart, aliasPart] = String(inner).split("|");
+    const target = (targetPart || "").split("#")[0].trim().replace(/\.md$/i, "");
+    const label = (aliasPart || targetPart || inner).trim();
+    if (!target) return `[[${inner}]]`;
+    return `<button type="button" class="doc-wikilink" data-doc-wikilink="${escapeHtmlBasic(target)}" title="Fly into base [${escapeHtmlBasic(target)}]">[[${escapeHtmlBasic(label)}]]</button>`;
+  });
+  // Safe https:// / http:// / magnet:? links
+  html = html.replace(/(https?:\/\/[^\s<"']+)/gi, (u) => {
+    const clean = u.replace(/[),.;]+$/, "");
+    const trail = u.slice(clean.length);
+    const safe = sanitizeOpenHref(clean);
+    if (!safe) return u;
+    return `<a class="doc-link" href="${escapeHtmlBasic(safe)}" target="_blank" rel="noopener noreferrer">${escapeHtmlBasic(clean)}</a>${trail}`;
+  });
+  return html;
+}
+
+/**
+ * Render recomposed molecule entries into sanitized HTML (zero XSS / no raw HTML passthrough),
+ * keeping `data-doc-mint-id` on every block so clicking any line focuses that exact star!
+ */
+export function renderRecomposedDocumentHtml(recomposed) {
+  const { mode, rawText, entries } = recomposed;
+  if (!entries || entries.length === 0) {
+    return `<div class="doc-empty">No molecules in this base under the active lens.</div>`;
+  }
+
+  if (mode === "stream") {
+    return `<div class="doc-stream">${escapeHtmlBasic(rawText)}</div>`;
+  }
+
+  if (mode === "code") {
+    return entries
+      .map(
+        (e) =>
+          `<div class="doc-line" data-doc-mint-id="${escapeHtmlBasic(e.id)}" style="margin-bottom:4px;">` +
+          `<div style="display:flex;justify-content:flex-end;margin-bottom:2px;"><span class="doc-prime">p=${escapeHtmlBasic(e.p)} · ${e.wireBytes}B v4</span></div>` +
+          `<pre class="doc-pre" style="margin:0;"><code>${escapeHtmlBasic(e.text)}</code></pre>` +
+          `</div>`,
+      )
+      .join("\n");
+  }
+
+  const out = [];
+  let inCode = false;
+  let codeLines = [];
+  let codeStartId = "";
+
+  const flushCode = () => {
+    if (codeLines.length === 0) return;
+    out.push(
+      `<pre class="doc-pre" data-doc-mint-id="${escapeHtmlBasic(codeStartId)}"><code>${escapeHtmlBasic(codeLines.join("\n"))}</code></pre>`,
+    );
+    codeLines = [];
+    codeStartId = "";
+  };
+
+  for (const e of entries) {
+    const t = e.text.trim();
+    const idAttr = `data-doc-mint-id="${escapeHtmlBasic(e.id)}"`;
+    const pPill = `<span class="doc-prime" title="Prime coordinate p=${escapeHtmlBasic(e.p)} (${e.wireBytes}B v4)">p=${escapeHtmlBasic(e.p)}</span>`;
+
+    if (/^```/.test(t)) {
+      if (!inCode) {
+        inCode = true;
+        codeStartId = e.id;
+      } else {
+        inCode = false;
+        flushCode();
+      }
+      continue;
+    }
+    if (inCode) {
+      codeLines.push(e.text);
+      continue;
+    }
+
+    if (/^[-*_]{3,}$/.test(t)) {
+      out.push(`<hr class="doc-hr" ${idAttr} />`);
+      continue;
+    }
+
+    const hMatch = t.match(/^(#{1,6})\s+(.+?)\s*#*$/);
+    if (hMatch) {
+      const lvl = Math.min(4, hMatch[1].length);
+      out.push(
+        `<h${lvl} class="doc-h doc-h${lvl} doc-line" ${idAttr}>${renderInlineMarkdownSafe(hMatch[2])}${pPill}</h${lvl}>`,
+      );
+      continue;
+    }
+
+    const checkMatch = t.match(/^[-*+]\s+\[([ xX])\]\s+(.+)$/);
+    if (checkMatch) {
+      const checked = checkMatch[1].toLowerCase() === "x";
+      out.push(
+        `<div class="doc-li doc-check doc-line" ${idAttr}><span class="doc-chk ${checked ? "done" : ""}">${checked ? "✓" : "○"}</span><span>${renderInlineMarkdownSafe(checkMatch[2])}</span>${pPill}</div>`,
+      );
+      continue;
+    }
+
+    const bulletMatch = t.match(/^(?:[-*+]|•)\s+(.+)$/);
+    if (bulletMatch) {
+      out.push(
+        `<div class="doc-li doc-line" ${idAttr}><span class="doc-bullet">•</span><span>${renderInlineMarkdownSafe(bulletMatch[1])}</span>${pPill}</div>`,
+      );
+      continue;
+    }
+
+    const quoteMatch = t.match(/^>\s*(.+)$/);
+    if (quoteMatch) {
+      out.push(
+        `<blockquote class="doc-quote doc-line" ${idAttr}>${renderInlineMarkdownSafe(quoteMatch[1])}${pPill}</blockquote>`,
+      );
+      continue;
+    }
+
+    // Check if this line has a verifiable SHA-256 pointer so user can verify straight from the Reader!
+    const shaPtr = e.pointers.find((p) => p.sha256Hex);
+    const verifyChip = shaPtr
+      ? `<button type="button" class="doc-verify-btn" data-doc-verify-sha="${escapeHtmlBasic(shaPtr.sha256Hex)}" title="Verify local file SHA-256 (zero upload)">Verify SHA-256</button>`
+      : "";
+
+    out.push(
+      `<p class="doc-p doc-line" ${idAttr}><span>${renderInlineMarkdownSafe(e.text)}</span>${verifyChip}${pPill}</p>`,
+    );
+  }
+  flushCode();
+  return out.join("\n");
+}
+
+/**
+ * Parse a JSON artifact manifest (`manifest.json`, `pointers.json`, etc.) into verifiable
+ * single-line pointer entries ready to batch-mint into a named minibrot base.
+ * Accepts:
+ *   - `{ base?, name?, title?, items|files|artifacts|pointers: [ { name?, sha256?, magnet?, ipfs?, url?, cid?, blake3?, size? } | string ] }`
+ *   - Top-level array of pointer strings or artifact objects
+ *   - Flat `{ "<filename>": "<64-hex-sha256 | pointer-uri>", ... }` maps
+ */
+export function parseJsonArtifactManifest(rawText, filename = "manifest.json", maxEntries = 256) {
+  let parsed;
+  try {
+    parsed = JSON.parse(String(rawText || ""));
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+
+  const defaultBase = String(filename || "manifest.json")
+    .split(/[/\\]/)
+    .pop()
+    .replace(/\.json$/i, "")
+    .trim() || "Manifest";
+
+  let baseLabel = defaultBase;
+  let rawItems = [];
+
+  if (Array.isArray(parsed)) {
+    rawItems = parsed;
+  } else {
+    const candidateName = parsed.base || parsed.namespace || parsed.name || parsed.title;
+    if (typeof candidateName === "string" && candidateName.trim()) {
+      baseLabel = candidateName.trim().slice(0, 64);
+    }
+    const arrField = parsed.items || parsed.artifacts || parsed.files || parsed.pointers || parsed.entries;
+    if (Array.isArray(arrField)) {
+      rawItems = arrField;
+    } else {
+      // Check flat map `{ "model.gguf": "<64-hex or magnet/ipfs/https>" }`
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === "string" && v.trim()) {
+          const val = v.trim();
+          if (/^[0-9a-fA-F]{64}$/.test(val)) {
+            rawItems.push({ name: k, sha256: val });
+          } else if (detectPointersInText(val).length > 0) {
+            rawItems.push({ name: k, pointer: val });
+          }
+        }
+      }
+    }
+  }
+
+  const entries = [];
+  const seen = new Set();
+  for (const item of rawItems) {
+    if (entries.length >= maxEntries) break;
+    let line = "";
+    if (typeof item === "string") {
+      line = item.trim();
+    } else if (item && typeof item === "object") {
+      const parts = [];
+      const sha = typeof item.sha256 === "string" ? item.sha256.trim().replace(/^sha256:/i, "") : "";
+      const b3 = typeof item.blake3 === "string" ? item.blake3.trim().replace(/^blake3:/i, "") : "";
+      const magnet = typeof item.magnet === "string" ? item.magnet.trim() : "";
+      const ipfs = typeof item.ipfs === "string" ? item.ipfs.trim() : "";
+      const cid = typeof item.cid === "string" ? item.cid.trim() : "";
+      const url = typeof item.url === "string" ? item.url.trim() : "";
+      const ptr = typeof item.pointer === "string" ? item.pointer.trim() : "";
+      const name = typeof (item.name || item.filename || item.file || item.label) === "string"
+        ? String(item.name || item.filename || item.file || item.label).trim()
+        : "";
+      const size = typeof item.size === "number" && Number.isFinite(item.size) && item.size >= 0
+        ? `(${item.size}B)`
+        : "";
+
+      if (sha && /^[0-9a-fA-F]{64}$/.test(sha)) parts.push(`sha256:${sha.toLowerCase()}`);
+      if (b3 && /^[0-9a-fA-F]{64}$/.test(b3)) parts.push(`blake3:${b3.toLowerCase()}`);
+      if (magnet) parts.push(magnet);
+      if (ipfs) parts.push(ipfs.startsWith("ipfs://") || ipfs.startsWith("ipns://") ? ipfs : `ipfs://${ipfs}`);
+      if (cid && !ipfs) parts.push(cid);
+      if (url) parts.push(url);
+      if (ptr) parts.push(ptr);
+      if (name) parts.push(name);
+      if (size) parts.push(size);
+      line = parts.join(" ").trim();
+    }
+
+    if (!line) continue;
+    const key = line.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    entries.push(line);
+  }
+
+  if (entries.length === 0) return null;
+  return { baseLabel, entries };
 }
 
 /** Extract `?room=<slug>` (or `#room=<slug>`) from a URL search/hash string, sanitized to safe room chars. */

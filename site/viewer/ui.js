@@ -9,7 +9,13 @@ import {
   detectPointersInText,
   formatLocalFilePointer,
   isChecksumManifestFilename,
+  isJsonManifestFilename,
+  isMarkdownFilename,
+  parseJsonArtifactManifest,
+  parseMarkdownNote,
   parseSha256SumsManifest,
+  recomposeMolecules,
+  renderRecomposedDocumentHtml,
   sha256HexClient,
 } from "./pointer-utils.js";
 import {
@@ -996,6 +1002,284 @@ export function renderMintList() {
   }
   renderPopulatedBasesAndResources();
   updateHud();
+  renderBaseDocumentOverlay();
+}
+
+let docOverlayOpen = false;
+let docOverlayRawMode = false;
+let docLastRecomposed = null;
+const docNavHistory = [];
+
+/** Jump back to the previous base in the Base Document Reader navigation stack. */
+export async function navigateBackBaseDocument() {
+  if (docNavHistory.length === 0) {
+    // Fallback: go up one container level if we're inside a child base
+    if (state.baseSpecs.length > 0) {
+      await setContainerStack(state.baseSpecs.slice(0, -1), "force", { resetFlight: true });
+      const bodyEl = document.getElementById("docBody");
+      if (bodyEl) bodyEl.scrollTop = 0;
+    }
+    return;
+  }
+  const prevSpecs = docNavHistory.pop();
+  await setContainerStack(prevSpecs, "force", { resetFlight: true });
+  const bodyEl = document.getElementById("docBody");
+  if (bodyEl) bodyEl.scrollTop = 0;
+}
+
+/** Match a container or portal name against a `[[wikilink]]` target (supports exact, suffix, or filename match). */
+function matchesWikilinkName(candidateRaw, targetLower) {
+  const c = String(candidateRaw || "").trim().toLowerCase();
+  if (!c) return false;
+  if (c === targetLower) return true;
+  if (c.replace(/\.md$/i, "") === targetLower) return true;
+  const tail = c.split("→").pop().trim();
+  if (tail === targetLower || tail.replace(/\.md$/i, "") === targetLower) return true;
+  const leafName = tail.split("/").pop().trim();
+  if (leafName === targetLower || leafName.replace(/\.md$/i, "") === targetLower) return true;
+  return false;
+}
+
+/** Jump to a named base, portal, or matching star referenced by a `[[wikilink]]`. */
+export async function jumpToWikilinkTarget(targetRaw, opts = {}) {
+  const target = String(targetRaw || "").trim();
+  if (!target) return false;
+  const lower = target.toLowerCase();
+  const basePathSnapshot = state.baseSpecs.map((s) => ({ ...s }));
+
+  // 1. Populated workspace containers anywhere in the sky
+  const existingContainer = (state.workspaceContainers || []).find((c) => {
+    const specs = c.baseSpecs || [];
+    if (specs.length === 0) return false;
+    if (matchesWikilinkName(c.label, lower)) return true;
+    const tip = specs[specs.length - 1];
+    return tip && matchesWikilinkName(tip.label, lower);
+  });
+  if (existingContainer && Array.isArray(existingContainer.baseSpecs)) {
+    if (docOverlayOpen) docNavHistory.push(basePathSnapshot);
+    await setContainerStack([...existingContainer.baseSpecs], "force", { resetFlight: true });
+    const bodyEl = document.getElementById("docBody");
+    if (bodyEl) bodyEl.scrollTop = 0;
+    showToast(`Opened [[${target}]] base ✓`, 2600);
+    return true;
+  }
+
+  // 2. Active frame child portals (e.g. direct children inside the current container!)
+  const existingPortal = (state.planPortals || []).find(
+    (pt) =>
+      matchesWikilinkName(pt.fullLabel, lower) ||
+      matchesWikilinkName(pt.step?.label, lower),
+  );
+  if (existingPortal && Array.isArray(existingPortal.childSpecs)) {
+    if (docOverlayOpen) docNavHistory.push(basePathSnapshot);
+    await setContainerStack([...existingPortal.childSpecs], "force", { resetFlight: true });
+    const bodyEl = document.getElementById("docBody");
+    if (bodyEl) bodyEl.scrollTop = 0;
+    showToast(`Entered [[${target}]] portal ✓`, 2600);
+    return true;
+  }
+
+  // 3. Direct base-step jump when the clicked line includes an explicit `base:B0:B1` coordinate (e.g. quine MANIFEST!)
+  if (typeof opts.baseStepKey === "string" && /^[01]+:[01]+$/.test(opts.baseStepKey)) {
+    const [B0, B1] = opts.baseStepKey.split(":");
+    if (docOverlayOpen) docNavHistory.push(basePathSnapshot);
+    await setContainerStack(
+      [...basePathSnapshot, { B0, B1, label: target }],
+      "force",
+      { resetFlight: true },
+    );
+    const bodyEl = document.getElementById("docBody");
+    if (bodyEl) bodyEl.scrollTop = 0;
+    showToast(`Entered [[${target}]] base ✓`, 2600);
+    return true;
+  }
+
+  // 4. Stars in current frame whose label matches target (only if NOT a self-reference to the link line itself)
+  const matchingStar = state.mints.find((x) => {
+    if (opts.sourceMintId && x.id === opts.sourceMintId) return false;
+    return (x.label || "").toLowerCase().includes(lower);
+  });
+  if (matchingStar) {
+    selectMint(matchingStar.id);
+    if (docOverlayOpen) {
+      const bodyEl = document.getElementById("docBody");
+      const targetRow = bodyEl?.querySelector(`[data-doc-mint-id="${CSS.escape(matchingStar.id)}"]`);
+      if (targetRow) {
+        bodyEl.querySelectorAll(".active-star").forEach((n) => n.classList.remove("active-star"));
+        targetRow.classList.add("active-star");
+        targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }
+    showToast(`Focused star matching [[${target}]] ✓`, 2500);
+    return true;
+  }
+
+  showToast(`No base named "${target}" yet — drop ${target}.md to materialize it!`, 4000);
+  return false;
+}
+
+export function isBaseDocumentOverlayOpen() {
+  return docOverlayOpen;
+}
+
+export function toggleBaseDocumentOverlay(forceState) {
+  const overlay = document.getElementById("docOverlay");
+  const hudBtn = document.getElementById("hudDocBtn");
+  if (!overlay) return;
+  docOverlayOpen = typeof forceState === "boolean" ? forceState : !docOverlayOpen;
+  overlay.classList.toggle("open", docOverlayOpen);
+  overlay.setAttribute("aria-hidden", docOverlayOpen ? "false" : "true");
+  if (hudBtn) hudBtn.classList.toggle("active-toggle", docOverlayOpen);
+  if (docOverlayOpen) {
+    renderBaseDocumentOverlay();
+  }
+}
+
+export function toggleBaseDocumentRawMode() {
+  docOverlayRawMode = !docOverlayRawMode;
+  const rawBtn = document.getElementById("docRawToggleBtn");
+  if (rawBtn) {
+    rawBtn.textContent = docOverlayRawMode ? "Rendered" : "Raw";
+    rawBtn.classList.toggle("active-toggle", docOverlayRawMode);
+  }
+  renderBaseDocumentOverlay();
+}
+
+export async function copyRecomposedBaseDocument() {
+  if (!docLastRecomposed || !docLastRecomposed.rawText) {
+    showToast("No molecules in this base to copy");
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(docLastRecomposed.rawText);
+    showToast(`Copied recomposed document (${docLastRecomposed.entries.length} molecules) ✓`);
+  } catch {
+    showToast("Clipboard unavailable — use Download instead");
+  }
+}
+
+export function downloadRecomposedBaseDocument() {
+  if (!docLastRecomposed || !docLastRecomposed.rawText) {
+    showToast("No molecules in this base to download");
+    return;
+  }
+  const rawTip = (state.containerLabel || "base").split("→").pop().trim();
+  const baseNameOnly = rawTip.split("/").pop().trim();
+  const hasExt = /\.[a-zA-Z0-9]{1,8}$/.test(baseNameOnly);
+  const safeBase = baseNameOnly.replace(/[^a-zA-Z0-9._-]+/g, "_") || "base";
+  const filename = hasExt
+    ? safeBase
+    : `${safeBase}.${docLastRecomposed.mode === "markdown" ? "md" : "txt"}`;
+  const blob = new Blob([docLastRecomposed.rawText], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  showToast(`Downloaded ${filename} (${docLastRecomposed.entries.length} recomposed molecules) ✓`);
+}
+
+export function renderBaseDocumentOverlay() {
+  const overlay = document.getElementById("docOverlay");
+  const titleEl = document.getElementById("docTitle");
+  const metaEl = document.getElementById("docMeta");
+  const bodyEl = document.getElementById("docBody");
+  const hudBtn = document.getElementById("hudDocBtn");
+
+  // Keep HUD button indicator fresh even when overlay is closed
+  const passing = state.mints.filter(passesActiveLens);
+  if (hudBtn) {
+    hudBtn.textContent = passing.length > 0 ? `📄 Read (${passing.length})` : "📄 Read Base";
+    hudBtn.classList.toggle("active-toggle", docOverlayOpen);
+  }
+  if (!overlay || !docOverlayOpen || !bodyEl) return;
+
+  const recomposed = recomposeMolecules(passing);
+  docLastRecomposed = recomposed;
+
+  const totalWire = recomposed.entries.reduce((acc, e) => acc + (e.wireBytes || 0), 0);
+  const lensTag = state.lensModulus > 1n ? ` · ${formatLensLabel()}` : "";
+  if (titleEl) titleEl.textContent = state.containerLabel || "Root M";
+  if (metaEl) {
+    metaEl.textContent = `${recomposed.entries.length} molecule${recomposed.entries.length === 1 ? "" : "s"} · ${fmtBytes(totalWire)} wire · ascending prime p${lensTag}`;
+  }
+  const backBtn = document.getElementById("docBackBtn");
+  if (backBtn) {
+    const canBack = docNavHistory.length > 0 || state.baseSpecs.length > 0;
+    backBtn.style.display = canBack ? "inline-flex" : "none";
+    backBtn.textContent = docNavHistory.length > 0 ? "← Back" : "↑ Up";
+  }
+
+  bodyEl.classList.toggle("raw-mode", docOverlayRawMode);
+  if (docOverlayRawMode) {
+    bodyEl.textContent = recomposed.rawText || "(No molecules in this base under active lens)";
+    return;
+  }
+
+  bodyEl.innerHTML = renderRecomposedDocumentHtml(recomposed);
+
+  // Highlight currently selected star inside the reader
+  if (state.selectedMintId) {
+    const activeRow = bodyEl.querySelector(`[data-doc-mint-id="${CSS.escape(state.selectedMintId)}"]`);
+    if (activeRow) activeRow.classList.add("active-star");
+  }
+
+  // Click any line -> focus & highlight its exact star in #camSphere behind the glass!
+  bodyEl.querySelectorAll("[data-doc-mint-id]").forEach((el) => {
+    el.addEventListener("click", (ev) => {
+      if (ev.target.closest("a, button")) return;
+      const mid = el.getAttribute("data-doc-mint-id");
+      if (!mid) return;
+      selectMint(mid);
+      bodyEl.querySelectorAll(".active-star").forEach((n) => n.classList.remove("active-star"));
+      el.classList.add("active-star");
+    });
+  });
+
+  // Click any [[wikilink]] inside the document -> fly straight into that note/module's minibrot base!
+  bodyEl.querySelectorAll("[data-doc-wikilink]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const target = btn.getAttribute("data-doc-wikilink");
+      if (!target) return;
+      const lineEl = btn.closest("[data-doc-mint-id]");
+      const sourceMintId = lineEl?.getAttribute("data-doc-mint-id") || null;
+      const lineText = lineEl?.textContent || "";
+      const stepMatch = lineText.match(/base:([01]+:[01]+)/);
+      await jumpToWikilinkTarget(target, {
+        sourceMintId,
+        baseStepKey: stepMatch ? stepMatch[1] : undefined,
+      });
+    });
+  });
+
+  // Inline zero-upload SHA-256 verification straight from a recomposed SHA256SUMS / pointer doc!
+  bodyEl.querySelectorAll("[data-doc-verify-sha]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const expected = (btn.getAttribute("data-doc-verify-sha") || "").toLowerCase();
+      const picker = document.createElement("input");
+      picker.type = "file";
+      picker.addEventListener("change", async () => {
+        const f = picker.files?.[0];
+        if (!f) return;
+        btn.textContent = "Hashing…";
+        try {
+          const actual = await sha256HexClient(await f.arrayBuffer());
+          const ok = actual === expected;
+          btn.textContent = ok ? "✓ SHA-256 MATCH" : "✗ MISMATCH";
+          btn.style.color = ok ? "var(--emerald)" : "#f87171";
+          btn.style.borderColor = ok ? "var(--emerald)" : "#f87171";
+          showToast(ok ? `SHA-256 MATCH ✓ (${f.name})` : `SHA-256 MISMATCH ✗ (${f.name})`, 5000);
+        } catch (err) {
+          btn.textContent = "Hash err";
+          showToast(`Hash error: ${String(err?.message || err)}`, 5000);
+        }
+      });
+      picker.click();
+    });
+  });
 }
 
 function escapeHtml(str) {
@@ -1162,22 +1446,33 @@ export function renderInspector() {
           const verifyBtn = p.sha256Hex
             ? `<button class="btn emerald small" type="button" data-verify-sha="${escapeHtml(p.sha256Hex)}" data-ptr-idx="${idx}" title="Pick a local file to verify its SHA-256 locally in-browser (zero upload)">Verify Local File</button>`
             : "";
+          const jumpWikiBtn = p.wikilinkTarget
+            ? `<button class="btn violet small" type="button" data-jump-wikilink="${escapeHtml(p.wikilinkTarget)}" title="Fly into named minibrot base '${escapeHtml(p.wikilinkTarget)}' (or jump to matching star)">Jump to [[${escapeHtml(p.wikilinkTarget)}]] ↗</button>`
+            : "";
           return `
             <div style="border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin-top:6px;background:rgba(10,16,30,0.65);">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
-                <span class="badge ok">${escapeHtml(p.badge)}</span>
+                <span class="badge ${p.kind === "wikilink" ? "tl" : "ok"}">${escapeHtml(p.badge)}</span>
                 <span class="mono" style="font-size:10px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(p.value)}">${escapeHtml(p.displayLabel)}</span>
               </div>
               <div class="row" style="gap:5px;">
-                <button class="btn small" type="button" data-copy-ptr="${idx}">Copy Pointer</button>
+                <button class="btn small" type="button" data-copy-ptr="${idx}">Copy</button>
                 ${openBtn}
                 ${verifyBtn}
+                ${jumpWikiBtn}
               </div>
               ${p.sha256Hex ? `<div class="mint-sub" id="ptrVerifyOut_${idx}" style="margin-top:4px;display:none;"></div>` : ""}
             </div>
           `;
         })
         .join("");
+
+      ptrBox.querySelectorAll("[data-jump-wikilink]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const target = (btn.getAttribute("data-jump-wikilink") || "").trim();
+          if (target) await jumpToWikilinkTarget(target);
+        });
+      });
 
       ptrBox.querySelectorAll("[data-copy-ptr]").forEach((btn) => {
         btn.addEventListener("click", async () => {
@@ -1701,6 +1996,85 @@ export async function handleHashFileToPointer(file) {
   }
 }
 
+/**
+ * Batch-mint a list of single-line payloads into an optional named child minibrot base,
+ * refresh portals/containers/UI, and broadcast all minted wire molecules to the live swarm.
+ */
+async function mintLinesIntoNamedBase(lines, baseLabel, pStart, searchCellBits, toastLabel) {
+  const savedSpecs = state.baseSpecs.map((s) => ({ ...s }));
+  let targetSpecs = savedSpecs;
+  if (baseLabel && baseLabel.trim()) {
+    targetSpecs = await resolveOmniBase(baseLabel.trim());
+  }
+  const joinedLines = lines.join("\n");
+  const data = await backend.mintSequence({
+    text: joinedLines,
+    profile: "aesa-cut-v1-line",
+    timelineModulus: state.lensModulus.toString(),
+    timelineResidue: state.lensResidue.toString(),
+    baseSpecs: targetSpecs,
+    pStart,
+    searchCellBits,
+  });
+  const activeKey = baseSpecsKey(state.baseSpecs);
+  const activeAdded = data.mints.filter((m) => baseSpecsKey(m.baseSpecs || []) === activeKey);
+  for (const m of activeAdded) state.mints.unshift(m);
+  state.totalActiveMints = Math.max(state.totalActiveMints + activeAdded.length, state.mints.length);
+  state.totalWorkspaceMints = Math.max(state.totalWorkspaceMints + data.mints.length, state.mints.length);
+  if (data.dag) state.dagSummary = data.dag;
+
+  const last = activeAdded[activeAdded.length - 1] || data.mints[data.mints.length - 1];
+  if (last) {
+    try {
+      document.getElementById("mintPStart").value = (BigInt(last.p) + 1n).toString();
+    } catch {}
+    state.selectedMintId = last.id;
+    await refreshGroove(last.p);
+    if (!document.getElementById("lockCameraChk").checked) {
+      centerCameraOnMint(last, false);
+    }
+  }
+
+  // Refresh active frame portals & workspace containers so new named minibrot shows up everywhere
+  try {
+    const refreshed = await backend.frame({
+      baseSpecs: state.baseSpecs,
+      timelineModulus: state.lensModulus.toString(),
+      timelineResidue: state.lensResidue.toString(),
+      maxActiveMints: state.framePageSize,
+    });
+    if (refreshed) {
+      if (Array.isArray(refreshed.enrichedSpecs) && refreshed.enrichedSpecs.length === state.baseSpecs.length) {
+        state.baseSpecs = refreshed.enrichedSpecs;
+        renderBreadcrumbs();
+      }
+      if (refreshed.plan) state.projectionPlan = refreshed.plan;
+      if (Array.isArray(refreshed.portals)) state.planPortals = refreshed.portals;
+      if (Array.isArray(refreshed.containers)) state.workspaceContainers = refreshed.containers;
+      if (typeof refreshed.totalActiveMints === "number") state.totalActiveMints = refreshed.totalActiveMints;
+      if (typeof refreshed.totalWorkspaceMints === "number") state.totalWorkspaceMints = refreshed.totalWorkspaceMints;
+      if (typeof refreshed.totalWorkspaceWireBytes === "number") state.totalWorkspaceWireBytes = refreshed.totalWorkspaceWireBytes;
+    }
+  } catch {}
+
+  renderPopulatedBasesAndResources();
+  renderMintList();
+  renderInspector();
+  drawOverlay();
+  if (toastLabel) {
+    showToast(toastLabel(data.mints.length, baseLabel), 5500);
+  }
+  window.dispatchEvent(
+    new CustomEvent("aesa:local-mint", {
+      detail: {
+        count: data.mints.length,
+        wiresHex: data.mints.map((x) => x.wireHex).filter(Boolean),
+      },
+    }),
+  );
+  return { data, savedSpecs };
+}
+
 export async function handleFileIngest(file, opts = {}) {
   if (!file) return;
   if (opts.pointerOnly) {
@@ -1710,60 +2084,79 @@ export async function handleFileIngest(file, opts = {}) {
   if (errEl) errEl.textContent = "";
   const pStart = document.getElementById("mintPStart").value.trim() || "1009";
   const searchCellBits = Number(document.getElementById("mintSearchL").value) || 7;
+  const sideBaseVal = (document.getElementById("sideBaseLabel")?.value || "").trim();
 
   showToast(`Ingesting ${file.name} (${fmtBytes(file.size)})…`, 5000);
   try {
     const buf = new Uint8Array(await file.arrayBuffer());
 
-    // Dropping a standard `SHA256SUMS` / `*.sha256` manifest batch-mints each checksum as a
-    // compact ~220B verifiable pointer leaf (zero payload bytes hosted!)
+    // 1. Dropping a standard `SHA256SUMS` / `*.sha256` manifest batch-mints each checksum as a
+    //    compact ~220B verifiable pointer leaf (zero payload bytes hosted!)
     if (isChecksumManifestFilename(file.name) && buf.byteLength <= 512 * 1024) {
       const text = new TextDecoder("utf-8", { fatal: false }).decode(buf);
       const entries = parseSha256SumsManifest(text);
       if (entries.length > 0) {
-        const joinedLines = entries.map((e) => e.pointerText).join("\n");
-        const data = await backend.mintSequence({
-          text: joinedLines,
-          profile: "aesa-cut-v1-line",
-          timelineModulus: state.lensModulus.toString(),
-          timelineResidue: state.lensResidue.toString(),
-          baseSpecs: state.baseSpecs,
+        const targetBase = sideBaseVal || opts.baseLabel || "";
+        if (sideBaseVal && document.getElementById("sideBaseLabel")) {
+          document.getElementById("sideBaseLabel").value = "";
+        }
+        await mintLinesIntoNamedBase(
+          entries.map((e) => e.pointerText),
+          targetBase,
           pStart,
           searchCellBits,
-        });
-        const activeKey = baseSpecsKey(state.baseSpecs);
-        const activeAdded = data.mints.filter((m) => baseSpecsKey(m.baseSpecs || []) === activeKey);
-        for (const m of activeAdded) state.mints.unshift(m);
-        state.totalActiveMints = Math.max(state.totalActiveMints + activeAdded.length, state.mints.length);
-        state.totalWorkspaceMints = Math.max(state.totalWorkspaceMints + data.mints.length, state.mints.length);
-        if (data.dag) state.dagSummary = data.dag;
-        const last = activeAdded[activeAdded.length - 1] || data.mints[data.mints.length - 1];
-        if (last) {
-          try {
-            document.getElementById("mintPStart").value = (BigInt(last.p) + 1n).toString();
-          } catch {}
-          state.selectedMintId = last.id;
-          await refreshGroove(last.p);
-          if (!document.getElementById("lockCameraChk").checked) {
-            centerCameraOnMint(last, false);
-          }
+          (n, b) =>
+            `Minted ${n} SHA-256 pointer(s) from "${file.name}"${b ? ` into [${b}]` : ""} ✓ (0 payload bytes stored)`,
+        );
+        return;
+      }
+    }
+
+    // 2. Dropping a Markdown / Obsidian note (`*.md`) allocates a named minibrot base for the note
+    //    (and optional parent folder when dropped as a vault folder) and mints headings, [[wikilinks]],
+    //    pointers, and key bullets as navigable stars!
+    if (isMarkdownFilename(file.name) && buf.byteLength <= 512 * 1024) {
+      const text = new TextDecoder("utf-8", { fatal: false }).decode(buf);
+      const parsed = parseMarkdownNote(text, file.name);
+      const targetBase = sideBaseVal || opts.baseLabel || parsed.baseLabel;
+      if (sideBaseVal && document.getElementById("sideBaseLabel")) {
+        document.getElementById("sideBaseLabel").value = "";
+      }
+      const { savedSpecs } = await mintLinesIntoNamedBase(
+        parsed.stars,
+        targetBase,
+        pStart,
+        searchCellBits,
+        (n, b) =>
+          `Spatialized "${file.name}" → [${b}] (${n} star${n === 1 ? "" : "s"}${parsed.wikilinks.length ? `, ${parsed.wikilinks.length} [[links]]` : ""}) ✓`,
+      );
+      // When batch-dropping a folder of notes, return to parent container so sibling notes allocate as sibling minibrots!
+      if (opts.returnToParentAfter) {
+        await setContainerStack(savedSpecs, false, { resetFlight: true });
+      }
+      return;
+    }
+
+    // 3. Dropping a JSON artifact manifest (`manifest.json`, `pointers.json`, etc.) batch-mints
+    //    verifiable pointer records into a named minibrot base (zero payload bytes hosted!).
+    if (isJsonManifestFilename(file.name) && buf.byteLength <= 512 * 1024) {
+      const text = new TextDecoder("utf-8", { fatal: false }).decode(buf);
+      const manifest = parseJsonArtifactManifest(text, file.name);
+      if (manifest && manifest.entries.length > 0) {
+        const targetBase = sideBaseVal || opts.baseLabel || manifest.baseLabel;
+        if (sideBaseVal && document.getElementById("sideBaseLabel")) {
+          document.getElementById("sideBaseLabel").value = "";
         }
-        renderPopulatedBasesAndResources();
-        renderMintList();
-        renderInspector();
-        drawOverlay();
-        showToast(
-          `Minted ${data.mints.length} SHA-256 pointer(s) from "${file.name}" ✓ (0 payload bytes stored)`,
-          5500,
+        const { savedSpecs } = await mintLinesIntoNamedBase(
+          manifest.entries,
+          targetBase,
+          pStart,
+          searchCellBits,
+          (n, b) => `Minted ${n} pointer(s) from "${file.name}" into [${b}] ✓`,
         );
-        window.dispatchEvent(
-          new CustomEvent("aesa:local-mint", {
-            detail: {
-              count: data.mints.length,
-              wiresHex: data.mints.map((x) => x.wireHex).filter(Boolean),
-            },
-          }),
-        );
+        if (opts.returnToParentAfter) {
+          await setContainerStack(savedSpecs, false, { resetFlight: true });
+        }
         return;
       }
     }
@@ -1835,6 +2228,59 @@ export async function handleFileIngest(file, opts = {}) {
   } catch (e) {
     if (errEl) errEl.textContent = String(e);
     showToast(`File ingest error: ${String(e)}`, 4000);
+  }
+}
+
+/**
+ * Batch-ingest a dropped folder or multiple dropped files (e.g. an Obsidian vault folder of `.md`
+ * notes, `SHA256SUMS`, or `manifest.json` files).
+ * When a top-level folder name is present (from webkitGetAsEntry / webkitRelativePath), allocates a
+ * named parent minibrot for the folder first, then places each note/manifest as a sibling child
+ * minibrot inside it (no accidental nesting!).
+ */
+export async function handleBatchFileDrop(entries, opts = {}) {
+  if (!Array.isArray(entries) || entries.length === 0) return;
+  if (entries.length === 1 && !entries[0].folderName) {
+    return handleFileIngest(entries[0].file, { pointerOnly: Boolean(opts.pointerOnly) });
+  }
+
+  const savedRootSpecs = state.baseSpecs.map((s) => ({ ...s }));
+  const firstFolder = entries.find((e) => e.folderName)?.folderName || "";
+  const allSameFolder = Boolean(firstFolder) && entries.every((e) => e.folderName === firstFolder);
+  const sideBaseVal = (document.getElementById("sideBaseLabel")?.value || "").trim();
+
+  if (sideBaseVal) {
+    await resolveOmniBase(sideBaseVal);
+    const sideEl = document.getElementById("sideBaseLabel");
+    if (sideEl) sideEl.value = "";
+  } else if (allSameFolder && !opts.pointerOnly) {
+    await resolveOmniBase(firstFolder);
+  }
+
+  const batchParentSpecs = state.baseSpecs.map((s) => ({ ...s }));
+  let processed = 0;
+  for (const item of entries) {
+    if (!item?.file) continue;
+    // Skip hidden dot-files (.DS_Store, .obsidian config noise, etc.)
+    if (item.file.name.startsWith(".")) continue;
+    await handleFileIngest(item.file, {
+      pointerOnly: Boolean(opts.pointerOnly),
+      returnToParentAfter: true,
+    });
+    processed += 1;
+  }
+
+  // Land observer in the folder's container (if a folder was dropped) so all sibling note portals glow around them!
+  await setContainerStack(allSameFolder ? batchParentSpecs : savedRootSpecs, "force", { resetFlight: true });
+  renderPopulatedBasesAndResources();
+  renderMintList();
+  renderInspector();
+  drawOverlay();
+  if (processed > 1) {
+    showToast(
+      `Ingested ${processed} file${processed === 1 ? "" : "s"}${allSameFolder ? ` into [${firstFolder}]` : ""} ✓`,
+      5500,
+    );
   }
 }
 

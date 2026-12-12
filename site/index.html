@@ -318,9 +318,9 @@
         <div class="row" style="margin-top:8px;">
           <button class="btn primary" id="mintBtn">CRT AP-Jump Mint |p, a⟩</button>
         </div>
-        <div class="media-dropzone" id="mediaDropzone" title="Drop a file (→ 36B CID leaf), SHA256SUMS manifest (→ batch pointer mint), Shift+drop (→ zero-upload SHA-256 pointer), or .car archive (→ import DAG)">
-          📎 Drop file, <code>SHA256SUMS</code>, or <code>.car</code> · Shift+drop = hash-only pointer
-          <input type="file" id="mediaFileInput" style="display:none;" />
+        <div class="media-dropzone" id="mediaDropzone" title="Drop .md / Obsidian folder (→ named bases + [[links]]), SHA256SUMS / manifest.json (→ batch pointers), .car archive (→ import DAG), any file (→ CID leaf), or Shift+drop (→ zero-upload SHA-256 pointer)">
+          📎 Drop <code>.md</code> / folder, <code>SHA256SUMS</code>, <code>manifest.json</code>, or <code>.car</code> · Shift+drop = hash-only
+          <input type="file" id="mediaFileInput" multiple style="display:none;" />
         </div>
         <div class="row" style="margin-top:6px;">
           <button class="btn small" id="hashFilePointerBtn" title="Compute local SHA-256 of any file without uploading or storing file bytes, and mint a tiny verifiable pointer leaf">Hash File → Pointer (0B stored)</button>
@@ -630,12 +630,33 @@
     <div class="hud-top">
       <button class="btn small hero-reopen-btn" id="hudHeroBtn" title="Toggle Æsahættr Title Overlay (H)">Æ About</button>
       <button class="btn small" id="hudSwarmBtn" title="Join/Leave $0 Serverless WebRTC + Nostr P2P Swarm">⚡ Swarm: Off</button>
+      <button class="btn small" id="hudDocBtn" title="Recompose active base's |p, a⟩ molecules in ascending prime order (D)">📄 Read Base</button>
       <button class="btn small" id="hudMinimalBtn" title="Toggle Dev Inspector Drawer (M)">☰ Inspector</button>
       <button class="btn small" id="hudBlackSkyBtn" title="Toggle Black Sky — hide backdrop graphics (B)">◼ Black Sky</button>
       <button class="btn small" id="hudAscendBtn" disabled title="Ascend to parent container (Alt+Enter)">↑ Ascend</button>
       <button class="btn small" id="hudLockBtn">🔓 Auto</button>
       <button class="btn small" id="hudCenterMintBtn">◎ Mint</button>
       <button class="btn small" id="hudResetBtn">⌂ Root</button>
+    </div>
+
+    <!-- Base Document Reader Overlay (recomposed from ascending prime p molecules) -->
+    <div class="doc-overlay" id="docOverlay" aria-hidden="true">
+      <div class="doc-sheet">
+        <div class="doc-head">
+          <div class="doc-head-title">
+            <button class="btn small" id="docBackBtn" type="button" style="display:none;" title="Return to previous / parent base">← Back</button>
+            <span id="docTitle">Root M</span>
+            <span class="doc-head-meta" id="docMeta">0 molecules</span>
+          </div>
+          <div class="doc-head-actions">
+            <button class="btn small" id="docRawToggleBtn" type="button" title="Toggle rendered Markdown vs raw recomposed text">Raw</button>
+            <button class="btn small" id="docCopyBtn" type="button" title="Copy recomposed text to clipboard">Copy</button>
+            <button class="btn small emerald" id="docDownloadBtn" type="button" title="Download recomposed document (.md / .txt)">Download</button>
+            <button class="btn small" id="docCloseBtn" type="button" title="Close Reader (D / Esc)">✕</button>
+          </div>
+        </div>
+        <div class="doc-body" id="docBody"></div>
+      </div>
     </div>
 
     <!-- Floating omnifield: type any UTF-8 text + Enter to mint directly into your live sky -->
@@ -756,7 +777,7 @@
     workerUrl: "./aesa-worker.js",
     swarmUrl: "./aesa-swarm.js",
     wasmUrl: "./aesa-verifier.wasm",
-    genesisUrl: null,
+    genesisUrl: "./aesa-core.car",
     startMinimal: true,
     startBlackSky: false,
   };

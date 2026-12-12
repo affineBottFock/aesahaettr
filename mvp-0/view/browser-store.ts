@@ -13,6 +13,7 @@
  * Zero `node:*` imports — runs inside a browser Web Worker (or main thread) with zero server trust.
  */
 
+import { bytesFromWord } from "../core/codec/index.ts";
 import { type Mint, deserializeMint, verifyMintGroove } from "../core/record/index.ts";
 import { ROOT_TIMELINE } from "../core/time/index.ts";
 import {
@@ -893,6 +894,8 @@ export class BrowserWitnessDagStore {
     let rejectedMints = 0;
     const validMintCids = new Set<string>();
     const validMintWires = new Map<string, Uint8Array>();
+    const autoBaseLabels: Record<string, string> = {};
+    const utf8Dec = new TextDecoder("utf-8", { fatal: false });
     for (const blk of decoded.blocks) {
       if (blk.codec !== CODEC_RAW) continue;
       if (!referencedMintCids.has(blk.cid)) continue;
@@ -907,9 +910,31 @@ export class BrowserWitnessDagStore {
         }
         validMintCids.add(blk.cid);
         validMintWires.set(blk.cid, blk.bytes);
+        // Self-describing quine manifest auto-labeling (zero out-of-band metadata needed!)
+        if (
+          (mint.place.kind === "model-leaf" || mint.place.kind === "tuned-leaf") &&
+          mint.place.bases.length === 1
+        ) {
+          const b0 = mint.place.bases[0]!;
+          const rootKey = `${b0.B0}:${b0.B1}`;
+          const text = utf8Dec.decode(bytesFromWord(mint.place.modelWord));
+          const hdr = text.match(/^#\s+([^\s—–-]+)\s+[—–-]\s+Self-Hosting/i);
+          if (hdr && hdr[1]) {
+            autoBaseLabels[rootKey] = hdr[1].trim();
+          }
+          const entry = text.match(
+            /\[\[([^\[\]]+)\]\]\s*·\s*sha256:[0-9a-fA-F]{64}\s*\(\d+B\)\s*·\s*base:([01]+:[01]+)/,
+          );
+          if (entry && entry[1] && entry[2]) {
+            autoBaseLabels[`${rootKey}/${entry[2]}`] = entry[1].trim();
+          }
+        }
       } catch {
         rejectedMints++;
       }
+    }
+    if (Object.keys(autoBaseLabels).length > 0) {
+      await this.mergeBaseLabels(autoBaseLabels);
     }
 
     // If a CAR references forged mints, refuse to trust its snapshots wholesale (import only verified mints)

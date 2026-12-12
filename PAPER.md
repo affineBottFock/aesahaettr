@@ -13,9 +13,9 @@
 
 Decentralized spatial and archival systems routinely couple three concerns that do not belong together: (1) *where* a piece of data sits (often represented by fragile floating-point coordinates or arbitrary server-assigned IDs), (2) *when* an event occurred (typically enforced by a global total-ordering blockchain or trusted wall clock), and (3) *who* authored it (baked into every wire record).
 
-We present **Æsahættr**, a strictly layered architecture that separates **mathematical immutability (Layer 0)** from **derived geometric visualization** and **historical social immutability (Layer 1)**. Layer 0 (`core/`, v0.4) is a zero-dependency, pure arbitrary-precision integer (`bigint`) specification that maps arbitrary finite byte strings and nested containers onto exact combinatorial addresses of the quadratic Mandelbrot set $M$ via Lavaurs characteristic root-ray pairs and associative tuning. Time is anchored directly to the prime numbers $\mathbb{P}$ without `prev` hash-chains or global ordinals; the canonical profinite splitting $\widehat{\mathbb{Z}} \cong \mathbb{Z}_2 \times \widehat{\mathbb{Z}}_{\text{odd}}$ couples each prime $p$ to a deterministic spatial groove cell $\Phi_L(p)$ in $\mathbb{Z}_2$ while reserving $\widehat{\mathbb{Z}}_{\text{odd}}$ for orthogonal **Prüfer temporal lenses** $U(r, Q)$ that provide disjoint forks, hierarchical time dilation, and Chinese Remainder Theorem (CRT) meeting channels. Standalone `v4` molecules $|p, a\rangle$ carry zero owner identity and zero timeline tags on wire.
+We present **Æsahættr**, a strictly layered architecture that separates **mathematical immutability (Layer 0)** from **derived geometric visualization** and **historical social immutability (Layer 1)**. Layer 0 (`core/`, v0.4) is a zero-dependency, pure arbitrary-precision integer (`bigint`) specification that maps arbitrary finite byte strings and nested containers onto exact combinatorial addresses of the quadratic Mandelbrot set $M$ via Lavaurs characteristic root-ray pairs and associative tuning. Time is anchored directly to the prime numbers $\mathbb{P}$ without `prev` hash-chains or global ordinals; the canonical profinite splitting $\widehat{\mathbb{Z}} \cong \mathbb{Z}_2 \times \widehat{\mathbb{Z}}_{\text{odd}}$ couples each prime $p$ to a deterministic spatial groove cell $\Phi_L(p)$ in $\mathbb{Z}_2$ while reserving $\widehat{\mathbb{Z}}_{\text{odd}}$ for orthogonal **Prüfer temporal lenses** $U(r, Q)$ that provide disjoint forks, hierarchical time dilation, and Chinese Remainder Theorem (CRT) meeting channels. Standalone `v4` molecules $\lvert p, a\rangle$ carry zero owner identity and zero timeline tags on wire.
 
-Above this frozen core, we construct: (i) a derived geometric engine (`numerics/`) and interactive first-person celestial viewer (`#camSphere`) driven by the exact group isomorphism $\mathrm{Isom}^+(\mathbb{H}^3) \cong \mathrm{PSL}(2,\mathbb{C}) \cong \mathrm{SO}^+(3,1)$ paired with `FrameStack` soft-rebasing for unbounded fractal depth; and (ii) a Layer-1 content-addressed IPLD Witness DAG (`storage/` & `userland/`) supporting cost-of-observation causal pinning, cryptographically provable offline equivocation detection without global consensus, post-quantum observer envelopes (`ML-DSA-44`, `ML-DSA-65`, `SLH-DSA`), compact 32-bin DFT wave headers for $O(1)$ gossip similarity, and 36-byte deterministic media indirection pointers. We evaluate the complete TypeScript reference implementation (`mvp-0`), verified by a mechanically enforced purity boundary (`13` core files, zero external/numeric imports) and `26` automated test suites (`119` passing tests) including crash-safe batched storage, `CutProfile` v1 deterministic cutting, `AES-256-GCM` / `scrypt` AEAD payload vaults, `0x84` anchor-relative wire streams, and live **two-node HTTP** incremental `?since=` delta sync with media replication and equivocation proofs. Wide-area / IPFS / libp2p discovery remains Future Work built on this protocol groundwork.
+Above this frozen core, we construct: (i) a derived geometric engine (`numerics/`) with rigorous directed-rounding interval-arithmetic Krawczyk certification and an interactive first-person celestial viewer (`#camSphere`) driven by the exact group isomorphism $\mathrm{Isom}^+(\mathbb{H}^3) \cong \mathrm{PSL}(2,\mathbb{C}) \cong \mathrm{SO}^+(3,1)$ paired with `FrameStack` soft-rebasing for unbounded fractal depth; (ii) a Layer-1 content-addressed IPLD Witness DAG (`storage/` & `userland/`) supporting cost-of-observation causal pinning, cryptographically provable offline equivocation detection without global consensus, post-quantum observer envelopes (`ML-DSA-44`, `ML-DSA-65`, `SLH-DSA`), compact 32-bin DFT wave headers for $O(1)$ gossip similarity, standard IPLD CAR v1 archives, Kubo/IPFS gateway bridging, a live libp2p mesh, a multi-tenant Blind Witness Relay (`relay/`), and 36-byte deterministic media indirection pointers; and (iii) a formally checked Bend 2 verifier compiled to a zero-import WebAssembly module (`aesa-verifier.wasm`), running inside a zero-server static browser universe (`site/`) with `$0` WebRTC + Nostr P2P swarm sync, ascending-prime Base Document recomposition, and a self-hosting mathematical quine (`site/aesa-core.car`) that stores and recovers the frozen Layer-0 `core/` kernel verbatim from a single Mandelbrot portal. We evaluate the complete TypeScript reference implementation (`mvp-0`), verified by a mechanically enforced purity boundary (`13` core files, zero external/numeric imports) and `35` automated test suites (`160` passing tests).
 
 ---
 
@@ -26,7 +26,7 @@ Content-addressed networks such as IPFS solve *exact identity* for opaque byte b
 Æsahættr addresses these tensions through four architectural principles:
 
 1. **Geometry is canonical integer identity.** Every finite payload and every nested container has an exact, deterministic combinatorial address in the quadratic Mandelbrot set $M$, computed solely in arbitrary-precision integer arithmetic (`bigint`). Derived floating-point coordinates never participate in equality.
-2. **Profinite spacetime without `prev` pointers in `core/`.** A prime tick $p \in \mathbb{P}$ binds to space through $\mathbb{Z}_2$ and to observer-selected temporal topologies through $\widehat{\mathbb{Z}}_{\text{odd}}$, giving every spacetime molecule $|p, a\rangle$ local anti-spoofing verification without global state or wire-level user identity.
+2. **Profinite spacetime without `prev` pointers in `core/`.** A prime tick $p \in \mathbb{P}$ binds to space through $\mathbb{Z}_2$ and to observer-selected temporal topologies through $\widehat{\mathbb{Z}}_{\text{odd}}$, giving every spacetime molecule $\lvert p, a\rangle$ local anti-spoofing verification without global state or wire-level user identity.
 3. **Relativistic celestial navigation.** Lifting $M$ onto $S^2 = \partial\mathbb{H}^3$ and navigating with the double cover $M \in \mathrm{SL}(2,\mathbb{C})\twoheadrightarrow\mathrm{SO}^+(3,1)$ eliminates perspective FOV distortion, interior-shell clipping, and `f64` Möbius cancellation.
 4. **Historical immutability via mutual witnessing.** Layer 0 establishes *mathematical* immutability (a molecule is a timeless arithmetic fact). Layer 1 establishes *historical* immutability: peers publish content-addressed causal snapshots (`prevCIDs`), pin observed peers into their own lightcones, and prove offline history rewrites cryptographically upon reconnect — with zero global ledger.
 
@@ -41,7 +41,9 @@ Layer 0 (`mvp-0/core/`) is frozen behind a static boundary checker forbidding im
 Under the quadratic polynomial $f_c(z) = z^2 + c$, rational external angles $\theta \in [0, 1)$ evolve under the doubling map $\sigma(\theta) = 2\theta \bmod 1$ and admit unique reduced preperiodic binary expansions `.u(v)` (`core/word/`), represented purely by `(preperiod: number, period: number, bits: bigint)`.
 
 - **Leaves (arbitrary finite payloads):** Any $L$-bit byte string (MSB-first, UTF-8 for text) representing integer $N \in [0, 2^L - 1]$ maps injectively to the terminated dyadic Misiurewicz external angle:
-  $$\theta(w) = .w1(0) = \frac{2N + 1}{2^{L+1}}$$
+
+$$\theta(w) = .w1(0) = \frac{2N + 1}{2^{L+1}}$$
+
   The mandatory trailing `1` bit disambiguates length from trailing zero bytes. The empty payload (`""`, $L = 0$) maps to the unique root tip $\frac{1}{2} = .1(0)$, which Layer 1 reuses as a canonical empty visit marker.
 - **Centers / Containers (Lavaurs root pairs):** A hyperbolic component of exact period $n \ge 1$ is uniquely identified by its Lavaurs characteristic root-ray pair $(B_0, B_1)$ of binary blocks of length $n$ (`core/combinatorics/`). Every tuning alphabet accepted by `core/` must pass `isValidRootPair(B0, B1)` locally in pure `bigint` arithmetic (verified against Lavaurs Corollary 3.3 counts $\nu(n)$ for all periods $n = 1 \dots 12$).
 
@@ -51,7 +53,7 @@ Entering a baby Mandelbrot copy $M_A$ anchored at root pair $A = (B_0, B_1)$ act
 
 $$\hat{T}_A(0) = B_0, \qquad \hat{T}_A(1) = B_1, \qquad \hat{T}_A |w\rangle = |A \cdot w\rangle$$
 
-Tuning is associative and strictly order-preserving on $\mathbb{R}/\mathbb{Z}$. Crucially, naïvely expanding nested tuning chains produces exponential bit blowup ($|B_0|^d$ at nesting depth $d$). Æsahættr therefore stores every `Address` (`core/address/`) in **factorized form**:
+Tuning is associative and strictly order-preserving on $\mathbb{R}/\mathbb{Z}$. Crucially, naïvely expanding nested tuning chains produces exponential bit blowup ($\lvert B_0\rvert^d$ at nesting depth $d$). Æsahættr therefore stores every `Address` (`core/address/`) in **factorized form**:
 
 $$a = \bigl(\text{kind} \in \{\text{model-leaf},\, \text{center},\, \text{tuned-leaf}\},\; \text{bases} = [A_1, \dots, A_d],\; \text{modelWord}\bigr)$$
 
@@ -66,14 +68,20 @@ The profinite integers split canonically into two algebraically orthogonal rings
 $$\widehat{\mathbb{Z}} \;=\; \varprojlim_n \mathbb{Z}/n\mathbb{Z} \;\cong\; \underbrace{\mathbb{Z}_2}_{\text{spatial groove }\Phi_L(p)} \;\times\; \underbrace{\prod_{q \ge 3\text{ odd prime}} \mathbb{Z}_q}_{\text{Prüfer temporal topology }\widehat{\mathbb{Z}}_{\text{odd}}}$$
 
 1. **Spatial Groove $\Phi_L(p)$ in $\mathbb{Z}_2$ (`PHI_VERSION = 2`, `bitrev-dyadic`):**
-   $$\Phi_L(2) = 0, \qquad \Phi_L(p) = \mathrm{rev}_L\!\left(\frac{p - 1}{2}\right) \in \{0, \dots, 2^L - 1\} \quad (p \ge 3)$$
+
+$$\Phi_L(2) = 0, \qquad \Phi_L(p) = \mathrm{rev}_L\!\left(\frac{p - 1}{2}\right) \in \{0, \dots, 2^L - 1\} \quad (p \ge 3)$$
+
    where $\mathrm{rev}_L$ reverses the lowest $L$ bits. The groove is strictly prefix-nested across $L$, and the protocol pins the cell width deterministically from $p$ with **zero wire overhead**:
-   $$L(p) = \mathrm{clamp}\!\left(\left\lfloor \frac{\mathrm{bitLength}(p)}{4} \right\rfloor,\; 4,\; 12\right)$$
+
+$$L(p) = \mathrm{clamp}\!\left(\left\lfloor \frac{\mathrm{bitLength}(p)}{4} \right\rfloor,\; 4,\; 12\right)$$
+
    Pinning $L(p)$ eliminates sender-controlled lightcone inflation: an adversary cannot claim a looser cell width on wire to forge groove consistency.
 
 2. **Prüfer Temporal Lenses in $\widehat{\mathbb{Z}}_{\text{odd}}$ (`core/time/prufer.ts`):**
    A temporal branch is a clopen ball:
-   $$U(r, Q) = \{ p \in \mathbb{P} : p \equiv r \pmod Q \}, \qquad Q \ge 1 \text{ odd},\; \gcd(r, Q) = 1$$
+
+$$U(r, Q) = \{ p \in \mathbb{P} : p \equiv r \pmod Q \}, \qquad Q \ge 1 \text{ odd},\; \gcd(r, Q) = 1$$
+
    with `ROOT_TIMELINE` $= U(0, 1)$. This topology yields four algebraic properties with zero protocol special-casing:
    - **CRT space–time orthogonality:** Because $\gcd(Q, 2^{L+1}) = 1$ for every odd $Q$, any temporal lens $U(r, Q)$ and spatial groove cell $\Phi_L(p)$ combine into a unique arithmetic progression modulo $Q \cdot 2^{L+1}$, guaranteeing infinitely many valid primes by Dirichlet's theorem (`findEraNear`).
    - **Disjoint forks:** Distinct residues $r_1 \not\equiv r_2 \pmod q$ modulo the same odd prime $q$ share zero primes.
@@ -84,7 +92,7 @@ $$\widehat{\mathbb{Z}} \;=\; \varprojlim_n \mathbb{Z}/n\mathbb{Z} \;\cong\; \und
 
 `core/record/` defines three canonical binary frames using unsigned LEB128 `varUint` integers:
 
-- **Standalone Mint `|p, a⟩` (`0x04`):** `0x04 || varUint(p) || FactorizedAddressBody(place)`. Contains **no timeline tag and no owner ID**. A single molecule simultaneously passes every Prüfer lens $\langle Q, r|$ satisfying $p \equiv r \pmod Q$.
+- **Standalone Mint `|p, a⟩` (`0x04`):** `0x04 || varUint(p) || FactorizedAddressBody(place)`. Contains **no timeline tag and no owner ID**. A single molecule simultaneously passes every Prüfer lens $\langle Q, r\rvert$ satisfying $p \equiv r \pmod Q$.
 - **Anchor-Relative Mint (`0x84`):** Encodes `{ popCount, pushBases }` relative to a session anchor stack `anchorBases`, bounding per-mint wire cost to $O(1)$ bytes even at fractal nesting depth $10^6$.
 - **Handshake Invite (`0x04`):** `(⟨Q, r|, |p, a⟩)` explicitly introduces a peer to a Prüfer lens alongside a witnessing molecule $p \in U(r, Q)$.
 
@@ -98,25 +106,27 @@ Every create, deserialize, and verify call enforces five local invariants withou
 
 To make the Layer-0 / `#userLand` boundary explicit in both prose and code, Æsahættr adopts a four-symbol Bra-Ket notation mapped 1-to-1 to concrete types:
 
-- **Ket $|p, a\rangle$:** Objective, identity-free `core/` `Mint`.
-- **Bra $\langle Q, r|$ or $\langle H, q|$:** Subjective observer lens (`TimelineBall` polarizer or `#camSphere` frustum anchored at container $H$).
+- **Ket $\lvert p, a\rangle$:** Objective, identity-free `core/` `Mint`.
+- **Bra $\langle Q, r\rvert$ or $\langle H, q\rvert$:** Subjective observer lens (`TimelineBall` polarizer or `#camSphere` frustum anchored at container $H$).
 - **Operators $\hat{T}_A, \hat{\Pi}_{Q,r}, \hat{M}_H^{-1}$:** Lavaurs tuning, Prüfer projection ($\hat{\Pi}^2 = \hat{\Pi}$), and hyperbolic rebase.
 - **Bracket $\langle \text{lens} \mid \text{state}\rangle$:** Subjective evaluation or viewport projection:
 
-$$\text{pixel} \;=\; \underbrace{\langle H, q \mid}_{\text{\#camSphere frustum}} \;\underbrace{\hat{M}_H^{-1}}_{\text{soft-rebase}} \;\underbrace{\hat{\Pi}_{Q,r}}_{\text{Prüfer polarizer}} \;\underbrace{|p, a\rangle}_{\text{raw core/ Mint}}$$
+$$\text{pixel} \;=\; \underbrace{\langle H, q \mid}_{\text{\#camSphere frustum}} \;\underbrace{\hat{M}_H^{-1}}_{\text{soft-rebase}} \;\underbrace{\hat{\Pi}_{Q,r}}_{\text{Prüfer polarizer}} \;\underbrace{\lvert p, a\rangle}_{\text{raw core/ Mint}}$$
 
 ### 3.2 Derived Geometry (`numerics/`)
 
 `mvp-0/numerics/` computes derived coordinates strictly outside equality:
-- **Ray landing & rigorous interval-arithmetic Krawczyk certification (`ray.ts`, `newton.ts`, `interval.ts`, `krawczyk.ts`):** Traces external rays to $\partial M$ and refines hyperbolic centers / Misiurewicz points with deflated Newton in `f64`. Every solved landmark is then rigorously certified via a zero-dependency **directed-rounding IEEE-754 interval arithmetic** engine (`nextDown`/`nextUp` binary64 ULP stepping) evaluating the Moore/Rump complex Krawczyk operator
-  $$K(B) \;=\; c_0 - Y \cdot F([c_0]) + \bigl(1 - Y \cdot F'(B)\bigr)(B - c_0)$$
+- **Ray landing & rigorous interval-arithmetic Krawczyk certification (`ray.ts`, `newton.ts`, `interval.ts`, `krawczyk.ts`):** Traces external rays to $\partial M$ and refines hyperbolic centers / Misiurewicz points with deflated Newton in `f64`. Every solved landmark is then rigorously certified via a zero-dependency **directed-rounding IEEE-754 interval arithmetic** engine (`nextDown`/`nextUp` binary64 ULP stepping) evaluating the Moore/Rump complex Krawczyk operator:
+
+$$K(B) \;=\; c_0 - Y \cdot F([c_0]) + \bigl(1 - Y \cdot F'(B)\bigr)(B - c_0)$$
+
   Confirming $K(B) \subset \mathrm{int}(B)$ (with exact sub-period exclusion $0 \notin f_B^d(0)$ for all proper divisors $d \mid p$) proves existence, uniqueness, and simplicity of the root $c^* \in B$, outputting a self-contained, independently verifiable `KrawczykCertificate` (`verifyKrawczykCertificate()`, exposed via `POST /v1/certify` and `aesa certify`).
 - **Green's potential & 3D lifts:** Maps escape potential $G_M(c)$ and local scale altitude into the Poincaré Bulk Ball $B^3 \cong \mathbb{H}^3$ and Hopf fibration $S^3 \to S^2$.
 - **Soft-rebasing (`FrameStack`):** Descending into a baby copy $M_A$ resets the local straightened coordinate frame to `halfW = 1.9`, eliminating `f64` underflow across arbitrary nesting depths. For deep 2D boundary zooms past `halfW < 1e-13`, BigInt reference-orbit perturbation (`perturbation/`) renders smooth escape tiles cleanly.
  
 ### 3.3 Exact SL(2, ℂ) Double-Cover Lorentz Sky Camera (`#camSphere`)
 
-Early 3D prototypes that placed mints on an interior ball shell ($r \approx 0.75$) and translated the camera via gyrovector Möbius addition (`mobiusAddB3`) encountered two fundamental failures: (i) the observer flew *past* the interior shell at $\approx 3\times$ zoom, flipping tight sibling constellations behind the camera before they could separate; and (ii) composing boosts as $a \in B^3$ suffered catastrophic $1 - |a|^2 \to 0$ `f64` cancellation past rapidity $\rho \approx 15$ alongside Wigner–Thomas rotation drift.
+Early 3D prototypes that placed mints on an interior ball shell ($r \approx 0.75$) and translated the camera via gyrovector Möbius addition (`mobiusAddB3`) encountered two fundamental failures: (i) the observer flew *past* the interior shell at $\approx 3\times$ zoom, flipping tight sibling constellations behind the camera before they could separate; and (ii) composing boosts as $a \in B^3$ suffered catastrophic $1 - \lvert a\rvert^2 \to 0$ `f64` cancellation past rapidity $\rho \approx 15$ alongside Wigner–Thomas rotation drift.
 
 `#camSphere` (`mvp-0/view/lorentz.js`) resolves both issues using the exact group isomorphism
 
@@ -186,7 +196,8 @@ The reference implementation (`mvp-0/`) is written in strict TypeScript on Node.
 | **Transport & Interfaces** | `transport/`, `relay/`, `api/`, `cli/`, `view/`, `index.ts` | Live libp2p mesh (TCP/Noise/Yamux/GossipSub/mDNS + `/aesa/v1/car-sync/1.0.0`), Kubo/IPFS bridge, multi-tenant Blind Witness Relay (`HTTP 402` `L402`/`XMR402`, strict `AENC` blind mode, `aesa watch`), bounded REST v1 + JSON-RPC 2.0 + `0x84`/CAR streams, `openAesaNode` SDK, headless `aesa` CLI, dual-runtime Node & zero-server static browser `#camSphere` $\mathrm{SL}(2,\mathbb{C})$ explorer (`aesa-worker.js` + IndexedDB + CAR v1) | Verified via live 3-node libp2p mesh sync, blind relay folder sync, equivocation gossip, broker discovery, HTTP delta sync, static Web Worker bundle & benchmark |
 
 **Verification Suite Results (`npm run typecheck && npm run check:boundary && npm test && npm run bench`):**
-- **32 / 32 test suites, 144 / 144 tests passing** (covering frozen `core/` v0.4, interval Krawczyk, indexer/broker, CAR v1, live 3-node libp2p mesh, multi-tenant Blind Witness Relay & encrypted `aesa watch` sync, Bend 2 proof-checked parity, and standalone zero-import WASM verification).
+- **35 / 35 test suites, 160 / 160 tests passing** (covering frozen `core/` v0.4, interval Krawczyk, indexer/broker, CAR v1, live 3-node libp2p mesh, multi-tenant Blind Witness Relay & encrypted `aesa watch` sync, Bend 2 proof-checked parity, standalone zero-import WASM verification, `$0` WebRTC + Nostr P2P swarm protocol, content-pointer / Markdown / Base Reader recomposition, and the self-hosting `core/` source quine round-trip).
+- **Self-Hosting Mathematical Quine (`userland/self-quine.ts`, `tests/vectors/self-quine.test.ts`, `npm run mint:self`):** All 13 frozen `core/` TypeScript files plus `aesa-verifier.wasm.sha256` (139.2 KiB source) mint in pure integer arithmetic (~2.3 s) under a single root minibrot (`Root M → aesahaettr`) with a self-describing on-wire `MANIFEST` and export to standard IPLD CAR v1 (`site/aesa-core.car`, 182.3 KiB, 319 v4 molecules). Cold re-import into an empty store recovers every source file byte-for-byte identically (100% SHA-256 match) in ascending prime $p$ order without out-of-band metadata.
 - **Verified Bend 2 Kernel & Zero-Import WASM (`tests/vectors/bend-core.test.ts`, `tests/vectors/wasm-verifier.test.ts`):** All 11 Bend 2 modules pass `bend --check-only` (`ALL PROOFS CHECK`), matching `core/` v0.4 byte-for-byte across Baillie-PSW (including $> 2^{81}$ Strong Lucas cosmic primes), all period 2–6 Lavaurs root pairs + forged pairs, Prüfer CRT intersections, v4 Mint/Invite/`0x84` RelativeMint decoding, and fork-join batches. The freestanding `wasm32` build (`bend/wasm/aesa-verifier.wasm`, `250.0 KiB` raw / `32.0 KiB` Brotli, zero external imports) verifies a 1,024-molecule mixed batch cleanly inside linear memory in both Node 24 and browsers.
 - **Combinatorics & Tuning:** Exact Lavaurs pair counts matching Corollary 3.3 for periods $n = 1 \dots 12$; exact center-partner lookup for periods $2 \dots 9$; deep nested tuning and lazy equality verified without flat expansion.
 - **Interval Krawczyk Certification (`tests/vectors/krawczyk.test.ts`):** Directed-rounding ULP enclosure soundness verified across cancellation and subnormals; period 1–7 centers and Misiurewicz landmarks certified in ~0.12 ms/cert (`rigorousRadius ~ 10^{-15}`, `contractionBound ~ 10^{-14}`); tampered, sub-period, and multi-root boxes deterministically rejected.
@@ -202,7 +213,7 @@ The reference implementation (`mvp-0/`) is written in strict TypeScript on Node.
 - **Sybil Bounds on Anonymous Visit Mass:** Because Layer-0 molecules are identity-free, raw counts of anonymous empty visit mints (`|p, (bases, .1(0))⟩`) cannot serve as Sybil-resistant popularity without `#userLand` weighting by witnessed peer diversity, author reputation, or groove tightness.
 - **Equivocation Scope:** Provable equivocation requires a signed `#userLand` witness envelope; completely unsigned molecules remain mathematically verifiable in Layer 0 but cannot prove that two divergent histories came from the same actor.
 - **Future Work:**
-  1. **Serverless browser-to-browser P2P swarm & Layer-1 WASM extensions:** layer WebRTC DataChannels + public Nostr/WebTorrent rendezvous on top of the zero-server static `#camSphere` worker (`site/aesa-worker.js` + IndexedDB + `aesa-verifier.wasm`) for $0 tab-to-tab `SpectralDigest` resonance and CAR v1 delta exchange, and expand Bend 2 coverage to selected Layer-1 CAR/Merkle checks and deeper kernel proofs (`bend --verdict`).
+  1. **Expanded Bend 2 Layer-1 proofs & browser-side vault tooling:** extend formal Bend 2 verification (`bend --verdict`) from Layer-0 grooves/codecs into selected Layer-1 CAR/Merkle checks, add 1-click `.tar` directory extraction for multi-file containers inside `#camSphere`, and wire optional browser-side Blind Witness Relay encrypted vault sync.
   2. **NAT traversal & relay hardening for public internet meshes:** add libp2p Circuit Relay v2 / AutoNAT / WebSocket-TLS / WebTransport listeners and encrypted at-rest keystore support (`identity.json` sealing) for unattended public deployments.
   3. Optional ECPP primality certificates if deployment ticks ever exceed the $2^{81}$ deterministic Miller–Rabin ceiling and require proof beyond strengthened Baillie–PSW.
 

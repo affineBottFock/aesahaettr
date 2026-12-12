@@ -2,7 +2,7 @@
 
 *Companion to `mvp-0/spec/laws.md`, `mvp-0/spec/conventions.md`, and `PAPER.md`.*
 
-Layer 0 (`mvp-0/core/`) defines **objective spacetime states** $|p, a\rangle$ using only exact arbitrary-precision integer arithmetic (`bigint`). It never imports floating-point geometry, cryptographic hashes, storage, or network identity.
+Layer 0 (`mvp-0/core/`) defines **objective spacetime states** $\lvert p, a\rangle$ using only exact arbitrary-precision integer arithmetic (`bigint`). It never imports floating-point geometry, cryptographic hashes, storage, or network identity.
 
 ---
 
@@ -10,13 +10,17 @@ Layer 0 (`mvp-0/core/`) defines **objective spacetime states** $|p, a\rangle$ us
 
 Under the quadratic family $f_c(z) = z^2 + c$, external rays at rational angles $\theta \in [0, 1)$ under angle doubling $\theta \mapsto 2\theta \pmod 1$ partition $M$ combinatorially:
 
-- **Canonical Word `.u(v)` (`core/word/`):** Every rational external angle has a unique reduced preperiodic binary expansion `.u(v)` (preperiod length $|u|$, minimal period $|v|$).
+- **Canonical Word `.u(v)` (`core/word/`):** Every rational external angle has a unique reduced preperiodic binary expansion `.u(v)` (preperiod length $\lvert u\rvert$, minimal period $\lvert v\rvert$).
 - **Leaves (arbitrary data payloads, `core/codec/`):** Any finite byte sequence of length $L$ bits (MSB-first, UTF-8 for text) encodes canonically as the terminated dyadic angle:
-  $$\theta(w) = .w1(0) = \frac{2N + 1}{2^{L+1}}$$
+
+$$\theta(w) = .w1(0) = \frac{2N + 1}{2^{L+1}}$$
+
   The trailing `1` terminator prevents collisions between trailing zero bits and byte length. The empty payload `""` ($L = 0$) maps to the unique tip $\frac{1}{2} = .1(0)$ (used in Layer 1 for empty visit markers).
 - **Centers / Containers (`core/combinatorics/`):** A hyperbolic component of exact period $n$ is named by its unique **Lavaurs characteristic root ray pair** $(B_0, B_1)$ of binary blocks of length $n$ (`isValidRootPair(B0, B1)`).
 - **Associative Tuning (`core/tuning/`, `core/address/`):** Entering a child baby Mandelbrot copy $M_A$ anchored at root pair $A = (B_0, B_1)$ acts by symbol substitution $0 \mapsto B_0$, $1 \mapsto B_1$ on any model word:
-  $$\hat{T}_A |w\rangle = |A \cdot w\rangle$$
+
+$$\hat{T}_A \lvert w\rangle = \lvert A \cdot w\rangle$$
+
   Addresses stay **factorized** on wire and in memory as `(kind, bases: Alphabet[], modelWord: Word)`, avoiding exponential flat expansion at deep nesting levels while supporting exact lazy cross-base equality.
 
 ---
@@ -37,7 +41,9 @@ Every prime $p \ge 2$ opens a deterministic dyadic spatial cell of width $2^{-L}
 
 ### 2.2 The Odd-Profinite Prüfer Temporal Topology (`core/time/prufer.ts`)
 A temporal lens is a clopen ball:
+
 $$U(r, Q) = \{p \in \mathbb{P} : p \equiv r \pmod Q\}, \qquad Q \ge 1 \text{ odd},\; \gcd(r, Q) = 1$$
+
 - **Root `#0Timeline`:** $U(0, 1)$ (all primes).
 - **Strictly disjoint forks:** Distinct residues $r_1 \not\equiv r_2 \pmod q$ for the same odd prime $q$ share **zero** primes.
 - **Synchronous meeting channels:** Coprime lenses $U(r_A, Q_A)$ and $U(r_B, Q_B)$ intersect infinitely often (by CRT + Dirichlet) at $U(r_{AB}, \mathrm{lcm}(Q_A, Q_B))$.

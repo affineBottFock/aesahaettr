@@ -3,8 +3,14 @@ import {
   detectPointersInText,
   formatLocalFilePointer,
   isChecksumManifestFilename,
+  isJsonManifestFilename,
+  isMarkdownFilename,
+  parseJsonArtifactManifest,
+  parseMarkdownNote,
   parseRoomSlugFromLocation,
   parseSha256SumsManifest,
+  recomposeMolecules,
+  renderRecomposedDocumentHtml,
   sanitizeOpenHref,
   sha256HexClient,
   sha256HexPure,
@@ -74,5 +80,119 @@ describe("Action Plan 7: Zero-Server Pointer, Checksum & ?room= Helpers", () => 
     expect(parseRoomSlugFromLocation("", "#room=mirror-01")).toBe("mirror-01");
     expect(parseRoomSlugFromLocation("?room=<script>bad</script>")).toBe("scriptbad/script");
     expect(parseRoomSlugFromLocation("", "#m=04010203")).toBeNull();
+  });
+
+  it("extracts [[wikilinks]] with aliases/anchors as navigable pointers", () => {
+    const ptrs = detectPointersInText(
+      '"See [[Hopf S3#Fibers|Hopf Fibrations]] and [[Prüfer Lenses.md]]"',
+    );
+    expect(ptrs.map((p) => p.kind)).toEqual(["wikilink", "wikilink"]);
+    expect(ptrs[0]?.wikilinkTarget).toBe("Hopf S3");
+    expect(ptrs[0]?.displayLabel).toBe("Hopf Fibrations");
+    expect(ptrs[1]?.wikilinkTarget).toBe("Prüfer Lenses");
+  });
+
+  it("parses Markdown / Obsidian notes (frontmatter, headings, pointers, bullets, [[wikilinks]]) into spatial stars", () => {
+    const md = [
+      "---",
+      "title: Hyperbolic Sky Notes",
+      "tags: [math, pkm]",
+      "---",
+      "# Hyperbolic Sky Notes",
+      "",
+      "## Key Mirrors",
+      "- magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+      "- Related: [[Mandelbrot Renormalization|Renorm]] and [[Prufer Lens]]",
+      "",
+      "```ts",
+      "// # Not a heading inside fenced code block",
+      "const fake = '[[IgnoredInCode]]';",
+      "```",
+      "",
+      "- Pure client-side IndexedDB + CAR v1 archive",
+    ].join("\n");
+
+    expect(isMarkdownFilename("vault/Hyperbolic.md")).toBe(true);
+    expect(isMarkdownFilename("README.markdown")).toBe(true);
+    expect(isMarkdownFilename("weights.gguf")).toBe(false);
+
+    const parsed = parseMarkdownNote(md, "Hyperbolic.md");
+    expect(parsed.baseLabel).toBe("Hyperbolic");
+    expect(parsed.title).toBe("Hyperbolic Sky Notes");
+    expect(parsed.wikilinks).toEqual(["Mandelbrot Renormalization", "Prufer Lens"]);
+    expect(parsed.stars).toEqual([
+      "# Hyperbolic Sky Notes",
+      "## Key Mirrors",
+      "- magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+      "- Related: [[Mandelbrot Renormalization|Renorm]] and [[Prufer Lens]]",
+      "```ts",
+      "// # Not a heading inside fenced code block",
+      "const fake = '[[IgnoredInCode]]';",
+      "```",
+      "- Pure client-side IndexedDB + CAR v1 archive",
+    ]);
+  });
+
+  it("recomposes molecules by ascending prime p into lossless Markdown or flowing text and sanitizes HTML", () => {
+    // Out-of-order molecules simulating P2P arrival
+    const hash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    const doc = recomposeMolecules([
+      { id: "m3", p: "1021", label: `"- [x] Verify sha256:${hash}"`, wireBytes: 210 },
+      { id: "m1", p: "1009", label: '"# Action Plan <script>alert(1)</script>"', wireBytes: 180 },
+      { id: "m2", p: "1013", label: '"See [[Prufer Lens|Lenses]] & https://aesahaettr.com"', wireBytes: 195 },
+    ]);
+    expect(doc.mode).toBe("markdown");
+    expect(doc.entries.map((e) => e.p)).toEqual(["1009", "1013", "1021"]);
+    const html = renderRecomposedDocumentHtml(doc);
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).toContain('data-doc-wikilink="Prufer Lens"');
+    expect(html).toContain('data-doc-mint-id="m1"');
+    expect(html).toContain('href="https://aesahaettr.com"');
+
+    // Flowing grapheme stream recomposition
+    const stream = recomposeMolecules([
+      { id: "g3", p: "1019", label: '"!"' },
+      { id: "g1", p: "1009", label: '"H"' },
+      { id: "g2", p: "1013", label: '"i"' },
+    ]);
+    expect(stream.mode).toBe("stream");
+    expect(stream.rawText).toBe("Hi!");
+  });
+
+  it("parses structured and flat JSON artifact manifests into verifiable pointer entries", () => {
+    const h1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const h2 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    expect(isJsonManifestFilename("manifest.json")).toBe(true);
+    expect(isJsonManifestFilename("notes.md")).toBe(false);
+
+    const structured = parseJsonArtifactManifest(
+      JSON.stringify({
+        base: "OSS-Index-v1",
+        items: [
+          { name: "model-a.gguf", sha256: h1, size: 1024 },
+          { name: "model-b.gguf", magnet: "magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01" },
+          `sha256:${h2} raw-entry.bin`,
+        ],
+      }),
+      "release.json",
+    );
+    expect(structured?.baseLabel).toBe("OSS-Index-v1");
+    expect(structured?.entries).toEqual([
+      `sha256:${h1} model-a.gguf (1024B)`,
+      "magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01 model-b.gguf",
+      `sha256:${h2} raw-entry.bin`,
+    ]);
+
+    const flat = parseJsonArtifactManifest(
+      JSON.stringify({ "weights.bin": h1, "mirror.txt": "https://example.org/mirror.txt" }),
+      "checksums.json",
+    );
+    expect(flat?.baseLabel).toBe("checksums");
+    expect(flat?.entries).toEqual([
+      `sha256:${h1} weights.bin`,
+      "https://example.org/mirror.txt mirror.txt",
+    ]);
   });
 });

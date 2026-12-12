@@ -87,7 +87,7 @@ describe("Serverless Browser Swarm (BIP-340 Nostr + WebRTC CAR chunking + Browse
   it("normalizes room names, breaks offer glare deterministically, and parses dead-drops", () => {
     expect(normalizeSwarmRoom("  My Room!!  ")).toBe("myroom");
     expect(normalizeSwarmRoom("")).toBe("commons");
-    expect(roomTopicTag("Prufer-3:1")).toBe("aesa-sky-v1:prufer-3:1");
+    expect(roomTopicTag("Prufer-3:1")).toBe("aesa-sky-v2:prufer-3:1");
 
     expect(shouldInitiateOffer("0001", "ffff")).toBe(true);
     expect(shouldInitiateOffer("ffff", "0001")).toBe(false);
