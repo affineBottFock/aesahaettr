@@ -89,11 +89,33 @@ Exit codes: `0` on success, `1` on verification/command error, `2` if `import` o
 
 ## 3. Blind Witness Relay (BWR) & Encrypted Folder Sync (`relay/`)
 
-Multi-tenant blind relay gateway (`relay/gateway.ts`, `relay/payment.ts`, `relay/sync.ts`) providing:
-- Per-vault isolated `WitnessDagStore` under `<rootDir>/vaults/<vaultId>/` (opaque vault IDs, zero email/accounts)
-- Strict blind mode (default): rejects non-`AENC` plaintext leaves/media chunks with `HTTP 422`
-- Per-vault storage quotas (`HTTP 413`) and zero-KYC `HTTP 402` challenges (`L402` Lightning macaroons + `XMR402` Monero tx proofs)
-- Bidirectional encrypted folder/vault sync via `aesa watch` (filenames, directory trees, and contents are sealed inside `AENC` with `aad = vaultId`)
+Multi-tenant blind relay gateway (`relay/gateway.ts`, `relay/payment.ts`, `relay/sync.ts`) with automatic `br`/`gzip` JSON compression, isolated per-vault `WitnessDagStore`s (`<rootDir>/vaults/<vaultId>/`), strict `AENC` blind enforcement, storage quotas, and pluggable zero-KYC HTTP `402` rails (`L402` Lightning + `XMR402` Monero).
+
+### Relay HTTP Endpoints
+
+| Method & Path | Auth | Description |
+| --- | --- | --- |
+| `GET /` or `GET /relay/info` | Public | Relay metadata, `blindMode`, `publicReads`, active payment rails, pricing tiers, and vault count |
+| `POST /relay/challenge` | Public | Request an explicit `L402` or `XMR402` payment challenge for `{ vaultId, rail?, tierId? }` (returns `WWW-Authenticate` header + JSON challenge) |
+| `GET /v/<vaultId>/quota` | Required | Return vault quota usage (`usedBytes`, `quotaBytes`, `remainingBytes`, `expiresAtMs`, `totalPushes`, `equivocationsDetected`) |
+| `GET /v/<vaultId>/v1/health` | Policy\* | Vault store health, head CID, `vaultId`, and `blindMode` |
+| `GET /v/<vaultId>/v1/spectrum` | Policy\* | Vault's latest 32-bin DFT `SpectralDigest` wave header |
+| `GET /v/<vaultId>/v1/equivocations` | Policy\* | List any cryptographically proven equivocations inside the vault DAG |
+| `GET /v/<vaultId>/v1/export` | Policy\* | Incremental JSON `aesa-dag-page-v1` export (`?since=&cursor=&cid=`) |
+| `GET /v/<vaultId>/v1/car` | Policy\* | Incremental standard IPLD **CAR v1** (`application/vnd.ipld.car`, `?since=&cid=`, with `X-Aesa-Head-Cid` & `X-Aesa-Car-Blocks` headers) |
+| `POST /v/<vaultId>/v1/car` | Required | Push verified CAR v1 delta; enforces quota (`413`), strict `AENC` blind check (`422`), causal relay pinning, and returns `{ ok, imported, relayHeadCid, relayWitnessKeyId, quota }` |
+| `POST /v/<vaultId>/v1/import` | Required | Push verified `aesa-dag-bundle-v1` JSON with the same `402` / `413` / `422` enforcement and causal witness receipt |
+
+*\*Reads on `/v/<vaultId>/v1/*` require a valid pass by default, or are open when the relay is started with `--public-reads` (`publicReads: true`).*
+
+### Auth Headers & Status Codes
+- **`Authorization: L402 <macaroon>:<preimage_hex>`** — Lightning pass bound to `vaultId` + `tierId` (`SHA256(preimage) === paymentHash`).
+- **`Authorization: XMR402 <challenge>:<txid>:<tx_proof>`** — Monero pass bound to `vaultId`, subaddress, and exact piconero amount.
+- **`Authorization: Bearer <admin-token>`** — Operator/dev bypass when `--admin-token` is configured.
+- **Status codes:** `402` Payment Required (with `L402` + `XMR402` `WWW-Authenticate` challenges), `413` Vault storage quota exceeded, `422` Plaintext leaf or media chunk rejected by blind policy.
+
+### Encrypted Folder Sync (`aesa watch`)
+`BlindVaultSyncClient` (`relay/sync.ts`) syncs any local folder (e.g., an Obsidian vault or notes tree) bidirectionally across machines through a relay. Every file's relative path, mtime, SHA-256, deletion tombstone, and content bytes are sealed client-side inside `AENC` (`AES-256-GCM`, `aad = vaultId`) before minting and pushing CAR v1 deltas — the relay never sees filenames, directory trees, or plaintext.
 
 ---
 

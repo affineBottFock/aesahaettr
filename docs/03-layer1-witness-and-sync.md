@@ -1,10 +1,10 @@
 # 03 — Layer-1 Witness DAG, Wave Digests & Multimedia Indirection
 
-*Companion to `PAPER.md` §4 and `mvp-0/storage/` / `mvp-0/userland/`.*
+*Companion to `PAPER.md` §4 and `mvp-0/storage/`, `mvp-0/userland/`, `mvp-0/transport/`, and `mvp-0/relay/`.*
 
 Layer 0 (`core/`) guarantees **mathematical immutability** (a molecule's groove proof is a timeless arithmetic fact). Layer 1 (`mvp-0/storage/` + `mvp-0/userland/`) supplies **historical immutability**, persistence, gossip summaries, and arbitrary multimedia payloads — without adding a single byte of identity, hash, or `prev` pointer to `core/`.
 
-**Scope of this release (`v0.3`):** the full witness *protocol*, disposable **Cross-Profile Indexer**, zero-trust **Spectral Broker**, standard IPLD **CAR v1** archives, **Kubo / IPFS Gateway bridge**, and live **libp2p mesh** (`TCP` + `Noise` + `Yamux` + `GossipSub` + `mDNS` + `/aesa/v1/car-sync/1.0.0` with automatic HTTP fallback) are implemented and verified end-to-end.
+**Scope of this release (`v0.3b`):** the full witness *protocol*, disposable **Cross-Profile Indexer**, zero-trust **Spectral Broker**, standard IPLD **CAR v1** archives, **Kubo / IPFS Gateway bridge**, live **libp2p mesh** (`TCP` + `Noise` + `Yamux` + `GossipSub` + `mDNS` + `/aesa/v1/car-sync/1.0.0` with automatic HTTP fallback), and the multi-tenant **Blind Witness Relay (BWR)** with HTTP `402` (`L402`/`XMR402`) payment rails and encrypted folder sync (`aesa watch`) are implemented and verified end-to-end.
 
 ---
 
@@ -13,7 +13,7 @@ Layer 0 (`core/`) guarantees **mathematical immutability** (a molecule's groove 
 Every object on disk (`.aesa-store/blocks/<cid>.bin`) is written via crash-safe atomic write-temp-then-rename and addressed by deterministic **CIDv1 base32** (`storage/cid.ts`):
 - `CODEC_RAW` (`0x55`, `bafkrei...`) — exact lossless `core/` v4 wire molecules and media payload chunks.
 - `CODEC_DAG_JSON` (`0x0129`, `baguqee...`) — canonical JCS-ordered causal `WitnessSnapshot` blocks and `MediaManifest` blocks.
-- Multi-mint operations (`mintCut`, `importBundle`, `absorbPeerSnapshot`, `withIndexBatch` / `putMintBatch`) track membership in O(1) memory sets and flush `heads.json` atomically once per batch.
+- Multi-mint operations (`mintCut`, `importBundle`, `absorbPeerSnapshot`, `withIndexBatch` / `putMintBatch`) track membership in O(1) memory sets and flush `heads.json` atomically once per batch. Running servers stat `heads.json` (`reloadIndexIfChanged`) so concurrent CLI writes against the same store directory are visible immediately without restart.
 
 A `WitnessSnapshot` commits to:
 ```text
@@ -72,3 +72,20 @@ This keeps the resulting `core/` v4 molecule tiny (~53 bytes on wire!) while all
 - **Zero-Trust Spectral Broker (`storage/broker.ts`):** Ingests self-verifying signed `SpectralBeacon`s (zero plaintext; `Ed25519` / `ML-DSA` / `SLH-DSA`), flags concurrent head divergence, and ranks peers in $O(N)$ by compact DFT wave similarity (`spectralSimilarity`) + Prüfer CRT compatibility.
 - **Standard IPLD CAR v1 & IPFS Bridge (`storage/car.ts`, `transport/ipfs-bridge.ts`):** Zero-dependency standard CAR v1 encoder/decoder verifying every block's CIDv1 SHA-256 multihash on ingest, interoperable with Kubo (`/api/v0/dag/import`, `/api/v0/dag/export`) and trustless IPFS gateways (`/ipfs/<cid>?format=car`).
 - **Live libp2p Mesh (`transport/libp2p-node.ts`):** Uses `TCP` + `Noise` + `Yamux` + `GossipSub` + `mDNS` / `Bootstrap` with topics `/aesa/v1/beacons`, optional Prüfer-lens topics `/aesa/v1/prufer/<Q>/<r>`, and `/aesa/v1/equivocations`. Resonant peers auto-sync CAR v1 deltas over direct Noise-encrypted `/aesa/v1/car-sync/1.0.0` streams (falling back transparently to HTTP `/v1/sync/pull` when needed) and gossip verified `EquivocationProof`s across the mesh.
+
+---
+
+## 6. Blind Witness Relay (BWR) & Encrypted Folder Sync (`relay/`)
+
+A **Blind Witness Relay** (`relay/gateway.ts`, `relay/payment.ts`, `relay/sync.ts`) acts as an always-on, zero-knowledge witness and delta-sync hub for multi-device vaults without ever seeing plaintext, filenames, or user accounts:
+
+- **Opaque per-vault isolation:** Each client chooses an opaque `vaultId` (`^[a-zA-Z0-9_-]{4,64}$`, typically derived from a vault key hash — zero email, username, or registration). The relay isolates each vault into its own append-only `WitnessDagStore` under `<rootDir>/vaults/<vaultId>/`, tracking per-vault storage usage, push counts, and equivocation counters in `relay-state.json`.
+- **Strict blind-mode enforcement (ON by default):** Before persisting any pushed CAR v1 archive (`assertBlindCarV1`) or JSON bundle, the relay inspects every raw `core/` v4 leaf and `MediaManifest` chunk. Empty `.1(0)` visit mints, Lavaurs centers, and 36-byte `AESA` media pointers are permitted; any payload leaf or media chunk lacking the `AENC` AES-256-GCM magic header is rejected with **`HTTP 422`** to prevent accidental plaintext leaks.
+- **Causal witness receipts:** Every accepted push is verified against `core/` v0.4 grooves and causally pinned by the relay's own signing key (`relayHeadCid`, `relayWitnessKeyId`), returning live quota usage and any detected `equivocations`.
+- **Zero-KYC HTTP `402` payment rails & storage quotas (`relay/payment.ts`):**
+  - Unauthenticated or cross-vault requests receive **`HTTP 402`** with `WWW-Authenticate` challenges for every configured rail:
+    - **`L402PaymentRail`** (Bitcoin Lightning): HMAC-bound stateless macaroon binding `(vaultId, tierId, quotaBytes, expMs, paymentHash)`, verified via `Authorization: L402 <macaroon>:<preimage_hex>` where `SHA256(preimage) === paymentHash`. Plugs into LND / CLN / Phoenixd / LNbits via a single `createInvoice` hook.
+    - **`Xmr402PaymentRail`** (Monero): signed challenge binding `(vaultId, tierId, subaddress, amountPiconero, expMs)`, verified via `Authorization: XMR402 <challenge>:<txid>:<tx_proof>` through a pluggable `verifyPayment` hook (`monero-wallet-rpc` `check_tx_proof` / `check_tx_key`).
+  - Default 30-day storage tiers: `pass-10mb` (2,000 sats / 0.015 XMR), `pass-100mb` (10,000 sats / 0.05 XMR), `pass-1gb` (50,000 sats / 0.25 XMR). Pushes exceeding a vault's quota return **`HTTP 413`**.
+  - For local self-hosting and testing, `--admin-token <secret>` authorizes `Authorization: Bearer <secret>` directly and `createLocalPaymentRails()` provides a real cryptographic settlement simulator.
+- **Encrypted folder / Obsidian vault sync (`relay/sync.ts`, `aesa watch`):** `BlindVaultSyncClient` walks a local directory, packs each file's `{ relPath, mtimeMs, sha256Hex, deleted? }` + content into an `AENC` AES-256-GCM envelope bound with `aad = vaultId` (inline in a `.w1` leaf for small files, chunked into encrypted `MediaManifest` blocks for large binaries), pushes verified CAR v1 deltas to `/v/<vaultId>/v1/car`, and pulls/decrypts remote deltas cleanly back onto disk. The relay sees only ciphertext blocks and `core/` v4 grooves.
