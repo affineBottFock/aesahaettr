@@ -65,6 +65,7 @@ const INDEX_PATH = join(__dirname, "index.html");
 
 const STATIC_ASSETS: Readonly<Record<string, { file: string; mime: string }>> = {
   "/styles.css": { file: "styles.css", mime: "text/css; charset=utf-8" },
+  "/backend.js": { file: "backend.js", mime: "application/javascript; charset=utf-8" },
   "/lorentz.js": { file: "lorentz.js", mime: "application/javascript; charset=utf-8" },
   "/state.js": { file: "state.js", mime: "application/javascript; charset=utf-8" },
   "/render2d.js": { file: "render2d.js", mime: "application/javascript; charset=utf-8" },

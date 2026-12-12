@@ -1,6 +1,7 @@
 // 2D Mandelbrot Plane Renderer (f64 + BigInt perturbation tiles) & 2D Overlay + Minimap
 
 import { qRot } from "./lorentz.js";
+import { backend } from "./backend.js";
 import {
   dom,
   getMintDrawCoord,
@@ -147,20 +148,15 @@ async function renderPerturbationAsync(onHudUpdate) {
 
   document.getElementById("engineBadge").textContent = "bigint perturb…";
   try {
-    const res = await fetch("/api/perturb-tile", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        centerRe: state.highPrecReStr ?? state.camRe,
-        centerIm: state.highPrecImStr ?? state.camIm,
-        halfW: state.camHalfW,
-        width: tw,
-        height: th,
-        maxIter,
-      }),
+    const data = await backend.perturbTile({
+      centerRe: state.highPrecReStr ?? state.camRe,
+      centerIm: state.highPrecImStr ?? state.camIm,
+      halfW: state.camHalfW,
+      width: tw,
+      height: th,
+      maxIter,
     });
-    const data = await res.json();
-    if (token !== state.perturbAbort || !res.ok) return;
+    if (token !== state.perturbAbort) return;
 
     const bin = atob(data.smoothBase64);
     const bytes = new Uint8Array(bin.length);
@@ -223,6 +219,150 @@ export function createLabelPlacer() {
       return true;
     },
   };
+}
+
+export function drawWorldlineViewportEdges(items, w, h, color, labelPlacer) {
+  if (!items || items.length < 2) return;
+  const pad = 12;
+  const xMin = pad, xMax = w - pad;
+  const yMin = pad, yMax = h - pad;
+  const inBounds = (p) => p && p.sx >= 0 && p.sx <= w && p.sy >= 0 && p.sy <= h;
+
+  // Clip ray from in-view point (ax, ay) toward off-screen point (bx, by) against padded viewport box
+  const clipExit = (ax, ay, bx, by) => {
+    const dx = bx - ax;
+    const dy = by - ay;
+    if (Math.hypot(dx, dy) < 1e-6) return null;
+    let tBest = Infinity;
+    if (dx > 1e-9) { const t = (xMax - ax) / dx; if (t >= 0 && t < tBest) tBest = t; }
+    else if (dx < -1e-9) { const t = (xMin - ax) / dx; if (t >= 0 && t < tBest) tBest = t; }
+    if (dy > 1e-9) { const t = (yMax - ay) / dy; if (t >= 0 && t < tBest) tBest = t; }
+    else if (dy < -1e-9) { const t = (yMin - ay) / dy; if (t >= 0 && t < tBest) tBest = t; }
+    if (!Number.isFinite(tBest) || tBest < 0) return null;
+    return {
+      ex: Math.max(xMin, Math.min(xMax, ax + dx * tBest)),
+      ey: Math.max(yMin, Math.min(yMax, ay + dy * tBest)),
+      dx,
+      dy,
+    };
+  };
+
+  const shortDestLabel = (m) => {
+    if (!m) return "";
+    const base = m.decodedUtf8 && m.decodedUtf8.length > 0 && m.decodedUtf8.length <= 16
+      ? `"${m.decodedUtf8}"`
+      : (m.label || `p=${m.p}`);
+    const clean = base.length > 22 ? base.slice(0, 20) + "…" : base;
+    return `${clean} (p=${m.p})`;
+  };
+
+  // Only draw edges where at least one endpoint is currently inside the viewport
+  const edgeMarkers = [];
+  oCtx.save();
+  oCtx.strokeStyle = color;
+  oCtx.lineWidth = 1.5;
+  oCtx.setLineDash([6, 4]);
+  oCtx.beginPath();
+
+  const maxSegments = 512;
+  let drawn = 0;
+
+  for (let i = 0; i < items.length - 1; i++) {
+    const a = items[i];
+    const b = items[i + 1];
+    const aIn = inBounds(a.p);
+    const bIn = inBounds(b.p);
+    if (!aIn && !bIn) continue;
+
+    if (aIn && bIn) {
+      if (drawn < maxSegments) {
+        oCtx.moveTo(a.p.sx, a.p.sy);
+        oCtx.lineTo(b.p.sx, b.p.sy);
+        drawn++;
+      }
+      continue;
+    }
+
+    // Exactly one endpoint is in view; draw the ray to the viewport edge & tag the off-screen neighbor!
+    const inItem = aIn ? a : b;
+    const outItem = aIn ? b : a;
+    const arrow = aIn ? "→" : "←";
+    let dirX, dirY;
+    if (outItem.p) {
+      dirX = outItem.p.sx - inItem.p.sx;
+      dirY = outItem.p.sy - inItem.p.sy;
+    } else if (outItem.dirCam) {
+      // Point is behind the camera hemisphere in sky mode: project camera-space (x, -y) direction
+      dirX = outItem.dirCam.x;
+      dirY = -outItem.dirCam.y;
+      if (Math.hypot(dirX, dirY) < 1e-6) { dirX = 0; dirY = -1; }
+    } else {
+      continue;
+    }
+
+    const exit = clipExit(inItem.p.sx, inItem.p.sy, inItem.p.sx + dirX * 1e4, inItem.p.sy + dirY * 1e4);
+    if (!exit) continue;
+
+    if (drawn < maxSegments) {
+      oCtx.moveTo(inItem.p.sx, inItem.p.sy);
+      oCtx.lineTo(exit.ex, exit.ey);
+      drawn++;
+    }
+    if (edgeMarkers.length < 48) {
+      edgeMarkers.push({
+        ex: exit.ex,
+        ey: exit.ey,
+        dx: exit.dx,
+        dy: exit.dy,
+        text: `${arrow} ${shortDestLabel(outItem.mint)}`,
+        pinned:
+          inItem.mint.id === state.selectedMintId ||
+          outItem.mint.id === state.selectedMintId ||
+          inItem.mint.id === state.replayingId,
+      });
+    }
+  }
+  oCtx.stroke();
+  oCtx.restore();
+
+  // Render edge-of-viewport destination pills (selected/pinned first, collision-checked)
+  if (edgeMarkers.length === 0) return;
+  edgeMarkers.sort((u, v) => (v.pinned ? 1 : 0) - (u.pinned ? 1 : 0));
+
+  const font = "600 10px ui-monospace, monospace";
+  oCtx.save();
+  oCtx.font = font;
+  for (const mk of edgeMarkers) {
+    const tw = oCtx.measureText(mk.text).width;
+    // Anchor pill neatly inside the viewport edge along the ray exit point
+    let lx = mk.ex + 6;
+    if (mk.ex > w * 0.65) lx = mk.ex - tw - 8;
+    else if (mk.ex > xMin + 4 && mk.ex < xMax - 4) lx = mk.ex - tw * 0.5;
+    lx = Math.max(8, Math.min(w - tw - 8, lx));
+
+    let ly = mk.ey + 4;
+    if (mk.ey < 26) ly = 22;
+    else if (mk.ey > h - 14) ly = h - 10;
+
+    if (labelPlacer && !labelPlacer.tryPlace(lx, ly, mk.text, font, mk.pinned)) continue;
+
+    // Small directional diamond at the exact viewport edge intersection
+    oCtx.beginPath();
+    oCtx.arc(mk.ex, mk.ey, 2.8, 0, Math.PI * 2);
+    oCtx.fillStyle = color;
+    oCtx.fill();
+
+    // Subtle dark pill behind text so edge labels stay legible over stars/HUD
+    oCtx.fillStyle = "rgba(6, 10, 18, 0.84)";
+    oCtx.fillRect(lx - 4, ly - 10.5, tw + 8, 14);
+    oCtx.strokeStyle = mk.pinned ? "#ffffff" : color;
+    oCtx.lineWidth = mk.pinned ? 1.2 : 0.8;
+    oCtx.strokeRect(lx - 4, ly - 10.5, tw + 8, 14);
+
+    oCtx.fillStyle = mk.pinned ? "#ffffff" : "#fde68a";
+    oCtx.fillText(mk.text, lx, ly);
+  }
+  oCtx.restore();
 }
 
 function strokePath2D(pts, color, width, dash = []) {
@@ -319,30 +459,25 @@ export function draw2DOverlay() {
     }
   }
 
-  if (document.getElementById("chkWorldline").checked) {
-    const passing = state.mints
-      .filter((m) => passesActiveLens(m) && (!isLocalRebaseMode() || isSameContainer(m)))
-      .sort((a, b) => (BigInt(a.p) < BigInt(b.p) ? -1 : 1));
-    if (passing.length >= 2 && (state.lensModulus > 1n || passing.length <= 64)) {
-      oCtx.save();
-      oCtx.beginPath();
-      for (let i = 0; i < passing.length; i++) {
-        const pt = getMintDrawCoord(passing[i]);
-        const [x, y] = worldToScreen(pt.re, pt.im);
-        if (i === 0) oCtx.moveTo(x, y); else oCtx.lineTo(x, y);
-      }
-      oCtx.strokeStyle = state.lensModulus > 1n ? state.lensColor : "rgba(245, 158, 11, 0.50)";
-      oCtx.lineWidth = 1.6;
-      oCtx.setLineDash([6, 4]);
-      oCtx.stroke();
-      oCtx.restore();
-    }
-  }
-
   const showRays = document.getElementById("chkRays").checked && !blackSky;
   const showLabels = document.getElementById("chkLabels").checked;
   const declutter = document.getElementById("chkDeclutterLabels")?.checked ?? true;
   const labelPlacer = createLabelPlacer();
+
+  if (document.getElementById("chkWorldline").checked) {
+    const passing = state.mints
+      .filter((m) => passesActiveLens(m) && (!isLocalRebaseMode() || isSameContainer(m)))
+      .sort((a, b) => (BigInt(a.p) < BigInt(b.p) ? -1 : 1));
+    if (passing.length >= 2) {
+      const wlItems = passing.map((m) => {
+        const pt = getMintDrawCoord(m);
+        const [sx, sy] = worldToScreen(pt.re, pt.im);
+        return { mint: m, p: { sx, sy } };
+      });
+      const wlCol = state.lensModulus > 1n ? state.lensColor : "rgba(245, 158, 11, 0.72)";
+      drawWorldlineViewportEdges(wlItems, w, h, wlCol, labelPlacer);
+    }
+  }
 
   for (const m of state.mints) {
     const sel = m.id === state.selectedMintId || m.id === state.replayingId;

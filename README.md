@@ -14,7 +14,7 @@ Every record is a self-verifying **spacetime molecule** $|p, a\rangle$ pairing:
 
 Everything else — 2D/3D geometry, $\mathrm{SL}(2,\mathbb{C})$ Lorentz sky-dome flight (`#camSphere`), Layer-1 IPLD Witness DAG persistence, post-quantum signatures (`ML-DSA`, `SLH-DSA`), multimedia chunk indirection, and local witness sync — lives strictly *outside* `core/`.
 
-This `v0.3b` (`mvp-0` / `core/` v0.4 frozen) release ships **rigorous interval-arithmetic Krawczyk certification**, a **disposable cross-profile & spectral broker layer**, **standard IPLD CAR v1 archives + Kubo/IPFS gateway bridge**, a **live libp2p mesh (`TCP` + `Noise` + `Yamux` + `GossipSub` + `mDNS` + `/aesa/v1/car-sync/1.0.0`)**, a **multi-tenant Blind Witness Relay (`relay/`, HTTP 402 `L402`/`XMR402`, strict `AENC` blind mode, encrypted folder sync via `aesa watch`)**, and a **formally checked Bend 2 verifier kernel compiled to a standalone zero-import WebAssembly module (`aesa-verifier.wasm`, 32 KiB Brotli, live in `#camSphere` and at `aesahaettr.com/verify.html`)** on top of the frozen pure-integer core, AEAD payload vaults, compressed bounded `#v1` REST/JSON-RPC/`0x84` stream API, and lazy `#camSphere` viewer. See [viewer scope](./docs/06-viewer-status.md) and Status below.
+This `v0.3c` (`mvp-0` / `core/` v0.4 frozen) release ships a **zero-server browser-native `#camSphere` universe in a static page (`aesahaettr.com` / `site/`)** — running the exact frozen Layer-0 `core/` v0.4 + `numerics/` + `CutProfile` v1 + IndexedDB IPLD Witness DAG + CAR v1 codec inside a Web Worker (`site/aesa-worker.js`, `0` `node:*` imports) alongside the **zero-import Bend 2 WebAssembly verifier (`aesa-verifier.wasm`, 32 KiB Brotli)**, seeded from a signed `genesis.car` with `#m=<wireHex>` shareable star permalinks — plus **rigorous interval-arithmetic Krawczyk certification**, a **disposable cross-profile & spectral broker layer**, **standard IPLD CAR v1 archives + Kubo/IPFS gateway bridge**, a **live libp2p mesh (`TCP` + `Noise` + `Yamux` + `GossipSub` + `mDNS` + `/aesa/v1/car-sync/1.0.0`)**, and a **multi-tenant Blind Witness Relay (`relay/`, HTTP 402 `L402`/`XMR402`, strict `AENC` blind mode, encrypted folder sync via `aesa watch`)**. See [viewer scope](./docs/06-viewer-status.md) and Status below.
 
 ---
 
@@ -79,16 +79,19 @@ npm test                 # 32 test suites, 144 tests (core, interval Krawczyk, b
 npm run bench            # end-to-end storage, AEAD, 0x84 stream, Krawczyk, indexer, CAR v1, HTTP & libp2p benchmark
 ```
 
-### 2. Launch the `#camSphere` interactive explorer
+### 2. Launch the `#camSphere` interactive explorer (local Node OR static browser bundle)
 ```bash
 npm run view
 # Open http://127.0.0.1:4173
+
+# Or build the zero-server static browser bundle into ../site/ (runs 100% client-side in a Web Worker + IndexedDB + WASM):
+npm run build:site
 ```
-- **Start typing anywhere** on the stage to pop open the floating omnibar, pick any `CutProfile` v1 preset (`token`, `grapheme`, `grapheme-branching`, `explode`, `line`, `atom`), drag-and-drop a file, or paste an `https://` URL.
+- **Press `/`** anywhere on the stage to focus the floating omnibar (`Esc` to return to flight), pick any `CutProfile` v1 preset (`token`, `grapheme`, `grapheme-branching`, `explode`, `line`, `atom`), drag-and-drop a media file or `.car` witness archive, or paste an `https://` URL (local Node viewer).
 - **Drag** to look around the celestial sphere; **scroll** (or `Shift`/`Alt` + arrows) to fly via exact $\mathrm{SL}(2,\mathbb{C})$ boosts.
-- **Hold `Ctrl` + zoom** to discover and soft-rebase into deeper baby Mandelbrot containers seamlessly.
-- Open **Resources → Peer Sync** to delta-pull from a remote node and inspect live wave resonance & equivocation checks.
-- Press **`M`** for Minimalist mode, **`B`** for Black Sky, **`Space`** to lock onto the crosshair target.
+- **Press `Shift+Enter`** to descend into the focused child portal / base (or hold `Ctrl` + zoom), and **`Alt+Enter`** to ascend to the parent container.
+- **Press `W`** to toggle viewport-scoped worldlines with off-screen destination edge labels; **`Space`** to lock onto the crosshair target; **`M`** for Dev Inspector / Minimalist mode; **`B`** for Black Sky; **`H`** for the static landing overlay.
+- Open **Resources → Peer Sync** to delta-pull from a remote node or CORS-enabled CAR endpoint and inspect live wave resonance & equivocation checks.
 
 ### 3. Mint, encrypt, stream (`0x84`), and delta-sync two nodes from the CLI
 ```bash
@@ -146,7 +149,7 @@ rm -rf /tmp/aesa
 | [`docs/06-viewer-status.md`](./docs/06-viewer-status.md) | Interactive viewer scope: lazy frames, lineage portals, browser WASM verifier, and `#userLand` non-goals |
 | [`identity/`](./identity/) | Public keys, fingerprints, and detached authorship signatures (`node mvp-0/scripts/seal-identity.mjs --verify`) |
 | [`PAPER.md`](./PAPER.md) | Formal technical paper: combinatorial spacetime, profinite timelines, Lorentz navigation, and consensus-free mutual witnessing |
-| [`site/`](./site/) | Static `aesahaettr.com` landing + zero-import `verify.html` WASM verifier playground |
+| [`site/`](./site/) | Zero-server `aesahaettr.com` static `#camSphere` universe (`aesa-worker.js` + `genesis.car` + IndexedDB DAG + `verify.html` zero-import WASM verifier) |
 
 Authoritative frozen core specification: [`mvp-0/spec/laws.md`](./mvp-0/spec/laws.md), [`mvp-0/spec/conventions.md`](./mvp-0/spec/conventions.md), [`mvp-0/spec/glossary.md`](./mvp-0/spec/glossary.md).
 
@@ -156,10 +159,10 @@ Authoritative frozen core specification: [`mvp-0/spec/laws.md`](./mvp-0/spec/law
 - **License:** [MIT](./LICENSE) — free to use, modify, and redistribute; official project authority remains bound by [`identity/`](./identity/).
 - **Layer 0 (`core/` v0.4):** Frozen, 13 files, 0 external/numeric imports, exact integer arithmetic verified through period 12 Lavaurs pairing and cosmic-depth CRT AP-jumps.
 - **Derived Geometry (`numerics/`):** Directed-rounding IEEE-754 interval arithmetic (`interval.ts`) + Moore/Rump complex Krawczyk certification (`krawczyk.ts`: `K(B) ⊂ int(B)`, exact sub-period exclusion, independently verifiable `KrawczykCertificate` via `POST /v1/certify` & `aesa certify`), local primitive minibrot finder, BigInt perturbation tiles, exact $\mathrm{SL}(2,\mathbb{C})$ Lorentz helpers + `FrameStack` soft-rebasing.
-- **Viewer (`view/` / `#userLand`):** Lazy frame landing backed by `session/projection.ts` (`open-chi` per-nest portals with `shared-chi-fallback` under `maxPortals`), disposable sidecar landing cache, full `CutProfile` v1 picker, in-UI Peer Sync & Spectral Broker Discover panel, in-browser zero-import `aesa-verifier.wasm` verification (`view/wasm-client.js`), and dense-frame pagination + 5px screen-space LOD culling. Details: [`docs/06-viewer-status.md`](./docs/06-viewer-status.md).
+- **Viewer & Static Browser Universe (`view/` + `site/`):** Dual-runtime `#camSphere` (`view/backend.js`) running identically over local Node HTTP (`npm run view`) or **100% client-side in a static page** (`npm run build:site` → `site/aesa-worker.js` Web Worker + `view/browser-store.ts` IndexedDB IPLD Witness DAG + CAR v1 import/export + pure-TS SHA-256 fallback when `crypto.subtle` is absent + signed `site/genesis.car` + `#m=<wireHex>` shareable star permalinks). Includes lazy frame landing (`session/projection.ts` `open-chi` / `shared-chi-fallback`), disposable sidecar landing cache, full `CutProfile` v1 picker, keyboard descent/ascent (`Shift+Enter` / `Alt+Enter`), viewport-scoped worldlines (`W`) with off-screen destination edge labels, in-UI Peer Sync & Spectral Broker Discover, in-browser zero-import `aesa-verifier.wasm` verification (`view/wasm-client.js`), and dense-frame pagination + 5px screen-space LOD culling. Details: [`docs/06-viewer-status.md`](./docs/06-viewer-status.md).
 - **Layer 1, `#userLand`, `#v1`, Transport & Relay (`storage/`, `transport/`, `relay/`, `session/`, `userland/`, `api/`, `cli/`, `index.ts`):** Atomic crash-safe batched IPLD CIDv1 Witness DAG (`withIndexBatch`, multi-process `heads.json` hot-reload), standard IPLD **CAR v1** export/import (`storage/car.ts`, `application/vnd.ipld.car`), **Kubo RPC / trustless IPFS Gateway bridge** (`transport/ipfs-bridge.ts`), live **libp2p mesh** (`transport/libp2p-node.ts`: TCP + Noise + Yamux + GossipSub + mDNS + `/aesa/v1/car-sync/1.0.0` + equivocation gossip + HTTP fallback), **Blind Witness Relay** (`relay/`: multi-tenant isolated vaults, strict `AENC` blind-mode enforcement, per-vault quotas, pluggable zero-KYC HTTP `402` `L402`/`XMR402` payment rails, and two-way encrypted folder sync via `aesa watch`), disposable **Cross-Profile Indexer** (`storage/indexer.ts`) & zero-trust **Spectral Broker** (`storage/broker.ts`), deterministic `CutProfile` v1, `AES-256-GCM` + `scrypt` AEAD payload vaults (`aesa keygen --out` + `--key-file`), Ed25519 / PQ `ML-DSA` / `SLH-DSA` envelopes, 36-byte `AESA` media chunk indirection, `br`/`gzip`-compressed bounded REST v1 + JSON-RPC 2.0 + `0x84` streams, embeddable `openAesaNode` SDK, and headless `aesa` CLI.
 - **Verified Bend 2 Kernel & Zero-Import WASM (`bend/`):** 11 Bend 2 modules passing `bend --check-only` (`ALL PROOFS CHECK`) covering full Baillie-PSW (12-base Miller–Rabin + Selfridge Strong Lucas), $O(n^2)$ Milnor/Schleicher/Lavaurs root pairs, $\Phi$ v2 groove, Prüfer CRT, v4 Mint/Invite/`0x84` RelativeMint decoding, and fork-join parallel batch verification; compiled directly to a freestanding zero-import `aesa-verifier.wasm` (`bend/wasm/aesa-verifier.wasm`, `250.0 KiB` raw / `32.0 KiB` Brotli, zero libc/WASI) with browser + Node loader (`bend/wasm-verifier.ts`) and static browser playground (`site/verify.html`).
-- **Next milestone:** Browser-native `#camSphere` static explorer (Web Worker `core/` + `numerics/` + IndexedDB + Web Crypto + `aesa-verifier.wasm` seeded from signed `genesis.car` with `#m=` shareable star links), progressive connection to live BWR `/v/<vaultId>/v1/car` feeds, and WAN relay hardening (Circuit Relay v2 / AutoNAT / WebTransport).
+- **Next milestone:** $0 serverless browser-to-browser P2P swarm (WebRTC DataChannels + public Nostr/WebTorrent rendezvous exchanging `aesa-verifier.wasm`-checked `SpectralDigest` beacons and CAR v1 deltas tab-to-tab), optional private Blind Witness Relay vault sync, and WAN libp2p relay hardening (Circuit Relay v2 / AutoNAT / WebTransport).
 - **Authors:** Conceived, directed, and architected by **ABF** (`affineBottFock`). Mathematical formalization, implementation, and documentation co-authored with **Gemini 4 Neon** and **Grok Build** (xAI).
 - **Identity:** ABF Ed25519 + ML-DSA-65 public keys and authorship signatures in [`identity/`](./identity/). (A sealed defensive reservation against spoof “official” assets exists in the same folder; it is not a product roadmap.)
 

@@ -1,5 +1,6 @@
 // Æsahættr Viewer Entry Point: Event Listeners, Pointer/Wheel/Keyboard Ergonomics & Bootstrap
 
+import { backend } from "./backend.js";
 import {
   defaultCamQuat,
   qFromAxisAngle,
@@ -33,6 +34,7 @@ import {
 import {
   applyPruferLens,
   attemptLineageAscent,
+  attemptLineageDescent,
   centerCameraOnMint,
   drawOverlay,
   ensureSelectedMintRays,
@@ -68,6 +70,7 @@ import {
   toggleBlackSky,
   toggleDrawer,
   toggleMinimalMode,
+  toggleWorldlines,
   updateHud,
 } from "./ui.js";
 
@@ -382,8 +385,32 @@ function stepKeyboardLoop() {
 window.addEventListener("keydown", (e) => {
   const tag = (e.target && e.target.tagName) || "";
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-  if (e.key === "b" || e.key === "B") { toggleBlackSky(); return; }
-  if (e.key === "m" || e.key === "M") { toggleMinimalMode(); return; }
+
+  // When the static homepage hero overlay is visible, let it own Enter/Esc/H and don't hijack typing into the omnibar.
+  const heroOverlay = document.getElementById("heroOverlay");
+  const heroVisible = Boolean(heroOverlay && !heroOverlay.classList.contains("hidden"));
+  if (heroVisible) return;
+
+  const noMod = !e.ctrlKey && !e.altKey && !e.metaKey;
+  if (noMod && (e.key === "b" || e.key === "B")) { e.preventDefault(); toggleBlackSky(); return; }
+  if (noMod && (e.key === "m" || e.key === "M")) { e.preventDefault(); toggleMinimalMode(); return; }
+  if (noMod && (e.key === "w" || e.key === "W")) { e.preventDefault(); toggleWorldlines(); return; }
+  if (noMod && e.key === "/" && document.getElementById("chkOmniBar")?.checked !== false) {
+    e.preventDefault();
+    const payEl = document.getElementById("omniPayloadInput");
+    if (payEl) payEl.focus();
+    return;
+  }
+  if (e.key === "Enter" && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    attemptLineageAscent();
+    return;
+  }
+  if (e.key === "Enter" && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    attemptLineageDescent({ allowSelectedFallback: true });
+    return;
+  }
   if (e.code === "Space" || e.key === " ") {
     e.preventDefault();
     if (!e.repeat && !state.lockedTargetId) {
@@ -408,19 +435,6 @@ window.addEventListener("keydown", (e) => {
     state.keysDown.add(e.key);
     if (!state.keyRafId) state.keyRafId = requestAnimationFrame(stepKeyboardLoop);
     return;
-  }
-  // Start-typing focus: any printable character (without Ctrl/Alt/Meta) pops open & focuses the omnibar!
-  if (
-    e.key.length === 1 &&
-    !e.ctrlKey &&
-    !e.altKey &&
-    !e.metaKey &&
-    document.getElementById("chkOmniBar")?.checked !== false
-  ) {
-    const payEl = document.getElementById("omniPayloadInput");
-    if (payEl) {
-      payEl.focus();
-    }
   }
 });
 window.addEventListener("keyup", (e) => {
@@ -538,25 +552,40 @@ document.getElementById("newWorkspaceBtn").addEventListener("click", () => {
   if (name && name.trim()) switchWorkspace(name.trim());
 });
 document.getElementById("exportDagBtn").addEventListener("click", async () => {
-  const res = await fetch("/api/dag/export");
-  const bundle = await res.json();
-  if (!res.ok) { showToast(`DAG export error: ${bundle.error}`); return; }
-  const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `aesa-dag-${bundle.workspace}-${Date.now()}.json`;
-  a.click();
-  URL.revokeObjectURL(url);
-  showToast(`Exported IPLD DAG bundle (${Object.keys(bundle.snapshots).length} snapshots, ${Object.keys(bundle.mints).length} mints)`);
+  try {
+    if (backend.isWorker) {
+      const res = await backend.dagExportCar();
+      const blob = new Blob([res.bytes], { type: "application/vnd.ipld.car" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `aesa-${res.workspace}-${Date.now()}.car`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`Exported standard IPLD CAR v1 (${res.bytes.byteLength} bytes)`);
+      return;
+    }
+    const bundle = await backend.dagExport();
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `aesa-dag-${bundle.workspace}-${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`Exported IPLD DAG bundle (${Object.keys(bundle.snapshots).length} snapshots, ${Object.keys(bundle.mints).length} mints)`);
+  } catch (err) {
+    showToast(`DAG export error: ${err.message || err}`);
+  }
 });
 document.getElementById("refreshDagBtn").addEventListener("click", async () => {
-  const res = await fetch("/api/dag/summary");
-  const data = await res.json();
-  if (res.ok) {
+  try {
+    const data = await backend.dagSummary();
     state.dagSummary = data;
     renderDagPanel();
     showToast(`DAG refreshed: ${data.totalBlocks} blocks, ${data.totalSnapshots} snapshots`);
+  } catch (err) {
+    showToast(`DAG refresh error: ${err.message || err}`);
   }
 });
 
@@ -828,12 +857,45 @@ document.getElementById("deepDemoBtn").addEventListener("click", () => {
 // Bootstrap
 // ---------------------------------------------------------------------------
 
+async function handleStarHashLink() {
+  if (!backend.isWorker) return;
+  const rawHash = window.location.hash || "";
+  const match = rawHash.match(/#m=([0-9a-fA-F]+)/);
+  if (!match) return;
+  const wireHex = match[1];
+  try {
+    const res = await backend.importWire(wireHex);
+    if (!res || !res.mint) return;
+    if (res.dag) state.dagSummary = res.dag;
+    if (res.frame) {
+      const fr = res.frame;
+      if (Array.isArray(fr.mints)) state.mints = fr.mints;
+      if (fr.plan) state.projectionPlan = fr.plan;
+      if (Array.isArray(fr.portals)) state.planPortals = fr.portals;
+      if (Array.isArray(fr.containers)) state.workspaceContainers = fr.containers;
+      if (typeof fr.totalActiveMints === "number") state.totalActiveMints = fr.totalActiveMints;
+      if (typeof fr.totalWorkspaceMints === "number") state.totalWorkspaceMints = fr.totalWorkspaceMints;
+      if (typeof fr.totalWorkspaceWireBytes === "number") state.totalWorkspaceWireBytes = fr.totalWorkspaceWireBytes;
+      state.baseSpecs = res.mint.baseSpecs || [];
+    }
+    state.selectedMintId = res.mint.id;
+    renderBreadcrumbs();
+    renderMintList();
+    renderInspector();
+    centerCameraOnMint(res.mint, true);
+    drawOverlay();
+    showToast(`Verified & landed shared star ${res.mint.label} |p=${res.mint.p}⟩ ✓`, 5000);
+  } catch (err) {
+    showToast(`Shared star #m= rejected: ${err.message || err}`, 6000);
+  }
+}
+
 async function init() {
   buildSphereBackdrop();
   resize();
   window.addEventListener("resize", resize);
-  const res = await fetch("/api/init");
-  const data = await res.json();
+  window.addEventListener("hashchange", handleStarHashLink);
+  const data = await backend.init();
   if (data.serverVersion !== "m8-v4") {
     showToast("⚠ Old server process detected on this port! Restart `npm run view` for latest backend.", 10000);
   }
@@ -881,11 +943,21 @@ async function init() {
     lensSel.appendChild(opt);
   }
 
-    // Respect HTML default checkbox state (e.g., flipControlsChk checked by default)
-    state.flipControls = Boolean(document.getElementById("flipControlsChk")?.checked);
-    const hudEl = document.getElementById("hud");
-    const telChk = document.getElementById("chkTelemetry");
-    if (hudEl && telChk) hudEl.style.display = telChk.checked ? "block" : "none";
+  // Respect HTML default checkbox state (e.g., flipControlsChk checked by default)
+  state.flipControls = Boolean(document.getElementById("flipControlsChk")?.checked);
+  const hudEl = document.getElementById("hud");
+  const telChk = document.getElementById("chkTelemetry");
+  if (hudEl && telChk) hudEl.style.display = telChk.checked ? "block" : "none";
+
+  // Optional static site config (e.g. homepage launches directly into Minimalist #camSphere)
+  const siteCfg = (typeof window !== "undefined" && window.__AESA_CONFIG__) || {};
+  if (siteCfg.startMinimal) {
+    toggleMinimalMode(true);
+  }
+  if (siteCfg.startBlackSky) {
+    toggleBlackSky(true);
+  }
+
   renderBreadcrumbs();
   renderGroovePanel();
   renderMintList();
@@ -894,6 +966,7 @@ async function init() {
   if (state.selectedMintId) {
     ensureSelectedMintRays(state.selectedMintId);
   }
+  await handleStarHashLink();
   resize();
 }
 

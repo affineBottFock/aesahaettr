@@ -58,17 +58,39 @@ import {
   type MediaManifest,
   type MediaUrlSnapshotMeta,
   decodeMediaLeafPointer,
-} from "../storage/media.ts";
+} from "../storage/media-pointer.ts";
 import {
   CUT_PROFILE_DEFAULT,
   CUT_PROFILE_EXPLODE_LEGACY,
   type CutProfileV1,
-  cutPayload,
-} from "../userland/cut.ts";
-import {
-  type DisposableLandingCache,
-  addressCacheKey,
-} from "./landing-cache.ts";
+  cutPayloadPure,
+} from "../userland/cut-pure.ts";
+import type { CachedLandingCoords } from "./landing-cache.ts";
+
+/** Minimal structural cache interface accepted by `landPersistedMint` (browser & Node safe). */
+export type LandingCoordsCacheLike = {
+  getCoords(key: string): CachedLandingCoords | undefined;
+  setCoords(key: string, coords: CachedLandingCoords): void;
+  keyFor?(place: Address): string;
+};
+
+function defaultAddressKey(place: Address): string {
+  const basesStr = place.bases.map((b) => `${b.B0}:${b.B1}`).join("/");
+  const wordStr = `${place.modelWord.preperiod}:${place.modelWord.period}:${place.modelWord.bits.toString(16)}`;
+  return `numerics-v1|${place.kind}|${basesStr}|${wordStr}`;
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+  }
+  let bin = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    bin += String.fromCharCode(...bytes.subarray(i, Math.min(bytes.length, i + step)));
+  }
+  return btoa(bin);
+}
 import {
   type Complex,
   type Vec3,
@@ -848,7 +870,7 @@ export function landPersistedMint(
     /** Omit heavy polyline ray arrays during bulk frame init (`false` by default in lazy frame mode). */
     readonly includeRays?: boolean;
     /** Optional disposable sidecar cache (`Address + numericsVersion -> landed coords`). */
-    readonly landingCache?: DisposableLandingCache;
+    readonly landingCache?: LandingCoordsCacheLike;
   } = {},
 ): LandedMintPacket {
   const includeRays = meta.includeRays !== false;
@@ -888,7 +910,10 @@ export function landPersistedMint(
   let summary: string;
   let gpPotential: number;
 
-  const cacheKey = !includeRays && meta.landingCache ? addressCacheKey(place) : null;
+  const cacheKey =
+    !includeRays && meta.landingCache
+      ? (meta.landingCache.keyFor ? meta.landingCache.keyFor(place) : defaultAddressKey(place))
+      : null;
   const cached = cacheKey && meta.landingCache ? meta.landingCache.getCoords(cacheKey) : undefined;
 
   if (cached) {
@@ -1223,7 +1248,7 @@ export function mintSequenceAndLand(params: {
     }
   }
 
-  const plan = cutPayload({
+  const plan = cutPayloadPure({
     payload: params.text,
     profile: resolvedProfile,
     anchorBases: anchorSpecs.map((s) => ({
@@ -1479,7 +1504,7 @@ export function buildPerturbationTilePacket(params: {
   });
 
   const bytes = new Uint8Array(tile.smooth.buffer, tile.smooth.byteOffset, tile.smooth.byteLength);
-  const smoothBase64 = Buffer.from(bytes).toString("base64");
+  const smoothBase64 = uint8ToBase64(bytes);
   return {
     width,
     height,

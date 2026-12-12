@@ -1,13 +1,16 @@
 // UI Panels, HUD, Inspector, Breadcrumbs, Populated Bases, Mint/API Actions & Replay
 
+import { backend, resolveMediaContentUrl } from "./backend.js";
 import {
   getBrowserWasmVerifier,
   hexToBytes,
 } from "./wasm-client.js";
 import {
+  qRot,
   quatLookAt,
   skyWorldToCamDir,
   vNorm,
+  vNormalize,
   vScale,
 } from "./lorentz.js";
 import {
@@ -182,20 +185,54 @@ export function keepLockedTargetCentered() {
   }
 }
 
-export async function attemptLineageDescent() {
+export async function attemptLineageDescent(opts = {}) {
+  if (state.transitionBusy) return;
+  const allowSelectedFallback = Boolean(opts.allowSelectedFallback);
   state.transitionBusy = true;
   state.lastHandoffAt = performance.now();
   try {
+    // 1. If the observer has Space-locked a child portal, enter it directly!
+    if (state.lockedTargetId && state.lockedTargetId.startsWith("portal:")) {
+      const key = state.lockedTargetId.slice("portal:".length);
+      const lockedPt = getActiveChildPortals().find((p) => p.key === key);
+      if (lockedPt) {
+        state.lockedTargetId = null;
+        await setContainerStack(lockedPt.childSpecs, false, { resetFlight: true });
+        showToast(`⬇ Entered ${lockedPt.fullLabel} (depth ${state.baseSpecs.length})`);
+        return;
+      }
+    }
+
+    // 2. Portal nearest the crosshair in view (wider cone on explicit Shift+Enter)
     const portals = getActiveChildPortals();
     let bestPortal = null;
-    let bestScore = 0.84;
-    for (const pt of portals) {
-      const sPos = complexToS2(pt.localCenter.re, pt.localCenter.im);
-      const dirCam = skyWorldToCamDir(state.skyLorentz, sPos);
-      const score = dirCam.z + (pt.populated ? 0.06 : 0);
-      if (score > bestScore) {
-        bestScore = score;
-        bestPortal = pt;
+    if (state.viewMode === "2d") {
+      const w = dom.stage.clientWidth;
+      const h = dom.stage.clientHeight;
+      let bestDist = Infinity;
+      for (const pt of portals) {
+        const dRe = pt.localCenter.re - state.camRe;
+        const dIm = pt.localCenter.im - state.camIm;
+        const halfH = (state.camHalfW * h) / Math.max(1, w);
+        const normD = Math.hypot(dRe / Math.max(1e-12, state.camHalfW), dIm / Math.max(1e-12, halfH));
+        if (normD < 0.65 && normD < bestDist) {
+          bestDist = normD;
+          bestPortal = pt;
+        }
+      }
+    } else {
+      let bestScore = allowSelectedFallback ? 0.72 : 0.84;
+      for (const pt of portals) {
+        const sPos = complexToS2(pt.localCenter.re, pt.localCenter.im);
+        const dirCam =
+          state.viewMode === "sky"
+            ? skyWorldToCamDir(state.skyLorentz, sPos)
+            : vNormalize(qRot(state.camQuat, sPos));
+        const score = dirCam.z + (pt.populated ? 0.06 : 0);
+        if (score > bestScore) {
+          bestScore = score;
+          bestPortal = pt;
+        }
       }
     }
 
@@ -205,19 +242,31 @@ export async function attemptLineageDescent() {
       return;
     }
 
+    // 3. On explicit keyboard descent (Shift+Enter), also honor a selected mint whose base differs from current
+    if (allowSelectedFallback && state.selectedMintId) {
+      const sel = state.mints.find((x) => x.id === state.selectedMintId);
+      if (sel && sel.baseSpecs && sel.baseSpecs.length > state.baseSpecs.length) {
+        await setContainerStack(sel.baseSpecs, false, { resetFlight: true });
+        showToast(`⬇ Entered ${sel.containerLabel || formatContainerLabel(sel.baseSpecs)} (depth ${state.baseSpecs.length})`);
+        return;
+      }
+    }
+
+    // 4. Otherwise try local minibrot discovery under the crosshair
     const cTarget = crosshairComplexInActiveFrame();
-    const effHalfW = Math.max(1e-6, Math.min(0.18, 0.45 * Math.exp(-state.flightRho)));
-    const res = await fetch("/api/local-minibrot", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
+    const effHalfW =
+      state.viewMode === "2d"
+        ? Math.max(1e-6, Math.min(0.25, state.camHalfW * 0.35))
+        : Math.max(1e-6, Math.min(0.18, 0.45 * Math.exp(-state.flightRho)));
+    let hit = null;
+    try {
+      hit = await backend.localMinibrot({
         centerRe: cTarget.re,
         centerIm: cTarget.im,
         halfW: effHalfW,
-      }),
-    });
-    const hit = await res.json();
-    if (res.ok && hit && hit.found) {
+      });
+    } catch {}
+    if (hit && hit.found) {
       const spec = {
         B0: hit.B0,
         B1: hit.B1,
@@ -238,7 +287,11 @@ export async function attemptLineageDescent() {
 }
 
 export async function attemptLineageAscent() {
-  if (state.baseSpecs.length === 0) return;
+  if (state.transitionBusy) return;
+  if (state.baseSpecs.length === 0) {
+    showToast("Already at Root M (depth 0)", 1200);
+    return;
+  }
   state.transitionBusy = true;
   state.lastHandoffAt = performance.now();
   try {
@@ -255,6 +308,14 @@ export async function attemptLineageAscent() {
     drawOverlay();
     updateHud();
   }
+}
+
+export function toggleWorldlines() {
+  const chk = document.getElementById("chkWorldline");
+  if (!chk) return;
+  chk.checked = !chk.checked;
+  drawOverlay();
+  showToast(chk.checked ? "Worldlines ON (in-view + edge labels)" : "Worldlines OFF", 1400);
 }
 
 // Smooth animated fly-to-mint (used on double-click of a mint in #camSphere!)
@@ -456,14 +517,11 @@ export function renderDagPanel() {
 }
 
 export async function switchWorkspace(name) {
-  const res = await fetch("/api/dag/workspace", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name }),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    showToast(`Workspace switch failed: ${data.error}`);
+  let data;
+  try {
+    data = await backend.dagWorkspace(name);
+  } catch (err) {
+    showToast(`Workspace switch failed: ${err.message || err}`);
     return;
   }
   state.mints = data.mints || [];
@@ -508,27 +566,14 @@ export async function handleBrokerDiscover() {
   }
 
   try {
-    const res = await fetch("/api/dag/broker-discover", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        brokerUrl,
-        bearerToken: tokenEl ? tokenEl.value.trim() : "",
-        autoSync: true,
-        baseSpecs: state.baseSpecs,
-        timelineModulus: state.lensModulus.toString(),
-        timelineResidue: state.lensResidue.toString(),
-      }),
+    const data = await backend.dagBrokerDiscover({
+      brokerUrl,
+      bearerToken: tokenEl ? tokenEl.value.trim() : "",
+      autoSync: true,
+      baseSpecs: state.baseSpecs,
+      timelineModulus: state.lensModulus.toString(),
+      timelineResidue: state.lensResidue.toString(),
     });
-    const data = await res.json();
-    if (!res.ok) {
-      if (errEl) errEl.textContent = data.error || "Broker discovery failed";
-      if (badge) {
-        badge.textContent = "ERR";
-        badge.className = "badge warn";
-      }
-      return;
-    }
     const d = data.discovered;
     if (data.dag) state.dagSummary = data.dag;
     if (data.frame) {
@@ -590,26 +635,13 @@ export async function handlePeerSyncPull() {
   }
 
   try {
-    const res = await fetch("/api/dag/sync-pull", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        peerUrl,
-        bearerToken: tokenEl ? tokenEl.value.trim() : "",
-        baseSpecs: state.baseSpecs,
-        timelineModulus: state.lensModulus.toString(),
-        timelineResidue: state.lensResidue.toString(),
-      }),
+    const data = await backend.dagSyncPull({
+      peerUrl,
+      bearerToken: tokenEl ? tokenEl.value.trim() : "",
+      baseSpecs: state.baseSpecs,
+      timelineModulus: state.lensModulus.toString(),
+      timelineResidue: state.lensResidue.toString(),
     });
-    const data = await res.json();
-    if (!res.ok) {
-      if (errEl) errEl.textContent = data.error || "Peer sync failed";
-      if (badge) {
-        badge.textContent = "ERR";
-        badge.className = "badge warn";
-      }
-      return;
-    }
 
     const s = data.sync;
     state.lastSyncResult = s;
@@ -684,18 +716,13 @@ export async function emitEmptyVisitForCurrentContainer() {
   state.lastVisitedContainerKey = key;
   try {
     const pStart = document.getElementById("mintPStart").value.trim() || "1009";
-    const res = await fetch("/api/visit", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        baseSpecs: state.baseSpecs,
-        timelineModulus: state.lensModulus.toString(),
-        timelineResidue: state.lensResidue.toString(),
-        pStart,
-      }),
+    const data = await backend.visit({
+      baseSpecs: state.baseSpecs,
+      timelineModulus: state.lensModulus.toString(),
+      timelineResidue: state.lensResidue.toString(),
+      pStart,
     });
-    const data = await res.json();
-    if (res.ok && data.mint) {
+    if (data && data.mint) {
       state.mints.unshift(data.mint);
       if (data.dag) state.dagSummary = data.dag;
       try {
@@ -814,13 +841,11 @@ export async function setContainerStack(newSpecs, focusCamera = true, opts = {})
   if (typeof opts.activeOffset === "number") {
     frameBody.activeOffset = opts.activeOffset;
   }
-  const frameRes = await fetch("/api/frame", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(frameBody),
-  });
-  const frame = await frameRes.json();
-  if (frameRes.ok) {
+  let frame = null;
+  try {
+    frame = await backend.frame(frameBody);
+  } catch {}
+  if (frame) {
     if (Array.isArray(frame.enrichedSpecs) && frame.enrichedSpecs.length === state.baseSpecs.length) {
       state.baseSpecs = frame.enrichedSpecs;
       renderBreadcrumbs();
@@ -1032,6 +1057,7 @@ export function renderInspector() {
     <span class="k">Bulk Ball r</span><span class="v">${ballR.toFixed(4)} · alt=${altVal.toFixed(2)}</span>
     <span class="k">Word Bits</span><span class="v">${m.modelBits ?? "?"}b local · ${escapeHtml(flatLabel)}b flat</span>
     <span class="k">Wire v4</span><span class="v ${hasWire ? "copyable" : ""}" id="copyWireEl" title="${hasWire ? "Click to copy lossless v4 wire hex" : ""}">${m.wireBytes}B full · ${relBytes}B rel · L*=${m.matchedDepth}${hasWire ? " 📋" : ""}</span>
+    ${hasWire ? `<span class="k">Share Star</span><span class="v copyable" id="copyStarLinkEl" title="Copy direct #m= permalink that anyone can open &amp; verify in-browser">Copy #m= permalink 🔗</span>` : ""}
     ${m.cid ? `<span class="k">CIDv1</span><span class="v copyable" id="copyMintCidEl" title="${m.cid}">${m.cid.slice(0, 16)}…${m.cid.slice(-6)} 📋</span>` : ""}
     ${m.media ? `<span class="k">Media CID</span><span class="v copyable" id="copyMediaCidEl" title="${m.media.manifestCid}">${m.media.manifestCid.slice(0, 16)}… (${fmtBytes(m.media.byteLength)}, ${m.media.chunkCount} ch) 📋</span>` : ""}
   `;
@@ -1039,38 +1065,65 @@ export function renderInspector() {
   if (previewEl) {
     if (m.media) {
       const med = m.media;
-      let inner = "";
-      if (med.kind === "image") {
-        inner = `<img src="${escapeHtml(med.contentUrl)}" alt="${escapeHtml(med.filename)}" loading="lazy" />`;
-      } else if (med.kind === "audio") {
-        inner = `<audio controls preload="metadata" src="${escapeHtml(med.contentUrl)}"></audio>`;
-      } else if (med.kind === "video") {
-        inner = `<video controls preload="metadata" src="${escapeHtml(med.contentUrl)}"></video>`;
-      } else if (med.kind === "url" && med.urlMeta) {
-        const u = med.urlMeta;
-        inner = `
-          <div class="insp-url-card">
-            <div class="insp-url-title">${escapeHtml(u.title)}</div>
-            <a class="insp-url-link" href="${escapeHtml(u.finalUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(u.finalUrl)}</a>
-            ${u.description ? `<div style="color:var(--text);font-size:11px;margin-bottom:4px;">${escapeHtml(u.description)}</div>` : ""}
-            <div class="insp-url-excerpt">${escapeHtml(u.excerpt || "")}</div>
+      const renderMediaWithUrl = (url) => {
+        if (state.selectedMintId !== m.id) return;
+        let inner = "";
+        if (med.kind === "image") {
+          inner = `<img src="${escapeHtml(url)}" alt="${escapeHtml(med.filename)}" loading="lazy" />`;
+        } else if (med.kind === "audio") {
+          inner = `<audio controls preload="metadata" src="${escapeHtml(url)}"></audio>`;
+        } else if (med.kind === "video") {
+          inner = `<video controls preload="metadata" src="${escapeHtml(url)}"></video>`;
+        } else if (med.kind === "url" && med.urlMeta) {
+          const u = med.urlMeta;
+          inner = `
+            <div class="insp-url-card">
+              <div class="insp-url-title">${escapeHtml(u.title)}</div>
+              <a class="insp-url-link" href="${escapeHtml(u.finalUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(u.finalUrl)}</a>
+              ${u.description ? `<div style="color:var(--text);font-size:11px;margin-bottom:4px;">${escapeHtml(u.description)}</div>` : ""}
+              <div class="insp-url-excerpt">${escapeHtml(u.excerpt || "")}</div>
+            </div>
+          `;
+        } else {
+          inner = `<div style="font-size:11px;color:var(--text);">📦 ${escapeHtml(med.filename)} (${escapeHtml(med.mimeType)})</div>`;
+        }
+        inner += `
+          <div class="insp-media-meta">
+            <span>${escapeHtml(med.mimeType)} · ${fmtBytes(med.byteLength)}</span>
+            <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">Open raw ↗</a>
           </div>
         `;
+        previewEl.innerHTML = inner;
+        previewEl.style.display = "block";
+      };
+
+      if (backend.isWorker) {
+        previewEl.innerHTML = `<div style="font-size:11px;color:var(--muted);">Loading verified media from IndexedDB…</div>`;
+        previewEl.style.display = "block";
+        resolveMediaContentUrl(med.manifestCid)
+          .then(renderMediaWithUrl)
+          .catch(() => renderMediaWithUrl(med.contentUrl));
       } else {
-        inner = `<div style="font-size:11px;color:var(--text);">📦 ${escapeHtml(med.filename)} (${escapeHtml(med.mimeType)})</div>`;
+        renderMediaWithUrl(med.contentUrl);
       }
-      inner += `
-        <div class="insp-media-meta">
-          <span>${escapeHtml(med.mimeType)} · ${fmtBytes(med.byteLength)}</span>
-          <a href="${escapeHtml(med.contentUrl)}" target="_blank" rel="noopener noreferrer">Open raw ↗</a>
-        </div>
-      `;
-      previewEl.innerHTML = inner;
-      previewEl.style.display = "block";
     } else {
       previewEl.style.display = "none";
       previewEl.innerHTML = "";
     }
+  }
+
+  const copyStarLinkEl = document.getElementById("copyStarLinkEl");
+  if (copyStarLinkEl && hasWire) {
+    copyStarLinkEl.addEventListener("click", async () => {
+      const shareUrl = `${window.location.origin}${window.location.pathname}#m=${m.wireHex}`;
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        showToast("Copied #m= star permalink (anyone can open & verify in WASM)!");
+      } catch {
+        window.location.hash = `m=${m.wireHex}`;
+        showToast("Updated URL hash with #m= star permalink!");
+      }
+    });
   }
 
   const copyMediaEl = document.getElementById("copyMediaCidEl");
@@ -1143,9 +1196,7 @@ export async function ensureSelectedMintRays(mintId) {
   }
   m._raysLoading = true;
   try {
-    const res = await fetch(`/api/mint/${encodeURIComponent(m.cid)}/rays`);
-    if (!res.ok) return;
-    const data = await res.json();
+    const data = await backend.mintRays(m.cid);
     m.rayPaths = data.rayPaths || [];
     m.localRayPaths = data.localRayPaths || [];
     if (state.selectedMintId === m.id) {
@@ -1200,16 +1251,16 @@ export function fitViewportToMints(mints) {
 
 export async function refreshGroove(pVal) {
   const cellBits = document.getElementById("cellBitsSelect").value;
-  const qs = new URLSearchParams({
-    p: String(pVal),
-    cellBits,
-    bases: JSON.stringify(state.baseSpecs),
-    coordSpace: isLocalRebaseMode() ? "local" : "auto",
-  });
-  const res = await fetch(`/api/groove?${qs.toString()}`);
-  const data = await res.json();
-  if (!res.ok) {
-    showToast(`Groove error: ${data.error}`);
+  let data;
+  try {
+    data = await backend.groove({
+      p: String(pVal),
+      cellBits,
+      bases: state.baseSpecs,
+      coordSpace: isLocalRebaseMode() ? "local" : "auto",
+    });
+  } catch (err) {
+    showToast(`Groove error: ${err.message || err}`);
     return;
   }
   state.groove = data;
@@ -1250,13 +1301,11 @@ export async function resolveOmniBase(baseLabelRaw) {
     return state.baseSpecs;
   }
   const cTarget = crosshairComplexInActiveFrame();
-  const res = await fetch("/api/local-minibrot", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ centerRe: cTarget.re, centerIm: cTarget.im, halfW: 0.18 }),
-  });
-  const hit = await res.json();
-  if (res.ok && hit && hit.found) {
+  let hit = null;
+  try {
+    hit = await backend.localMinibrot({ centerRe: cTarget.re, centerIm: cTarget.im, halfW: 0.18 });
+  } catch {}
+  if (hit && hit.found) {
     const next = [...state.baseSpecs, { B0: hit.B0, B1: hit.B1, label, localCenter: hit.center }];
     await setContainerStack(next, false, { resetFlight: true });
     return state.baseSpecs;
@@ -1307,24 +1356,15 @@ export async function handleMint(overrideText = null, overrideProfile = null) {
     // Route all non-empty UTF-8 text mints through canonical `#userLand` CutProfile v1
     // (zero silent truncation, lossless across token / grapheme / branching / linear-chi / line / atom).
     if (rawText.length > 0 && mode === "text") {
-      const res = await fetch("/api/mint-sequence", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          text: rawText,
-          profile: profileId,
-          timelineModulus: state.lensModulus.toString(),
-          timelineResidue: state.lensResidue.toString(),
-          baseSpecs: state.baseSpecs,
-          pStart,
-          searchCellBits,
-        }),
+      const data = await backend.mintSequence({
+        text: rawText,
+        profile: profileId,
+        timelineModulus: state.lensModulus.toString(),
+        timelineResidue: state.lensResidue.toString(),
+        baseSpecs: state.baseSpecs,
+        pStart,
+        searchCellBits,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        errEl.textContent = data.error || "Sequence mint failed";
-        return;
-      }
       for (const m of data.mints) state.mints.unshift(m);
       state.totalActiveMints = Math.max(state.totalActiveMints + data.mints.length, state.mints.length);
       state.totalWorkspaceMints = Math.max(state.totalWorkspaceMints + data.mints.length, state.mints.length);
@@ -1366,16 +1406,7 @@ export async function handleMint(overrideText = null, overrideProfile = null) {
       body.centerIndex = Number(document.getElementById("centerIndex").value) || 0;
     }
 
-    const res = await fetch("/api/mint", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      errEl.textContent = data.error || "Mint failed";
-      return;
-    }
+    const data = await backend.mint(body);
     state.mints.unshift(data);
     if (data.dag) state.dagSummary = data.dag;
     state.selectedMintId = data.id;
@@ -1407,6 +1438,35 @@ export async function handleFileIngest(file) {
   showToast(`Ingesting ${file.name} (${fmtBytes(file.size)})…`, 5000);
   try {
     const buf = new Uint8Array(await file.arrayBuffer());
+
+    // Dropping a standard IPLD `.car` file in browser mode imports the entire witness DAG!
+    if (backend.isWorker && file.name.toLowerCase().endsWith(".car")) {
+      const res = await backend.dagImportCar(buf, {
+        note: `Dropped ${file.name}`,
+        baseSpecs: state.baseSpecs,
+        timelineModulus: state.lensModulus.toString(),
+        timelineResidue: state.lensResidue.toString(),
+      });
+      if (res.dag) state.dagSummary = res.dag;
+      if (res.frame) {
+        const fr = res.frame;
+        if (Array.isArray(fr.mints)) state.mints = fr.mints;
+        if (fr.plan) state.projectionPlan = fr.plan;
+        if (Array.isArray(fr.portals)) state.planPortals = fr.portals;
+        if (Array.isArray(fr.containers)) state.workspaceContainers = fr.containers;
+        if (typeof fr.totalActiveMints === "number") state.totalActiveMints = fr.totalActiveMints;
+        if (typeof fr.totalWorkspaceMints === "number") state.totalWorkspaceMints = fr.totalWorkspaceMints;
+        if (typeof fr.totalWorkspaceWireBytes === "number") state.totalWorkspaceWireBytes = fr.totalWorkspaceWireBytes;
+      }
+      renderMintList();
+      renderInspector();
+      drawOverlay();
+      showToast(
+        `Imported CAR v1 "${file.name}": +${res.imported.importedSnapshots} snapshots, +${res.imported.importedMints} mints ✓`,
+      );
+      return;
+    }
+
     // Convert Uint8Array -> base64 in safe chunks (avoids stack overflow on multi-MB files)
     let bin = "";
     const step = 0x8000;
@@ -1415,26 +1475,16 @@ export async function handleFileIngest(file) {
     }
     const dataBase64 = btoa(bin);
 
-    const res = await fetch("/api/ingest/file", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        filename: file.name,
-        mimeType: file.type || "application/octet-stream",
-        dataBase64,
-        baseSpecs: state.baseSpecs,
-        timelineModulus: state.lensModulus.toString(),
-        timelineResidue: state.lensResidue.toString(),
-        pStart,
-        searchCellBits,
-      }),
+    const data = await backend.ingestFile({
+      filename: file.name,
+      mimeType: file.type || "application/octet-stream",
+      dataBase64,
+      baseSpecs: state.baseSpecs,
+      timelineModulus: state.lensModulus.toString(),
+      timelineResidue: state.lensResidue.toString(),
+      pStart,
+      searchCellBits,
     });
-    const data = await res.json();
-    if (!res.ok) {
-      if (errEl) errEl.textContent = data.error || "File ingest failed";
-      showToast(`Ingest failed: ${data.error || "error"}`, 4000);
-      return;
-    }
     state.mints.unshift(data);
     if (data.dag) state.dagSummary = data.dag;
     state.selectedMintId = data.id;
@@ -1464,24 +1514,14 @@ export async function handleUrlIngest(rawUrl) {
 
   showToast(`Fetching & snapshotting ${targetUrl}…`, 5000);
   try {
-    const res = await fetch("/api/ingest/url", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        url: targetUrl,
-        baseSpecs: state.baseSpecs,
-        timelineModulus: state.lensModulus.toString(),
-        timelineResidue: state.lensResidue.toString(),
-        pStart,
-        searchCellBits,
-      }),
+    const data = await backend.ingestUrl({
+      url: targetUrl,
+      baseSpecs: state.baseSpecs,
+      timelineModulus: state.lensModulus.toString(),
+      timelineResidue: state.lensResidue.toString(),
+      pStart,
+      searchCellBits,
     });
-    const data = await res.json();
-    if (!res.ok) {
-      if (errEl) errEl.textContent = data.error || "URL ingest failed";
-      showToast(`URL ingest failed: ${data.error || "error"}`, 4000);
-      return;
-    }
     state.mints.unshift(data);
     if (data.dag) state.dagSummary = data.dag;
     state.selectedMintId = data.id;
@@ -1547,16 +1587,12 @@ export function applyPruferLens(modStr, resStr, color = "#f59e0b") {
     document.getElementById("lensModulus").value = q.toString();
     document.getElementById("lensResidue").value = r.toString();
     // Refresh the active frame's ProjectionPlan under the new Prüfer lens (portal counts/open-chi)
-    fetch("/api/frame", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
+    backend
+      .frame({
         baseSpecs: state.baseSpecs,
         timelineModulus: q.toString(),
         timelineResidue: r.toString(),
-      }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
+      })
       .then((frame) => {
         if (!frame) return;
         if (frame.plan) state.projectionPlan = frame.plan;
@@ -1628,16 +1664,11 @@ export async function handleFindLocalMinibrot() {
     const effHalfW = state.viewMode === "2d"
       ? state.camHalfW
       : Math.max(1e-6, Math.min(0.18, 0.45 * Math.exp(-state.flightRho)));
-    const res = await fetch("/api/local-minibrot", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        centerRe: cTarget.re,
-        centerIm: cTarget.im,
-        halfW: effHalfW,
-      }),
+    const hit = await backend.localMinibrot({
+      centerRe: cTarget.re,
+      centerIm: cTarget.im,
+      halfW: effHalfW,
     });
-    const hit = await res.json();
     const box = document.getElementById("localHitBox");
     if (!hit || !hit.found) {
       box.style.display = "none";

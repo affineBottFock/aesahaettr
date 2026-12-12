@@ -8,7 +8,7 @@ import {
   skyWorldToCamDir,
   vNorm,
 } from "./lorentz.js";
-import { createLabelPlacer } from "./render2d.js";
+import { createLabelPlacer, drawWorldlineViewportEdges } from "./render2d.js";
 import {
   DESCENT_RADIUS,
   complexToLocalBall,
@@ -348,22 +348,20 @@ export function draw3DOverlay() {
     }
   }
 
-  // 6. Worldline connecting passing mints in active container (or all passing in Hopf/Ball)
+  // 6. Viewport-scoped worldline connecting passing mints in view (+ off-screen edge labels)
   const depth = state.baseSpecs.length;
   if (document.getElementById("chkWorldline").checked) {
     const passing = state.mints
       .filter((m) => passesActiveLens(m) && (!isSky || specsEqual(m.baseSpecs || [], state.baseSpecs)))
       .sort((a, b) => (BigInt(a.p) < BigInt(b.p) ? -1 : 1));
     if (passing.length >= 2) {
-      // Stride-sample ultra-dense worldlines to keep 60 FPS on multi-thousand-mint frames
-      const maxWlPts = 512;
-      const wlStep = passing.length > maxWlPts ? Math.ceil(passing.length / maxWlPts) : 1;
-      const wlPts = [];
-      for (let i = 0; i < passing.length; i += wlStep) {
-        wlPts.push(getMintVecFor3D(passing[i]));
-      }
-      if (wlStep > 1) wlPts.push(getMintVecFor3D(passing[passing.length - 1]));
-      strokePolyline3D(wlPts, state.lensColor, 1.6, [6, 4]);
+      const wlItems = passing.map((m) => {
+        const vec = getMintVecFor3D(m);
+        const p = project3D(vec);
+        const dirCam = isSky ? vec : qRot(state.camQuat, vec);
+        return { mint: m, p, dirCam };
+      });
+      drawWorldlineViewportEdges(wlItems, w, h, state.lensColor, labelPlacer);
     }
   }
 

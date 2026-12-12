@@ -153,6 +153,10 @@ export class DisposableLandingCache {
     return undefined;
   }
 
+  keyFor(place: Address): string {
+    return addressCacheKey(place);
+  }
+
   setCoords(key: string, value: CachedLandingCoords): void {
     this.coords.set(key, value);
     this.coordsDirty = true;

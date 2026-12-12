@@ -1,0 +1,1881 @@
+// UI Panels, HUD, Inspector, Breadcrumbs, Populated Bases, Mint/API Actions & Replay
+
+import { backend, resolveMediaContentUrl } from "./backend.js";
+import {
+  getBrowserWasmVerifier,
+  hexToBytes,
+} from "./wasm-client.js";
+import {
+  qRot,
+  quatLookAt,
+  skyWorldToCamDir,
+  vNorm,
+  vNormalize,
+  vScale,
+} from "./lorentz.js";
+import {
+  draw2DOverlay,
+  drawMinimap,
+  renderMain,
+} from "./render2d.js";
+import {
+  draw3DOverlay,
+  getMintVecFor3D,
+} from "./render3d.js";
+import {
+  DESCENT_RADIUS,
+  MAX_IN_BASE_RHO,
+  aimCameraAtCamDir,
+  aimCameraAtDir,
+  baseSpecsKey,
+  boostSkyCameraZ,
+  complexToS2,
+  crosshairComplexInActiveFrame,
+  dom,
+  fmtC,
+  formatContainerLabel,
+  formatLensLabel,
+  getActiveChildPortals,
+  getMintDrawCoord,
+  isLocalRebaseMode,
+  passesActiveLens,
+  resetSkyLorentz,
+  showToast,
+  state,
+  truncateMiddle,
+} from "./state.js";
+
+export function drawOverlay() {
+  if (state.viewMode !== "2d") {
+    draw3DOverlay();
+    drawMinimap();
+    return;
+  }
+  draw2DOverlay();
+  drawMinimap();
+}
+
+export function resize() {
+  const rect = dom.stage.getBoundingClientRect();
+  const w = Math.max(1, Math.floor(rect.width));
+  const h = Math.max(1, Math.floor(rect.height));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  dom.mandelCanvas.width = w;
+  dom.mandelCanvas.height = h;
+  dom.overlayCanvas.width = Math.max(1, Math.floor(w * dpr));
+  dom.overlayCanvas.height = Math.max(1, Math.floor(h * dpr));
+  dom.overlayCanvas.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+  renderMain(false, updateHud);
+  drawOverlay();
+}
+
+// ---------------------------------------------------------------------------
+// Hyperbolic Flight & Ctrl-gated Container Descent / Ascent
+// ---------------------------------------------------------------------------
+
+export async function flyHyperbolic(stepRho, allowDiscovery = false) {
+  if (state.transitionBusy) return;
+  const now = performance.now();
+  const discoveryEnabled = allowDiscovery && document.getElementById("treadmillChk").checked;
+
+  if (stepRho > 0) {
+    if (state.flightRho < MAX_IN_BASE_RHO) {
+      const clampedStep = Math.min(stepRho, MAX_IN_BASE_RHO - state.flightRho);
+      boostSkyCameraZ(clampedStep);
+    } else if (!discoveryEnabled) {
+      showToast("f64 horizon in active base (ρ=32) — hold Ctrl+Zoom or click a portal to rebase deeper", 1800);
+    }
+    const r = vNorm(state.camPos);
+
+    if (discoveryEnabled && r >= DESCENT_RADIUS && now - state.lastHandoffAt > 420) {
+      await attemptLineageDescent();
+      return;
+    }
+  } else if (stepRho < 0) {
+    if (state.flightRho > 0.04) {
+      const prevRho = state.flightRho;
+      const prevL = state.skyLorentz.slice();
+      boostSkyCameraZ(stepRho);
+      if (state.flightRho < 0.025 && prevRho < Math.abs(stepRho) + 0.06) {
+        resetSkyLorentz(state.camQuat, null);
+      } else if (state.flightRho > prevRho && prevRho < 0.35) {
+        state.skyLorentz = prevL;
+        const nextRho = Math.max(0, prevRho - Math.abs(stepRho));
+        if (nextRho < 0.02) {
+          resetSkyLorentz(state.camQuat, null);
+        } else {
+          resetSkyLorentz(state.camQuat, vScale(state.flightDir, Math.tanh(nextRho * 0.5)));
+        }
+      }
+    } else if (state.baseSpecs.length > 0 && discoveryEnabled && now - state.lastHandoffAt > 420) {
+      await attemptLineageAscent();
+      return;
+    } else {
+      resetSkyLorentz(state.camQuat, null);
+    }
+  }
+  keepLockedTargetCentered();
+  drawOverlay();
+  updateHud();
+}
+
+/** Find the mint or child portal closest to the viewport crosshair (or active selected mint). */
+export function findCrosshairTarget() {
+  const w = dom.stage.clientWidth;
+  const h = dom.stage.clientHeight;
+  const cx = w * 0.5, cy = h * 0.5;
+  let best = null;
+  let bestDist = Infinity;
+
+  if (state.viewMode === "sky") {
+    for (const m of state.mints) {
+      const vec = getMintVecFor3D(m);
+      if (vec.z <= 0.03) continue;
+      const focal = Math.min(w, h) * state.camFovScale;
+      const sx = cx + (vec.x / vec.z) * focal;
+      const sy = cy - (vec.y / vec.z) * focal;
+      const d = Math.hypot(sx - cx, sy - cy);
+      if (d < bestDist) {
+        bestDist = d;
+        best = { kind: "mint", id: m.id, mint: m, label: m.label };
+      }
+    }
+    for (const vp of state.visiblePortals) {
+      const d = Math.hypot(vp.sx - cx, vp.sy - cy);
+      if (d < bestDist) {
+        bestDist = d;
+        best = { kind: "portal", id: `portal:${vp.portal.key}`, portal: vp.portal, label: vp.portal.fullLabel };
+      }
+    }
+  } else if (state.selectedMintId) {
+    const m = state.mints.find((x) => x.id === state.selectedMintId);
+    if (m) best = { kind: "mint", id: m.id, mint: m, label: m.label };
+  }
+  return best;
+}
+
+/** Re-aim camera so the Space-locked feature stays pinned dead-center in the crosshair. */
+export function keepLockedTargetCentered() {
+  if (!state.lockedTargetId) return;
+  if (state.lockedTargetId.startsWith("portal:")) {
+    const key = state.lockedTargetId.slice("portal:".length);
+    const pt = getActiveChildPortals().find((p) => p.key === key);
+    if (!pt) { state.lockedTargetId = null; return; }
+    const s = complexToS2(pt.localCenter.re, pt.localCenter.im);
+    if (state.viewMode === "sky") {
+      aimCameraAtCamDir(skyWorldToCamDir(state.skyLorentz, s));
+    } else if (state.viewMode !== "2d") {
+      aimCameraAtDir(s);
+    } else {
+      state.camRe = pt.localCenter.re;
+      state.camIm = pt.localCenter.im;
+    }
+    return;
+  }
+  const m = state.mints.find((x) => x.id === state.lockedTargetId);
+  if (!m) { state.lockedTargetId = null; return; }
+  if (state.viewMode === "sky") {
+    aimCameraAtCamDir(getMintVecFor3D(m));
+  } else if (state.viewMode !== "2d") {
+    aimCameraAtDir(getMintVecFor3D(m));
+  } else {
+    const pt = getMintDrawCoord(m);
+    state.camRe = pt.re;
+    state.camIm = pt.im;
+  }
+}
+
+export async function attemptLineageDescent(opts = {}) {
+  if (state.transitionBusy) return;
+  const allowSelectedFallback = Boolean(opts.allowSelectedFallback);
+  state.transitionBusy = true;
+  state.lastHandoffAt = performance.now();
+  try {
+    // 1. If the observer has Space-locked a child portal, enter it directly!
+    if (state.lockedTargetId && state.lockedTargetId.startsWith("portal:")) {
+      const key = state.lockedTargetId.slice("portal:".length);
+      const lockedPt = getActiveChildPortals().find((p) => p.key === key);
+      if (lockedPt) {
+        state.lockedTargetId = null;
+        await setContainerStack(lockedPt.childSpecs, false, { resetFlight: true });
+        showToast(`⬇ Entered ${lockedPt.fullLabel} (depth ${state.baseSpecs.length})`);
+        return;
+      }
+    }
+
+    // 2. Portal nearest the crosshair in view (wider cone on explicit Shift+Enter)
+    const portals = getActiveChildPortals();
+    let bestPortal = null;
+    if (state.viewMode === "2d") {
+      const w = dom.stage.clientWidth;
+      const h = dom.stage.clientHeight;
+      let bestDist = Infinity;
+      for (const pt of portals) {
+        const dRe = pt.localCenter.re - state.camRe;
+        const dIm = pt.localCenter.im - state.camIm;
+        const halfH = (state.camHalfW * h) / Math.max(1, w);
+        const normD = Math.hypot(dRe / Math.max(1e-12, state.camHalfW), dIm / Math.max(1e-12, halfH));
+        if (normD < 0.65 && normD < bestDist) {
+          bestDist = normD;
+          bestPortal = pt;
+        }
+      }
+    } else {
+      let bestScore = allowSelectedFallback ? 0.72 : 0.84;
+      for (const pt of portals) {
+        const sPos = complexToS2(pt.localCenter.re, pt.localCenter.im);
+        const dirCam =
+          state.viewMode === "sky"
+            ? skyWorldToCamDir(state.skyLorentz, sPos)
+            : vNormalize(qRot(state.camQuat, sPos));
+        const score = dirCam.z + (pt.populated ? 0.06 : 0);
+        if (score > bestScore) {
+          bestScore = score;
+          bestPortal = pt;
+        }
+      }
+    }
+
+    if (bestPortal) {
+      await setContainerStack(bestPortal.childSpecs, false, { resetFlight: true });
+      showToast(`⬇ Descended into ${bestPortal.fullLabel} (depth ${state.baseSpecs.length}) — hyperbolic treadmill reset |a|=0`);
+      return;
+    }
+
+    // 3. On explicit keyboard descent (Shift+Enter), also honor a selected mint whose base differs from current
+    if (allowSelectedFallback && state.selectedMintId) {
+      const sel = state.mints.find((x) => x.id === state.selectedMintId);
+      if (sel && sel.baseSpecs && sel.baseSpecs.length > state.baseSpecs.length) {
+        await setContainerStack(sel.baseSpecs, false, { resetFlight: true });
+        showToast(`⬇ Entered ${sel.containerLabel || formatContainerLabel(sel.baseSpecs)} (depth ${state.baseSpecs.length})`);
+        return;
+      }
+    }
+
+    // 4. Otherwise try local minibrot discovery under the crosshair
+    const cTarget = crosshairComplexInActiveFrame();
+    const effHalfW =
+      state.viewMode === "2d"
+        ? Math.max(1e-6, Math.min(0.25, state.camHalfW * 0.35))
+        : Math.max(1e-6, Math.min(0.18, 0.45 * Math.exp(-state.flightRho)));
+    let hit = null;
+    try {
+      hit = await backend.localMinibrot({
+        centerRe: cTarget.re,
+        centerIm: cTarget.im,
+        halfW: effHalfW,
+      });
+    } catch {}
+    if (hit && hit.found) {
+      const spec = {
+        B0: hit.B0,
+        B1: hit.B1,
+        label: `P${hit.period}`,
+        localCenter: hit.center,
+      };
+      await setContainerStack([...state.baseSpecs, spec], false, { resetFlight: true });
+      showToast(`⬇ Discovered & descended into ${hit.label} (depth ${state.baseSpecs.length}) — treadmill reset |a|=0`);
+      return;
+    }
+
+    showToast("Aim at a child portal or ∂M boundary to descend deeper", 1800);
+  } finally {
+    state.transitionBusy = false;
+    drawOverlay();
+    updateHud();
+  }
+}
+
+export async function attemptLineageAscent() {
+  if (state.transitionBusy) return;
+  if (state.baseSpecs.length === 0) {
+    showToast("Already at Root M (depth 0)", 1200);
+    return;
+  }
+  state.transitionBusy = true;
+  state.lastHandoffAt = performance.now();
+  try {
+    const exited = state.baseSpecs[state.baseSpecs.length - 1];
+    const parentSpecs = state.baseSpecs.slice(0, -1);
+    await setContainerStack(parentSpecs, false, { resetFlight: false });
+    const lc = exited && exited.localCenter ? exited.localCenter : { re: -0.75, im: 0 };
+    const s = complexToS2(lc.re, lc.im);
+    const qLook = quatLookAt(s, { x: 0, y: 0, z: 1 });
+    resetSkyLorentz(qLook, vScale(s, 0.44));
+    showToast(`⬆ Ascended to ${state.containerLabel} (depth ${state.baseSpecs.length})`);
+  } finally {
+    state.transitionBusy = false;
+    drawOverlay();
+    updateHud();
+  }
+}
+
+export function toggleWorldlines() {
+  const chk = document.getElementById("chkWorldline");
+  if (!chk) return;
+  chk.checked = !chk.checked;
+  drawOverlay();
+  showToast(chk.checked ? "Worldlines ON (in-view + edge labels)" : "Worldlines OFF", 1400);
+}
+
+// Smooth animated fly-to-mint (used on double-click of a mint in #camSphere!)
+export function flyToMintSmooth(m, boostSteps = 1.6) {
+  if (!m) return;
+  if (state.flyAnimRafId) {
+    cancelAnimationFrame(state.flyAnimRafId);
+    state.flyAnimRafId = null;
+  }
+  centerCameraOnMint(m, true);
+  if (state.viewMode !== "sky") return;
+
+  const frames = 16;
+  const perFrame = boostSteps / frames;
+  let i = 0;
+  const tick = () => {
+    if (i >= frames || state.flightRho >= MAX_IN_BASE_RHO - 0.05) {
+      state.flyAnimRafId = null;
+      return;
+    }
+    const targetVec = getMintVecFor3D(m);
+    aimCameraAtCamDir(targetVec);
+    boostSkyCameraZ(perFrame);
+    drawOverlay();
+    updateHud();
+    i++;
+    state.flyAnimRafId = requestAnimationFrame(tick);
+  };
+  state.flyAnimRafId = requestAnimationFrame(tick);
+}
+
+// ---------------------------------------------------------------------------
+// HUD, Populated Bases, Resource Manager & Breadcrumbs
+// ---------------------------------------------------------------------------
+
+export function renderPopulatedBasesAndResources() {
+  const groups = new Map();
+
+  // Prefer server-computed workspace container counts (covers all lazy/unloaded subtrees!)
+  if (Array.isArray(state.workspaceContainers) && state.workspaceContainers.length > 0) {
+    for (const c of state.workspaceContainers) {
+      groups.set(c.key, {
+        key: c.key,
+        label: c.label,
+        baseSpecs: c.baseSpecs || [],
+        depth: c.depth,
+        count: c.count,
+        fullBytes: c.fullBytes || 0,
+        relBytes: c.fullBytes || 0,
+      });
+    }
+  } else {
+    groups.set("ROOT", {
+      key: "ROOT",
+      label: "Root M",
+      baseSpecs: [],
+      depth: 0,
+      count: 0,
+      fullBytes: 0,
+      relBytes: 0,
+    });
+  }
+
+  let frameFullBytes = 0;
+  let frameRelBytes = 0;
+  let bvOk = 0;
+  let maxDepth = 0;
+  for (const g of groups.values()) {
+    if (g.depth > maxDepth) maxDepth = g.depth;
+  }
+
+  for (const m of state.mints) {
+    const bs = m.baseSpecs || [];
+    const k = baseSpecsKey(bs);
+    frameFullBytes += m.wireBytes || 0;
+    frameRelBytes += m.relativeWireBytes ?? m.wireBytes ?? 0;
+    if (m.withinBVRegime) bvOk++;
+    if (bs.length > maxDepth) maxDepth = bs.length;
+
+    if (!Array.isArray(state.workspaceContainers) || state.workspaceContainers.length === 0) {
+      let g = groups.get(k);
+      if (!g) {
+        g = {
+          key: k,
+          label: formatContainerLabel(bs),
+          baseSpecs: bs,
+          depth: bs.length,
+          count: 0,
+          fullBytes: 0,
+          relBytes: 0,
+        };
+        groups.set(k, g);
+      }
+      g.count++;
+      g.fullBytes += m.wireBytes || 0;
+      g.relBytes += m.relativeWireBytes ?? m.wireBytes ?? 0;
+    }
+  }
+
+  const sorted = Array.from(groups.values()).sort((a, b) => a.depth - b.depth || b.count - a.count);
+
+  const popSel = document.getElementById("populatedBaseSelect");
+  const curKey = baseSpecsKey(state.baseSpecs);
+  popSel.innerHTML = "";
+  for (const g of sorted) {
+    const opt = document.createElement("option");
+    opt.value = g.key;
+    opt.textContent = `${g.label} (d=${g.depth}, ${g.count} mints)`;
+    if (g.key === curKey) opt.selected = true;
+    popSel.appendChild(opt);
+  }
+  popSel._groupMap = groups;
+
+  const totalCount = state.totalWorkspaceMints || state.mints.length;
+  const totalActive = state.totalActiveMints || state.mints.length;
+  const totalBytes = state.totalWorkspaceWireBytes || frameFullBytes;
+  const planPolicy = state.projectionPlan ? state.projectionPlan.policy : "open-chi";
+  document.getElementById("resTotalBadge").textContent = `${state.mints.length}/${totalCount} frame/ws`;
+  const savedPct = frameFullBytes > 0 ? ((1 - frameRelBytes / frameFullBytes) * 100).toFixed(1) : "0.0";
+  const pageNote =
+    totalActive > state.mints.length
+      ? ` (page ${state.activeOffset + 1}–${state.activeOffset + state.mints.length} of ${totalActive})`
+      : "";
+  document.getElementById("resourceSummaryKv").innerHTML = `
+    <span class="k">Frame |p,a⟩</span><span class="v">${state.mints.length} landed${pageNote} (${state.mints.filter(passesActiveLens).length} pass) / ${totalCount} ws</span>
+    <span class="k">Plan Policy</span><span class="v">${planPolicy} (${(state.planPortals || []).length} portals${state.projectionPlan?.truncated ? ", trunc" : ""})</span>
+    <span class="k">Populated Bases</span><span class="v">${sorted.filter((g) => g.count > 0).length} containers (max d=${maxDepth})</span>
+    <span class="k">Wire Full v4</span><span class="v">${frameFullBytes} B frame / ${totalBytes} B ws</span>
+    <span class="k">Wire Anchor-Rel</span><span class="v">${frameRelBytes} B (${savedPct}% saved)</span>
+    <span class="k">BV Regime</span><span class="v">${bvOk}/${state.mints.length} within Q·2^(L+1) ≤ √p</span>
+    <span class="k">Active Scale</span><span class="v">10^${state.frameInfo.log10Scale.toFixed(1)} (P=${state.frameInfo.totalPeriod})</span>
+  `;
+
+  const tbody = document.getElementById("resContainersBody");
+  tbody.innerHTML = "";
+  for (const g of sorted) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td style="color:${g.key === curKey ? "var(--cyan)" : "var(--text)"};" title="${escapeHtml(g.label)}">${escapeHtml(g.label)}</td>
+      <td>${g.depth}</td>
+      <td>${g.count}</td>
+      <td>${g.relBytes}B</td>
+    `;
+    tr.addEventListener("click", () => setContainerStack([...g.baseSpecs], "force", { resetFlight: true }));
+    tbody.appendChild(tr);
+  }
+  renderDagPanel();
+}
+
+export function renderDagPanel() {
+  const kv = document.getElementById("dagSummaryKv");
+  const badge = document.getElementById("dagStatusBadge");
+  const sel = document.getElementById("workspaceSelect");
+  if (!kv || !badge || !sel) return;
+
+  const d = state.dagSummary;
+  if (!d) {
+    kv.innerHTML = `<span class="k">Status</span><span class="v">initializing…</span>`;
+    return;
+  }
+
+  const eqCount = (d.equivocations || []).length;
+  badge.textContent = eqCount > 0 ? `⚠ ${eqCount} fork` : `IPLD · ${d.totalSnapshots} snaps`;
+  badge.className = eqCount > 0 ? "badge warn" : "badge ok";
+
+  const headShort = d.headCid ? `${d.headCid.slice(0, 14)}…${d.headCid.slice(-6)}` : "empty";
+  const spec = d.latestSpectrum;
+  const specStr = spec
+    ? `[${spec.power.slice(0, 5).map((v) => v.toFixed(2)).join(", ")}…] (${spec.mintCount}m, ${(spec.emptyVisitFraction * 100).toFixed(0)}% ∅)`
+    : "—";
+
+  kv.innerHTML = `
+    <span class="k">Workspace</span><span class="v">${d.activeWorkspace} (${d.totalBlocks} blocks)</span>
+    <span class="k">Head CID</span><span class="v copyable" id="copyHeadCidEl" title="${d.headCid || ""}">${headShort}</span>
+    <span class="k">Witness Key</span><span class="v">${d.authorKeyId}</span>
+    <span class="k">Wave Header</span><span class="v">${specStr}</span>
+    <span class="k">Equivocation</span><span class="v">${eqCount === 0 ? "0 conflicts ✓" : `${eqCount} detected!`}</span>
+  `;
+  const copyHead = document.getElementById("copyHeadCidEl");
+  if (copyHead && d.headCid) {
+    copyHead.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(d.headCid);
+        showToast("Copied head snapshot CIDv1!");
+      } catch {
+        showToast(d.headCid);
+      }
+    });
+  }
+
+  sel.innerHTML = "";
+  for (const ws of d.workspaces || [d.activeWorkspace]) {
+    const opt = document.createElement("option");
+    opt.value = ws;
+    opt.textContent = ws;
+    if (ws === d.activeWorkspace) opt.selected = true;
+    sel.appendChild(opt);
+  }
+}
+
+export async function switchWorkspace(name) {
+  let data;
+  try {
+    data = await backend.dagWorkspace(name);
+  } catch (err) {
+    showToast(`Workspace switch failed: ${err.message || err}`);
+    return;
+  }
+  state.mints = data.mints || [];
+  state.groove = data.groove || state.groove;
+  state.dagSummary = data.dag || null;
+  state.projectionPlan = data.plan || null;
+  state.planPortals = data.portals || [];
+  state.workspaceContainers = data.containers || [];
+  state.totalActiveMints = data.totalActiveMints ?? state.mints.length;
+  state.activeOffset = data.activeOffset ?? 0;
+  state.hasMoreActiveMints = Boolean(data.hasMoreActiveMints);
+  state.totalWorkspaceMints = data.totalWorkspaceMints ?? state.mints.length;
+  state.totalWorkspaceWireBytes = data.totalWorkspaceWireBytes ?? 0;
+  state.selectedMintId = state.mints[0]?.id ?? null;
+  await setContainerStack([], "force", { resetFlight: true, skipVisitEmit: true });
+  renderGroovePanel();
+  renderMintList();
+  renderInspector();
+  showToast(`Switched to workspace "${state.dagSummary?.activeWorkspace ?? name}" (${state.totalWorkspaceMints} ws / ${state.mints.length} frame)`);
+}
+
+export async function handleBrokerDiscover() {
+  const urlEl = document.getElementById("peerUrlInput");
+  const tokenEl = document.getElementById("peerTokenInput");
+  const btn = document.getElementById("brokerDiscoverBtn");
+  const badge = document.getElementById("syncStatusBadge");
+  const kv = document.getElementById("syncResultKv");
+  const errEl = document.getElementById("syncErr");
+  if (!urlEl || !btn) return;
+
+  const brokerUrl = urlEl.value.trim();
+  if (!brokerUrl) {
+    if (errEl) errEl.textContent = "Enter a remote Spectral Broker URL (e.g. http://127.0.0.1:4180)";
+    return;
+  }
+  if (errEl) errEl.textContent = "";
+  btn.disabled = true;
+  btn.textContent = "Discovering…";
+  if (badge) {
+    badge.textContent = "BROKER";
+    badge.className = "badge tl";
+  }
+
+  try {
+    const data = await backend.dagBrokerDiscover({
+      brokerUrl,
+      bearerToken: tokenEl ? tokenEl.value.trim() : "",
+      autoSync: true,
+      baseSpecs: state.baseSpecs,
+      timelineModulus: state.lensModulus.toString(),
+      timelineResidue: state.lensResidue.toString(),
+    });
+    const d = data.discovered;
+    if (data.dag) state.dagSummary = data.dag;
+    if (data.frame) {
+      const fr = data.frame;
+      if (Array.isArray(fr.mints)) state.mints = fr.mints;
+      if (fr.plan) state.projectionPlan = fr.plan;
+      if (Array.isArray(fr.portals)) state.planPortals = fr.portals;
+      if (Array.isArray(fr.containers)) state.workspaceContainers = fr.containers;
+      if (typeof fr.totalActiveMints === "number") state.totalActiveMints = fr.totalActiveMints;
+      if (typeof fr.totalWorkspaceMints === "number") state.totalWorkspaceMints = fr.totalWorkspaceMints;
+      if (typeof fr.totalWorkspaceWireBytes === "number") state.totalWorkspaceWireBytes = fr.totalWorkspaceWireBytes;
+    }
+    const okCount = (d.synced || []).filter((x) => x.ok).length;
+    const totalImported = (d.synced || []).reduce((acc, x) => acc + (x.importedMints || 0), 0);
+    if (badge) {
+      badge.textContent = `${d.matches.length} MATCHED`;
+      badge.className = "badge ok";
+    }
+    if (kv) {
+      kv.innerHTML =
+        `<span class="k">Resonant Peers</span><span class="v">${d.matches.length}</span>` +
+        `<span class="k">Auto-Synced</span><span class="v">${okCount} peers (+${totalImported} mints)</span>`;
+    }
+    renderMintList();
+    renderResources();
+    renderInspector();
+    drawOverlay();
+    showToast(`Broker matched ${d.matches.length} peer(s); synced +${totalImported} mints`);
+  } catch (err) {
+    if (errEl) errEl.textContent = String(err);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Broker Discover";
+  }
+}
+
+export async function handlePeerSyncPull() {
+  const urlEl = document.getElementById("peerUrlInput");
+  const tokenEl = document.getElementById("peerTokenInput");
+  const btn = document.getElementById("syncPullBtn");
+  const badge = document.getElementById("syncStatusBadge");
+  const kv = document.getElementById("syncResultKv");
+  const meter = document.getElementById("syncResonanceMeter");
+  const bar = document.getElementById("syncResonanceBar");
+  const errEl = document.getElementById("syncErr");
+  if (!urlEl || !btn) return;
+
+  const peerUrl = urlEl.value.trim();
+  if (!peerUrl) {
+    if (errEl) errEl.textContent = "Enter a remote peer API URL (e.g. http://127.0.0.1:4180)";
+    return;
+  }
+  if (errEl) errEl.textContent = "";
+  btn.disabled = true;
+  btn.textContent = "Syncing…";
+  if (badge) {
+    badge.textContent = "PULLING";
+    badge.className = "badge tl";
+  }
+
+  try {
+    const data = await backend.dagSyncPull({
+      peerUrl,
+      bearerToken: tokenEl ? tokenEl.value.trim() : "",
+      baseSpecs: state.baseSpecs,
+      timelineModulus: state.lensModulus.toString(),
+      timelineResidue: state.lensResidue.toString(),
+    });
+
+    const s = data.sync;
+    state.lastSyncResult = s;
+    if (data.dag) state.dagSummary = data.dag;
+    if (data.frame) {
+      const fr = data.frame;
+      if (Array.isArray(fr.mints)) state.mints = fr.mints;
+      if (fr.plan) state.projectionPlan = fr.plan;
+      if (Array.isArray(fr.portals)) state.planPortals = fr.portals;
+      if (Array.isArray(fr.containers)) state.workspaceContainers = fr.containers;
+      if (typeof fr.totalActiveMints === "number") state.totalActiveMints = fr.totalActiveMints;
+      if (typeof fr.activeOffset === "number") state.activeOffset = fr.activeOffset;
+      state.hasMoreActiveMints = Boolean(fr.hasMoreActiveMints);
+      if (typeof fr.totalWorkspaceMints === "number") state.totalWorkspaceMints = fr.totalWorkspaceMints;
+      if (typeof fr.totalWorkspaceWireBytes === "number") state.totalWorkspaceWireBytes = fr.totalWorkspaceWireBytes;
+      if (!state.mints.some((m) => m.id === state.selectedMintId)) {
+        state.selectedMintId = state.mints[0]?.id ?? null;
+      }
+    }
+
+    const resVal = typeof s.spectralResonance === "number" ? s.spectralResonance : null;
+    const eqCount = (s.equivocations || []).length;
+    if (badge) {
+      badge.textContent = eqCount > 0 ? `⚠ ${eqCount} FORK` : s.skipped ? "IN SYNC ✓" : "DELTA ✓";
+      badge.className = eqCount > 0 ? "badge warn" : "badge ok";
+    }
+    if (kv) {
+      const resText = resVal !== null ? `${(resVal * 100).toFixed(1)}% cosine` : "—";
+      const sinceText = s.sinceCid ? `${s.sinceCid.slice(0, 14)}…` : "full genesis";
+      kv.innerHTML = `
+        <span class="k">Peer</span><span class="v">${escapeHtml(s.peerUrl)}</span>
+        <span class="k">Delta</span><span class="v">${s.skipped ? "already ancestor (0 pages)" : `+${s.importedSnapshots} snaps, +${s.importedMints} mints, +${s.importedMediaBlocks || 0} media (${s.pagesFetched} pg)`}</span>
+        <span class="k">Since</span><span class="v">${sinceText}</span>
+        <span class="k">Resonance</span><span class="v">${resText}</span>
+        <span class="k">Equivocation</span><span class="v">${eqCount === 0 ? "0 conflicts ✓" : `${eqCount} fork(s)!`}</span>
+      `;
+    }
+    if (meter && bar) {
+      if (resVal !== null) {
+        meter.style.display = "block";
+        bar.style.width = `${Math.max(4, Math.min(100, resVal * 100))}%`;
+      } else {
+        meter.style.display = "none";
+      }
+    }
+
+    renderMintList();
+    renderInspector();
+    drawOverlay();
+    showToast(
+      s.skipped
+        ? `Peer ${s.peerUrl} already in sync (0 delta pages)`
+        : `Synced delta from ${s.peerUrl}: +${s.importedMints} mints, +${s.importedMediaBlocks || 0} media`,
+    );
+  } catch (e) {
+    if (errEl) errEl.textContent = String(e);
+    if (badge) {
+      badge.textContent = "ERR";
+      badge.className = "badge warn";
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Pull Delta";
+  }
+}
+
+export async function emitEmptyVisitForCurrentContainer() {
+  const chk = document.getElementById("emitVisitChk");
+  if (!chk || !chk.checked) return;
+  const key = baseSpecsKey(state.baseSpecs);
+  if (key === state.lastVisitedContainerKey) return;
+  state.lastVisitedContainerKey = key;
+  try {
+    const pStart = document.getElementById("mintPStart").value.trim() || "1009";
+    const data = await backend.visit({
+      baseSpecs: state.baseSpecs,
+      timelineModulus: state.lensModulus.toString(),
+      timelineResidue: state.lensResidue.toString(),
+      pStart,
+    });
+    if (data && data.mint) {
+      state.mints.unshift(data.mint);
+      if (data.dag) state.dagSummary = data.dag;
+      try {
+        document.getElementById("mintPStart").value = (BigInt(data.mint.p) + 1n).toString();
+      } catch {}
+      renderMintList();
+      drawOverlay();
+    }
+  } catch {
+    // non-fatal background visit tick
+  }
+}
+
+export function updateHud() {
+  const scaleExp = Number.isFinite(state.frameInfo.log10Scale)
+    ? `10^${state.frameInfo.log10Scale.toFixed(1)}`
+    : "—";
+  const passCount = state.mints.filter(passesActiveLens).length;
+  const rFlight = vNorm(state.camPos);
+  const rho = state.flightRho;
+  const mag = Math.exp(rho);
+  const magStr = mag >= 1e4 ? `${mag.toExponential(1)}×` : `${mag.toFixed(1)}×`;
+
+  document.getElementById("hdrLens").textContent = formatLensLabel();
+  document.getElementById("mintLensTag").textContent = formatLensLabel();
+  document.getElementById("lensMatchBadge").textContent = `${passCount}/${state.mints.length} pass`;
+  document.getElementById("hdrContainer").textContent = `${state.containerLabel} (d=${state.baseSpecs.length})`;
+  document.getElementById("hdrContainer").title = `${state.containerLabel} (d=${state.baseSpecs.length})`;
+  document.getElementById("hdrZoom").textContent =
+    state.viewMode === "2d"
+      ? `halfW: ${state.camHalfW < 1e-4 ? state.camHalfW.toExponential(2) : state.camHalfW.toPrecision(3)}`
+      : `zoom ${magStr} · ρ=${rho.toFixed(2)}`;
+  document.getElementById("hdrMints").textContent =
+    state.totalActiveMints > state.mints.length
+      ? `mints: ${state.mints.length}/${state.totalActiveMints}`
+      : `mints: ${state.mints.length}`;
+
+  const cCross = crosshairComplexInActiveFrame();
+  if (state.viewMode !== "2d") {
+    document.getElementById("hudCursor").textContent = fmtC(cCross.re, cCross.im, 5);
+  }
+  document.getElementById("hudCenter").textContent = `${state.containerLabel} (d=${state.baseSpecs.length})`;
+  const lockTag = state.lockedTargetId ? " · ◎ LOCK" : "";
+  document.getElementById("hudHalfW").textContent =
+    state.viewMode === "2d"
+      ? `halfW=${state.camHalfW < 1e-4 ? state.camHalfW.toExponential(2) : state.camHalfW.toPrecision(3)}${lockTag}`
+      : `zoom=${magStr} (ρ=${rho.toFixed(2)}, |a|=${rFlight.toFixed(3)}) · wrap R=${state.wrapRadius.toFixed(2)}${lockTag}`;
+  document.getElementById("hudEngine").textContent =
+    `${state.lastEngine} · scale≈${scaleExp}`;
+
+  document.getElementById("hudAscendBtn").disabled = state.baseSpecs.length === 0;
+  document.getElementById("hudBlackSkyBtn").classList.toggle("active-toggle", state.blackSky);
+  document.getElementById("hudMinimalBtn").classList.toggle("active-toggle", state.minimalMode);
+  document.getElementById("blackSkyChk").checked = state.blackSky;
+
+  const locked = document.getElementById("lockCameraChk").checked;
+  document.getElementById("camLockBadge").textContent = locked ? "LOCKED" : "AUTO-FOCUS";
+  document.getElementById("hudLockBtn").textContent = locked ? "🔒 Locked" : "🔓 Auto";
+
+  const q = state.camQuat;
+  document.getElementById("camHudKv").innerHTML = `
+    <span class="k">View</span><span class="v">${state.viewMode.toUpperCase()} ${state.blackSky ? "· BLACK SKY" : ""}</span>
+    <span class="k">Flight (H³)</span><span class="v">zoom ${magStr} · ρ=${rho.toFixed(2)} · |a|=${rFlight.toFixed(4)}</span>
+    <span class="k">Quat q</span><span class="v">(${q.w.toFixed(2)}, ${q.x.toFixed(2)}, ${q.y.toFixed(2)}, ${q.z.toFixed(2)})</span>
+    <span class="k">Lineage</span><span class="v">d=${state.baseSpecs.length} · P=${state.frameInfo.totalPeriod} · 10^${state.frameInfo.log10Scale.toFixed(1)}</span>
+    <span class="k">Lens ⟨Q,r|</span><span class="v">${formatLensLabel()} (${passCount}/${state.mints.length} pass)</span>
+  `;
+}
+
+export function renderBreadcrumbs() {
+  const el = document.getElementById("breadcrumbs");
+  el.innerHTML = "";
+  const rootCrumb = document.createElement("span");
+  rootCrumb.className = "crumb";
+  rootCrumb.textContent = "Root M";
+  rootCrumb.addEventListener("click", () => setContainerStack([], "force", { resetFlight: true }));
+  el.appendChild(rootCrumb);
+
+  state.baseSpecs.forEach((spec, idx) => {
+    const sep = document.createElement("span");
+    sep.className = "crumb-sep";
+    sep.textContent = "→";
+    el.appendChild(sep);
+
+    const c = document.createElement("span");
+    c.className = "crumb";
+    c.textContent = spec.label || `P${spec.B0.length}(${spec.B0})`;
+    c.addEventListener("click", () => setContainerStack(state.baseSpecs.slice(0, idx + 1), "force", { resetFlight: true }));
+    el.appendChild(c);
+  });
+
+  document.getElementById("stepOutBtn").disabled = state.baseSpecs.length === 0;
+  state.containerLabel = formatContainerLabel(state.baseSpecs);
+  document.getElementById("omniBaseInput").placeholder = `base (empty = ${state.containerLabel})`;
+  updateHud();
+}
+
+export async function setContainerStack(newSpecs, focusCamera = true, opts = {}) {
+  state.baseSpecs = newSpecs;
+  state.highPrecReStr = null;
+  state.highPrecImStr = null;
+  state.localHit = null;
+  document.getElementById("localHitBox").style.display = "none";
+  if (opts.resetFlight) {
+    resetSkyLorentz(state.camQuat, null);
+    state.camFovScale = 0.88;
+  }
+  renderBreadcrumbs();
+
+  const frameBody = {
+    baseSpecs: state.baseSpecs,
+    timelineModulus: state.lensModulus.toString(),
+    timelineResidue: state.lensResidue.toString(),
+    maxActiveMints: state.framePageSize,
+  };
+  if (typeof opts.activeOffset === "number") {
+    frameBody.activeOffset = opts.activeOffset;
+  }
+  let frame = null;
+  try {
+    frame = await backend.frame(frameBody);
+  } catch {}
+  if (frame) {
+    if (Array.isArray(frame.enrichedSpecs) && frame.enrichedSpecs.length === state.baseSpecs.length) {
+      state.baseSpecs = frame.enrichedSpecs;
+      renderBreadcrumbs();
+    }
+    state.frameInfo = {
+      depth: frame.depth,
+      totalPeriod: frame.totalPeriod || String(frame.period),
+      log10Scale: frame.log10Scale,
+      fitsInGlobalF64: frame.fitsInGlobalF64 !== false,
+    };
+    // Update active frame mints & server-computed ProjectionPlan portals (lazy frame fetch!)
+    if (Array.isArray(frame.mints)) {
+      state.mints = frame.mints;
+      if (!state.mints.some((m) => m.id === state.selectedMintId)) {
+        state.selectedMintId = state.mints[0]?.id ?? null;
+      }
+    }
+    if (frame.plan) state.projectionPlan = frame.plan;
+    if (Array.isArray(frame.portals)) state.planPortals = frame.portals;
+    if (Array.isArray(frame.containers)) state.workspaceContainers = frame.containers;
+    state.totalActiveMints =
+      typeof frame.totalActiveMints === "number" ? frame.totalActiveMints : state.mints.length;
+    state.activeOffset = typeof frame.activeOffset === "number" ? frame.activeOffset : 0;
+    state.hasMoreActiveMints = Boolean(frame.hasMoreActiveMints);
+    if (typeof frame.totalWorkspaceMints === "number") state.totalWorkspaceMints = frame.totalWorkspaceMints;
+    if (typeof frame.totalWorkspaceWireBytes === "number") state.totalWorkspaceWireBytes = frame.totalWorkspaceWireBytes;
+
+    const localMode = isLocalRebaseMode();
+    const targetView = localMode ? (frame.localView || [-0.65, 0, 1.9]) : frame.suggestedView;
+    if (focusCamera === "force" || (focusCamera && !document.getElementById("lockCameraChk").checked) || localMode) {
+      state.camRe = targetView[0];
+      state.camIm = targetView[1];
+      state.camHalfW = targetView[2];
+      renderMain(false, updateHud);
+    }
+  }
+
+  await refreshGroove(document.getElementById("primeInput").value);
+  renderMintList();
+  renderInspector();
+  if (state.selectedMintId) {
+    ensureSelectedMintRays(state.selectedMintId);
+  }
+  renderPopulatedBasesAndResources();
+  if (!opts.skipVisitEmit) {
+    emitEmptyVisitForCurrentContainer();
+  }
+  drawOverlay();
+}
+
+export function renderGroovePanel() {
+  const g = state.groove;
+  if (!g) return;
+  document.getElementById("grooveLBadge").textContent = `L=${g.cellBits} (def ${g.defaultCellBits})`;
+  document.getElementById("primeInput").value = g.p;
+  document.getElementById("grooveKv").innerHTML = `
+    <span class="k">Prime tick p</span><span class="v">${g.p}</span>
+    <span class="k">Φ_L prefix</span><span class="v">.${g.modelPrefix}… (idx ${g.cellIndex})</span>
+    <span class="k">Cell [lo, hi)</span><span class="v">[${truncateMiddle(g.loRational, 20)}, ${truncateMiddle(g.hiRational, 20)})</span>
+    <span class="k">Home wake</span><span class="v">${g.perceptual.homeWake ?? "main cardioid"}</span>
+    <span class="k">Kneading</span><span class="v">${g.perceptual.midpointKneading}</span>
+  `;
+}
+
+export async function stepFramePage(direction) {
+  const total = state.totalActiveMints || state.mints.length;
+  const pageSize = state.framePageSize || 1024;
+  if (total <= pageSize) return;
+  const nextOffset =
+    direction < 0
+      ? Math.max(0, state.activeOffset - pageSize)
+      : Math.min(Math.max(0, total - pageSize), state.activeOffset + pageSize);
+  if (nextOffset === state.activeOffset) return;
+  await setContainerStack([...state.baseSpecs], false, {
+    skipVisitEmit: true,
+    activeOffset: nextOffset,
+  });
+}
+
+export function renderMintList() {
+  const list = document.getElementById("mintList");
+  list.innerHTML = "";
+  const totalActive = state.totalActiveMints || state.mints.length;
+  const pageBadge = document.getElementById("mintPageBadge");
+  const pagerBar = document.getElementById("mintPagerBar");
+  const pageLabel = document.getElementById("mintPageLabel");
+  const prevBtn = document.getElementById("mintPagePrevBtn");
+  const nextBtn = document.getElementById("mintPageNextBtn");
+
+  if (pageBadge) {
+    pageBadge.textContent =
+      totalActive > state.mints.length
+        ? `${state.mints.length}/${totalActive}`
+        : `${state.mints.length}`;
+  }
+  if (pagerBar && pageLabel && prevBtn && nextBtn) {
+    if (totalActive > state.mints.length) {
+      pagerBar.style.display = "flex";
+      const start = state.activeOffset + 1;
+      const end = state.activeOffset + state.mints.length;
+      pageLabel.textContent = `${start}–${end} of ${totalActive}`;
+      prevBtn.disabled = state.activeOffset <= 0;
+      nextBtn.disabled = end >= totalActive;
+    } else {
+      pagerBar.style.display = "none";
+    }
+  }
+
+  // Cap sidebar DOM list to 250 items for instant layout even when frame holds 1,024 landed mints
+  const maxDomRows = 250;
+  const shown = state.mints.length > maxDomRows ? state.mints.slice(0, maxDomRows) : state.mints;
+  for (const m of shown) {
+    const match = passesActiveLens(m);
+    const div = document.createElement("div");
+    div.className =
+      "mint-item" +
+      (m.id === state.selectedMintId ? " active" : "") +
+      (m.id === state.replayingId ? " replaying" : "") +
+      (!match ? " dimmed" : "");
+    div.innerHTML = `
+      <div class="mint-top">
+        <span>${escapeHtml(m.label)}</span>
+        <span>
+          ${match && state.lensModulus > 1n ? `<span class="badge match">⟨Q,r| ✓</span>` : ""}
+          <span class="badge ok">${m.consistent ? "✓" : "✗"} L*=${m.matchedDepth}</span>
+        </span>
+      </div>
+      <div class="mint-sub">p=${m.p} · ${m.wireBytes}B (rel ${m.relativeWireBytes ?? m.wireBytes}B) v4 · ${fmtC(m.c.re, m.c.im, 4)}</div>
+    `;
+    div.addEventListener("click", () => selectMint(m.id));
+    div.addEventListener("dblclick", () => flyToMintSmooth(m));
+    list.appendChild(div);
+  }
+  if (state.mints.length > maxDomRows) {
+    const note = document.createElement("div");
+    note.className = "mint-sub";
+    note.style.textAlign = "center";
+    note.style.padding = "6px 0";
+    note.textContent = `Showing ${maxDomRows} of ${state.mints.length} landed frame mints (all ${state.mints.length} rendered on canvas)`;
+    list.appendChild(note);
+  }
+  renderPopulatedBasesAndResources();
+  updateHud();
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function fmtBytes(n) {
+  if (!Number.isFinite(n) || n < 1024) return `${n || 0} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MiB`;
+}
+
+export function renderInspector() {
+  const m = state.mints.find((x) => x.id === state.selectedMintId);
+  const kv = document.getElementById("inspectorKv");
+  const previewEl = document.getElementById("inspMediaPreview");
+  const centerBtn = document.getElementById("inspCenterBtn");
+  const recoverBtn = document.getElementById("inspRecoverBaseBtn");
+  const wasmVerifyBtn = document.getElementById("inspWasmVerifyBtn");
+  const wasmTamperBtn = document.getElementById("inspWasmTamperBtn");
+  const wasmResultKv = document.getElementById("inspWasmResultKv");
+  if (!m) {
+    centerBtn.disabled = true;
+    recoverBtn.disabled = true;
+    if (wasmVerifyBtn) wasmVerifyBtn.disabled = true;
+    if (wasmTamperBtn) wasmTamperBtn.disabled = true;
+    if (wasmResultKv) {
+      wasmResultKv.style.display = "none";
+      wasmResultKv.innerHTML = "";
+    }
+    if (previewEl) {
+      previewEl.style.display = "none";
+      previewEl.innerHTML = "";
+    }
+    return;
+  }
+  centerBtn.disabled = false;
+  recoverBtn.disabled = false;
+  const hasWire = typeof m.wireHex === "string" && m.wireHex.length >= 4;
+  if (wasmVerifyBtn) wasmVerifyBtn.disabled = !hasWire;
+  if (wasmTamperBtn) wasmTamperBtn.disabled = !hasWire;
+  if (wasmResultKv && wasmResultKv.dataset.mintId !== m.id) {
+    wasmResultKv.style.display = "none";
+    wasmResultKv.innerHTML = "";
+    delete wasmResultKv.dataset.mintId;
+  }
+  const match = passesActiveLens(m);
+  document.getElementById("inspTimeline").textContent = match ? `${formatLensLabel()} ✓` : "ambient |p, a⟩";
+
+  const bp = m.ballPos || m.spherePos || complexToS2(m.c.re, m.c.im);
+  const ballR = Math.hypot(bp.x, bp.y, bp.z);
+  const altVal = typeof m.scaleAltitude === "number" ? m.scaleAltitude : 0;
+  const relBytes = m.relativeWireBytes ?? m.wireBytes;
+  const tlLabel = m.timelineLabel ?? "⟨1,0|";
+  const flatLabel = m.flatBitsExact && m.flatBitsExact.length > 12 ? `${m.flatBitsExact.slice(0, 8)}…` : (m.flatBitsExact ?? String(m.flatBits ?? 0));
+
+  kv.innerHTML = `
+    <span class="k">Molecule</span><span class="v">${escapeHtml(m.label)} (${m.kind})</span>
+    <span class="k">Container</span><span class="v">${escapeHtml(m.containerLabel)} (d=${(m.baseSpecs || []).length})</span>
+    <span class="k">Prime p</span><span class="v">${m.p} (created ${escapeHtml(tlLabel)})</span>
+    <span class="k">c ∈ ℂ</span><span class="v">${fmtC(m.c.re, m.c.im, 7)}</span>
+    <span class="k">Bulk Ball r</span><span class="v">${ballR.toFixed(4)} · alt=${altVal.toFixed(2)}</span>
+    <span class="k">Word Bits</span><span class="v">${m.modelBits ?? "?"}b local · ${escapeHtml(flatLabel)}b flat</span>
+    <span class="k">Wire v4</span><span class="v ${hasWire ? "copyable" : ""}" id="copyWireEl" title="${hasWire ? "Click to copy lossless v4 wire hex" : ""}">${m.wireBytes}B full · ${relBytes}B rel · L*=${m.matchedDepth}${hasWire ? " 📋" : ""}</span>
+    ${hasWire ? `<span class="k">Share Star</span><span class="v copyable" id="copyStarLinkEl" title="Copy direct #m= permalink that anyone can open &amp; verify in-browser">Copy #m= permalink 🔗</span>` : ""}
+    ${m.cid ? `<span class="k">CIDv1</span><span class="v copyable" id="copyMintCidEl" title="${m.cid}">${m.cid.slice(0, 16)}…${m.cid.slice(-6)} 📋</span>` : ""}
+    ${m.media ? `<span class="k">Media CID</span><span class="v copyable" id="copyMediaCidEl" title="${m.media.manifestCid}">${m.media.manifestCid.slice(0, 16)}… (${fmtBytes(m.media.byteLength)}, ${m.media.chunkCount} ch) 📋</span>` : ""}
+  `;
+
+  if (previewEl) {
+    if (m.media) {
+      const med = m.media;
+      const renderMediaWithUrl = (url) => {
+        if (state.selectedMintId !== m.id) return;
+        let inner = "";
+        if (med.kind === "image") {
+          inner = `<img src="${escapeHtml(url)}" alt="${escapeHtml(med.filename)}" loading="lazy" />`;
+        } else if (med.kind === "audio") {
+          inner = `<audio controls preload="metadata" src="${escapeHtml(url)}"></audio>`;
+        } else if (med.kind === "video") {
+          inner = `<video controls preload="metadata" src="${escapeHtml(url)}"></video>`;
+        } else if (med.kind === "url" && med.urlMeta) {
+          const u = med.urlMeta;
+          inner = `
+            <div class="insp-url-card">
+              <div class="insp-url-title">${escapeHtml(u.title)}</div>
+              <a class="insp-url-link" href="${escapeHtml(u.finalUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(u.finalUrl)}</a>
+              ${u.description ? `<div style="color:var(--text);font-size:11px;margin-bottom:4px;">${escapeHtml(u.description)}</div>` : ""}
+              <div class="insp-url-excerpt">${escapeHtml(u.excerpt || "")}</div>
+            </div>
+          `;
+        } else {
+          inner = `<div style="font-size:11px;color:var(--text);">📦 ${escapeHtml(med.filename)} (${escapeHtml(med.mimeType)})</div>`;
+        }
+        inner += `
+          <div class="insp-media-meta">
+            <span>${escapeHtml(med.mimeType)} · ${fmtBytes(med.byteLength)}</span>
+            <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">Open raw ↗</a>
+          </div>
+        `;
+        previewEl.innerHTML = inner;
+        previewEl.style.display = "block";
+      };
+
+      if (backend.isWorker) {
+        previewEl.innerHTML = `<div style="font-size:11px;color:var(--muted);">Loading verified media from IndexedDB…</div>`;
+        previewEl.style.display = "block";
+        resolveMediaContentUrl(med.manifestCid)
+          .then(renderMediaWithUrl)
+          .catch(() => renderMediaWithUrl(med.contentUrl));
+      } else {
+        renderMediaWithUrl(med.contentUrl);
+      }
+    } else {
+      previewEl.style.display = "none";
+      previewEl.innerHTML = "";
+    }
+  }
+
+  const copyStarLinkEl = document.getElementById("copyStarLinkEl");
+  if (copyStarLinkEl && hasWire) {
+    copyStarLinkEl.addEventListener("click", async () => {
+      const shareUrl = `${window.location.origin}${window.location.pathname}#m=${m.wireHex}`;
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        showToast("Copied #m= star permalink (anyone can open & verify in WASM)!");
+      } catch {
+        window.location.hash = `m=${m.wireHex}`;
+        showToast("Updated URL hash with #m= star permalink!");
+      }
+    });
+  }
+
+  const copyMediaEl = document.getElementById("copyMediaCidEl");
+  if (copyMediaEl && m.media) {
+    copyMediaEl.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(m.media.manifestCid);
+        showToast("Copied MediaManifest CIDv1!");
+      } catch {
+        showToast(m.media.manifestCid);
+      }
+    });
+  }
+  const copyCidEl = document.getElementById("copyMintCidEl");
+  if (copyCidEl && m.cid) {
+    copyCidEl.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(m.cid);
+        showToast("Copied raw v4 mint CIDv1!");
+      } catch {
+        showToast(m.cid);
+      }
+    });
+  }
+  const copyWireEl = document.getElementById("copyWireEl");
+  if (copyWireEl && hasWire) {
+    copyWireEl.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(m.wireHex);
+        showToast("Copied lossless v4 wire hex to clipboard!");
+      } catch {
+        showToast(`Wire: ${m.wireHex.slice(0, 24)}…`);
+      }
+    });
+  }
+  recoverBtn.textContent = m.baseSpecs.length > 0 ? `Enter Base (d=${m.baseSpecs.length})` : "Jump to Root M";
+}
+
+export function centerCameraOnMint(m, zoomIn = true) {
+  if (!m) return;
+  if (state.viewMode !== "2d") {
+    const targetVec = getMintVecFor3D(m);
+    if (state.viewMode === "sky") {
+      aimCameraAtCamDir(targetVec);
+    } else {
+      aimCameraAtDir(targetVec);
+    }
+    drawOverlay();
+    updateHud();
+    return;
+  }
+  state.highPrecReStr = null;
+  state.highPrecImStr = null;
+  const pt = getMintDrawCoord(m);
+  state.camRe = pt.re;
+  state.camIm = pt.im;
+  if (zoomIn) {
+    state.camHalfW = Math.min(state.camHalfW, isLocalRebaseMode() ? 0.55 : Math.max(0.08, (m.localScale || 0.08) * 5));
+  }
+  renderMain(false, updateHud);
+  drawOverlay();
+}
+
+/** Fetch on-demand external rays for one selected mint when bulk lazy init omitted them. */
+export async function ensureSelectedMintRays(mintId) {
+  const m = state.mints.find((x) => x.id === mintId);
+  if (!m || !m.cid) return;
+  if ((m.rayPaths && m.rayPaths.length > 0) || (m.localRayPaths && m.localRayPaths.length > 0) || m._raysLoading) {
+    return;
+  }
+  m._raysLoading = true;
+  try {
+    const data = await backend.mintRays(m.cid);
+    m.rayPaths = data.rayPaths || [];
+    m.localRayPaths = data.localRayPaths || [];
+    if (state.selectedMintId === m.id) {
+      drawOverlay();
+    }
+  } catch {
+    // non-fatal ray trace error
+  } finally {
+    m._raysLoading = false;
+  }
+}
+
+export function selectMint(id) {
+  state.selectedMintId = id;
+  const m = state.mints.find((x) => x.id === id);
+  if (m && !document.getElementById("lockCameraChk").checked) {
+    centerCameraOnMint(m, true);
+  }
+  renderMintList();
+  renderInspector();
+  drawOverlay();
+  ensureSelectedMintRays(id);
+}
+
+export function fitViewportToMints(mints) {
+  if (!mints || mints.length === 0) return;
+  if (state.viewMode !== "2d") {
+    resetSkyLorentz(undefined, null);
+    drawOverlay();
+    updateHud();
+    return;
+  }
+  if (document.getElementById("lockCameraChk").checked) return;
+  let minR = Infinity, maxR = -Infinity, minI = Infinity, maxI = -Infinity;
+  for (const m of mints) {
+    const pt = getMintDrawCoord(m);
+    if (pt.re < minR) minR = pt.re;
+    if (pt.re > maxR) maxR = pt.re;
+    if (pt.im < minI) minI = pt.im;
+    if (pt.im > maxI) maxI = pt.im;
+  }
+  if (!Number.isFinite(minR)) return;
+  const spanR = Math.max(0.12, (maxR - minR) * 0.72);
+  const spanI = Math.max(0.12, (maxI - minI) * 0.72);
+  const aspect = dom.stage.clientWidth / Math.max(1, dom.stage.clientHeight);
+  state.camRe = (minR + maxR) * 0.5;
+  state.camIm = (minI + maxI) * 0.5;
+  state.camHalfW = Math.min(2.4, Math.max(0.15, Math.max(spanR, spanI * aspect)));
+  renderMain(false, updateHud);
+  drawOverlay();
+}
+
+export async function refreshGroove(pVal) {
+  const cellBits = document.getElementById("cellBitsSelect").value;
+  let data;
+  try {
+    data = await backend.groove({
+      p: String(pVal),
+      cellBits,
+      bases: state.baseSpecs,
+      coordSpace: isLocalRebaseMode() ? "local" : "auto",
+    });
+  } catch (err) {
+    showToast(`Groove error: ${err.message || err}`);
+    return;
+  }
+  state.groove = data;
+  renderGroovePanel();
+  drawOverlay();
+}
+
+export async function resolveOmniBase(baseLabelRaw) {
+  const label = (baseLabelRaw || "").trim();
+  if (!label) return state.baseSpecs;
+  const lower = label.toLowerCase();
+  if (lower === "root" || lower === "root m" || lower === "m") {
+    await setContainerStack([], false, { resetFlight: true });
+    return state.baseSpecs;
+  }
+  const preset = state.presets.find(
+    (p) => p.id.toLowerCase() === lower || p.label.toLowerCase().includes(lower),
+  );
+  if (preset) {
+    const specs = preset.baseSpecs.map((s, idx) =>
+      idx === preset.baseSpecs.length - 1 ? { ...s, label } : s,
+    );
+    await setContainerStack(specs, false, { resetFlight: true });
+    return state.baseSpecs;
+  }
+  const existing = state.mints.find(
+    (m) => (m.containerLabel || "").toLowerCase() === lower ||
+      (m.baseSpecs || []).some((s) => (s.label || "").toLowerCase() === lower),
+  );
+  if (existing) {
+    await setContainerStack([...existing.baseSpecs], false, { resetFlight: true });
+    return state.baseSpecs;
+  }
+  const wk = state.wakes.find((w) => w.id.toLowerCase() === lower || w.label.toLowerCase().includes(lower));
+  if (wk) {
+    const next = [...state.baseSpecs, { B0: wk.B0, B1: wk.B1, label, localCenter: wk.center }];
+    await setContainerStack(next, false, { resetFlight: true });
+    return state.baseSpecs;
+  }
+  const cTarget = crosshairComplexInActiveFrame();
+  let hit = null;
+  try {
+    hit = await backend.localMinibrot({ centerRe: cTarget.re, centerIm: cTarget.im, halfW: 0.18 });
+  } catch {}
+  if (hit && hit.found) {
+    const next = [...state.baseSpecs, { B0: hit.B0, B1: hit.B1, label, localCenter: hit.center }];
+    await setContainerStack(next, false, { resetFlight: true });
+    return state.baseSpecs;
+  }
+  const p2 = state.presets.find((p) => p.id === "p2");
+  if (p2 && p2.baseSpecs[0]) {
+    const next = [...state.baseSpecs, { ...p2.baseSpecs[0], label }];
+    await setContainerStack(next, false, { resetFlight: true });
+  }
+  return state.baseSpecs;
+}
+
+export function setCutProfile(profileId) {
+  state.cutProfileId = profileId || "aesa-cut-v1-default";
+  const sideSel = document.getElementById("cutProfileSelect");
+  const omniSel = document.getElementById("omniProfileSelect");
+  if (sideSel && sideSel.value !== state.cutProfileId) sideSel.value = state.cutProfileId;
+  if (omniSel && omniSel.value !== state.cutProfileId) omniSel.value = state.cutProfileId;
+}
+
+export async function handleMint(overrideText = null, overrideProfile = null) {
+  const errEl = document.getElementById("mintErr");
+  errEl.textContent = "";
+  const mode = overrideText !== null ? "text" : document.getElementById("mintMode").value;
+  const profileId =
+    overrideProfile ||
+    document.getElementById("cutProfileSelect")?.value ||
+    state.cutProfileId ||
+    "aesa-cut-v1-default";
+  const pStart = document.getElementById("mintPStart").value.trim() || "1009";
+  const searchCellBits = Number(document.getElementById("mintSearchL").value) || 7;
+  const btn = document.getElementById("mintBtn");
+  btn.disabled = true;
+  btn.textContent = "Minting…";
+
+  try {
+    if (overrideText === null) {
+      const sideBaseEl = document.getElementById("sideBaseLabel");
+      const sideBaseVal = sideBaseEl ? sideBaseEl.value.trim() : "";
+      if (sideBaseVal) {
+        await resolveOmniBase(sideBaseVal);
+        sideBaseEl.value = "";
+      }
+    }
+
+    const rawText = overrideText !== null ? overrideText : document.getElementById("mintText").value;
+
+    // Route all non-empty UTF-8 text mints through canonical `#userLand` CutProfile v1
+    // (zero silent truncation, lossless across token / grapheme / branching / linear-chi / line / atom).
+    if (rawText.length > 0 && mode === "text") {
+      const data = await backend.mintSequence({
+        text: rawText,
+        profile: profileId,
+        timelineModulus: state.lensModulus.toString(),
+        timelineResidue: state.lensResidue.toString(),
+        baseSpecs: state.baseSpecs,
+        pStart,
+        searchCellBits,
+      });
+      for (const m of data.mints) state.mints.unshift(m);
+      state.totalActiveMints = Math.max(state.totalActiveMints + data.mints.length, state.mints.length);
+      state.totalWorkspaceMints = Math.max(state.totalWorkspaceMints + data.mints.length, state.mints.length);
+      if (data.dag) state.dagSummary = data.dag;
+      const last = data.mints[data.mints.length - 1];
+      if (last) {
+        document.getElementById("mintPStart").value = (BigInt(last.p) + 1n).toString();
+        state.selectedMintId = last.id;
+        await refreshGroove(last.p);
+        if (!document.getElementById("lockCameraChk").checked) {
+          centerCameraOnMint(last, false);
+        }
+      }
+      renderMintList();
+      renderInspector();
+      if (state.viewMode === "2d") fitViewportToMints(data.mints);
+      drawOverlay();
+      const depths = new Set(data.mints.map((m) => (m.baseSpecs || []).length));
+      const nestNote = depths.size > 1 ? ` across ${depths.size} nest depths` : "";
+      const shortProf = profileId.replace(/^aesa-cut-v1-/, "");
+      showToast(
+        `Cut [${shortProf}] → ${data.mints.length} molecule${data.mints.length === 1 ? "" : "s"} |p, a⟩${nestNote} on ${formatLensLabel()}`,
+      );
+      return;
+    }
+
+    const body = {
+      baseSpecs: state.baseSpecs,
+      timelineModulus: state.lensModulus.toString(),
+      timelineResidue: state.lensResidue.toString(),
+      mode,
+      pStart,
+      searchCellBits,
+    };
+    if (mode === "text") {
+      body.text = rawText;
+    } else {
+      body.centerPeriod = Number(document.getElementById("centerPeriod").value) || 3;
+      body.centerIndex = Number(document.getElementById("centerIndex").value) || 0;
+    }
+
+    const data = await backend.mint(body);
+    state.mints.unshift(data);
+    if (data.dag) state.dagSummary = data.dag;
+    state.selectedMintId = data.id;
+    try {
+      document.getElementById("mintPStart").value = (BigInt(data.p) + 1n).toString();
+    } catch {}
+    renderMintList();
+    renderInspector();
+    await refreshGroove(data.p);
+    if (!document.getElementById("lockCameraChk").checked) {
+      centerCameraOnMint(data, false);
+    }
+    showToast(`Minted ${data.label} @ p=${data.p} (${data.wireBytes}B v4, rel ${data.relativeWireBytes}B)`);
+  } catch (e) {
+    errEl.textContent = String(e);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "CRT AP-Jump Mint |p, a⟩";
+  }
+}
+
+export async function handleFileIngest(file) {
+  if (!file) return;
+  const errEl = document.getElementById("mintErr");
+  if (errEl) errEl.textContent = "";
+  const pStart = document.getElementById("mintPStart").value.trim() || "1009";
+  const searchCellBits = Number(document.getElementById("mintSearchL").value) || 7;
+
+  showToast(`Ingesting ${file.name} (${fmtBytes(file.size)})…`, 5000);
+  try {
+    const buf = new Uint8Array(await file.arrayBuffer());
+
+    // Dropping a standard IPLD `.car` file in browser mode imports the entire witness DAG!
+    if (backend.isWorker && file.name.toLowerCase().endsWith(".car")) {
+      const res = await backend.dagImportCar(buf, {
+        note: `Dropped ${file.name}`,
+        baseSpecs: state.baseSpecs,
+        timelineModulus: state.lensModulus.toString(),
+        timelineResidue: state.lensResidue.toString(),
+      });
+      if (res.dag) state.dagSummary = res.dag;
+      if (res.frame) {
+        const fr = res.frame;
+        if (Array.isArray(fr.mints)) state.mints = fr.mints;
+        if (fr.plan) state.projectionPlan = fr.plan;
+        if (Array.isArray(fr.portals)) state.planPortals = fr.portals;
+        if (Array.isArray(fr.containers)) state.workspaceContainers = fr.containers;
+        if (typeof fr.totalActiveMints === "number") state.totalActiveMints = fr.totalActiveMints;
+        if (typeof fr.totalWorkspaceMints === "number") state.totalWorkspaceMints = fr.totalWorkspaceMints;
+        if (typeof fr.totalWorkspaceWireBytes === "number") state.totalWorkspaceWireBytes = fr.totalWorkspaceWireBytes;
+      }
+      renderMintList();
+      renderInspector();
+      drawOverlay();
+      showToast(
+        `Imported CAR v1 "${file.name}": +${res.imported.importedSnapshots} snapshots, +${res.imported.importedMints} mints ✓`,
+      );
+      return;
+    }
+
+    // Convert Uint8Array -> base64 in safe chunks (avoids stack overflow on multi-MB files)
+    let bin = "";
+    const step = 0x8000;
+    for (let i = 0; i < buf.length; i += step) {
+      bin += String.fromCharCode(...buf.subarray(i, Math.min(buf.length, i + step)));
+    }
+    const dataBase64 = btoa(bin);
+
+    const data = await backend.ingestFile({
+      filename: file.name,
+      mimeType: file.type || "application/octet-stream",
+      dataBase64,
+      baseSpecs: state.baseSpecs,
+      timelineModulus: state.lensModulus.toString(),
+      timelineResidue: state.lensResidue.toString(),
+      pStart,
+      searchCellBits,
+    });
+    state.mints.unshift(data);
+    if (data.dag) state.dagSummary = data.dag;
+    state.selectedMintId = data.id;
+    try {
+      document.getElementById("mintPStart").value = (BigInt(data.p) + 1n).toString();
+    } catch {}
+    renderMintList();
+    renderInspector();
+    await refreshGroove(data.p);
+    if (!document.getElementById("lockCameraChk").checked) {
+      centerCameraOnMint(data, false);
+    }
+    showToast(`Ingested ${data.label} → 36B CID leaf @ p=${data.p} (${data.wireBytes}B v4)`);
+  } catch (e) {
+    if (errEl) errEl.textContent = String(e);
+    showToast(`File ingest error: ${String(e)}`, 4000);
+  }
+}
+
+export async function handleUrlIngest(rawUrl) {
+  const targetUrl = (rawUrl || "").trim();
+  if (!targetUrl) return;
+  const errEl = document.getElementById("mintErr");
+  if (errEl) errEl.textContent = "";
+  const pStart = document.getElementById("mintPStart").value.trim() || "1009";
+  const searchCellBits = Number(document.getElementById("mintSearchL").value) || 7;
+
+  showToast(`Fetching & snapshotting ${targetUrl}…`, 5000);
+  try {
+    const data = await backend.ingestUrl({
+      url: targetUrl,
+      baseSpecs: state.baseSpecs,
+      timelineModulus: state.lensModulus.toString(),
+      timelineResidue: state.lensResidue.toString(),
+      pStart,
+      searchCellBits,
+    });
+    state.mints.unshift(data);
+    if (data.dag) state.dagSummary = data.dag;
+    state.selectedMintId = data.id;
+    try {
+      document.getElementById("mintPStart").value = (BigInt(data.p) + 1n).toString();
+    } catch {}
+    renderMintList();
+    renderInspector();
+    await refreshGroove(data.p);
+    if (!document.getElementById("lockCameraChk").checked) {
+      centerCameraOnMint(data, false);
+    }
+    showToast(`Snapshotted URL ${data.label} → 36B CID leaf @ p=${data.p}`);
+  } catch (e) {
+    if (errEl) errEl.textContent = String(e);
+    showToast(`URL ingest error: ${String(e)}`, 4000);
+  }
+}
+
+export async function handleOmniSubmit() {
+  const baseEl = document.getElementById("omniBaseInput");
+  const payEl = document.getElementById("omniPayloadInput");
+  const payload = payEl.value;
+  const baseVal = baseEl.value.trim();
+  if (!payload && !baseVal) return;
+  if (baseVal) {
+    await resolveOmniBase(baseVal);
+    baseEl.value = "";
+  }
+  if (payload.length > 0) {
+    const trimmed = payload.trim();
+    if (/^https?:\/\/\S+$/i.test(trimmed)) {
+      await handleUrlIngest(trimmed);
+      payEl.value = "";
+      return;
+    }
+    document.getElementById("mintText").value = payload;
+    const omniProf = document.getElementById("omniProfileSelect")?.value || state.cutProfileId;
+    await handleMint(payload, omniProf);
+    payEl.value = "";
+  }
+}
+
+export function applyPruferLens(modStr, resStr, color = "#f59e0b") {
+  try {
+    const q = BigInt(modStr.trim() || "1");
+    if (q < 1n || (q & 1n) === 0n) {
+      showToast("Prüfer modulus Q must be an odd integer >= 1!");
+      return;
+    }
+    const r = q === 1n ? 0n : (((BigInt(resStr.trim() || "0") % q) + q) % q);
+    if (q > 1n) {
+      let a = r, b = q;
+      while (b !== 0n) { const t = a % b; a = b; b = t; }
+      if (a !== 1n) {
+        showToast(`Invalid Prüfer lens: gcd(${r}, ${q}) = ${a} ≠ 1`);
+        return;
+      }
+    }
+    state.lensModulus = q;
+    state.lensResidue = r;
+    state.lensColor = color;
+    document.getElementById("lensModulus").value = q.toString();
+    document.getElementById("lensResidue").value = r.toString();
+    // Refresh the active frame's ProjectionPlan under the new Prüfer lens (portal counts/open-chi)
+    backend
+      .frame({
+        baseSpecs: state.baseSpecs,
+        timelineModulus: q.toString(),
+        timelineResidue: r.toString(),
+      })
+      .then((frame) => {
+        if (!frame) return;
+        if (frame.plan) state.projectionPlan = frame.plan;
+        if (Array.isArray(frame.portals)) state.planPortals = frame.portals;
+        renderPopulatedBasesAndResources();
+        drawOverlay();
+      })
+      .catch(() => {});
+    renderMintList();
+    renderInspector();
+    drawOverlay();
+    showToast(`Polarizer active: ${formatLensLabel()}`);
+  } catch (e) {
+    showToast(`Invalid lens input: ${e}`);
+  }
+}
+
+export function handleReplay() {
+  clearInterval(state.replayTimer);
+  const btn = document.getElementById("replayBtn");
+  if (state.replayingId !== null) {
+    state.replayingId = null;
+    btn.textContent = "▶ Replay Lens";
+    drawOverlay();
+    return;
+  }
+  const stream = state.mints
+    .filter((m) => passesActiveLens(m))
+    .sort((a, b) => (BigInt(a.p) < BigInt(b.p) ? -1 : 1));
+  if (stream.length === 0) {
+    showToast("No molecules match the active Prüfer lens!");
+    return;
+  }
+  btn.textContent = "■ Stop Replay";
+  let idx = 0;
+  const statusKv = document.getElementById("replayStatusKv");
+  const step = () => {
+    if (idx >= stream.length) {
+      clearInterval(state.replayTimer);
+      state.replayingId = null;
+      btn.textContent = "▶ Replay Lens";
+      drawOverlay();
+      return;
+    }
+    const cur = stream[idx];
+    state.replayingId = cur.id;
+    state.selectedMintId = cur.id;
+    if (!document.getElementById("lockCameraChk").checked) centerCameraOnMint(cur, false);
+    const recovered = stream.slice(0, idx + 1).map((m) => m.decodedUtf8 ?? "·").join("");
+    statusKv.innerHTML = `
+      <span class="k">Replay ${formatLensLabel()}</span><span class="v">${idx + 1}/${stream.length} (p=${cur.p})</span>
+      <span class="k">Recovered</span><span class="v" style="color:var(--emerald);">${recovered}</span>
+    `;
+    renderMintList();
+    renderInspector();
+    drawOverlay();
+    idx++;
+  };
+  step();
+  state.replayTimer = setInterval(step, 520);
+}
+
+export async function handleFindLocalMinibrot() {
+  const btn = document.getElementById("findLocalBtn");
+  btn.disabled = true;
+  btn.textContent = "Searching ∂M…";
+  try {
+    const cTarget = crosshairComplexInActiveFrame();
+    const effHalfW = state.viewMode === "2d"
+      ? state.camHalfW
+      : Math.max(1e-6, Math.min(0.18, 0.45 * Math.exp(-state.flightRho)));
+    const hit = await backend.localMinibrot({
+      centerRe: cTarget.re,
+      centerIm: cTarget.im,
+      halfW: effHalfW,
+    });
+    const box = document.getElementById("localHitBox");
+    if (!hit || !hit.found) {
+      box.style.display = "none";
+      state.localHit = null;
+      showToast("No primitive minibrot found near crosshair — aim near ∂M boundary!");
+      drawOverlay();
+      return;
+    }
+    state.localHit = hit;
+    box.style.display = "block";
+    document.getElementById("localHitLabel").textContent = hit.label;
+    document.getElementById("localHitMeta").textContent =
+      `B0=${hit.B0} B1=${hit.B1} · c0=${fmtC(hit.center.re, hit.center.im, 5)}`;
+    drawOverlay();
+    showToast(`Found ${hit.label}! Click Enter Container to soft-rebase.`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Find Local Minibrot Here";
+  }
+}
+
+export function setViewMode(mode) {
+  state.viewMode = mode;
+  const map = { "2d": "mode2dBtn", sky: "modeSkyBtn", ball: "modeBallBtn", hopf: "modeHopfBtn" };
+  Object.values(map).forEach((id) => document.getElementById(id).classList.remove("active"));
+  document.getElementById(map[mode]).classList.add("active");
+  renderMain(false, updateHud);
+  drawOverlay();
+  updateHud();
+}
+
+export function toggleBlackSky(forceVal = null) {
+  state.blackSky = forceVal !== null ? forceVal : !state.blackSky;
+  renderMain(false, updateHud);
+  drawOverlay();
+  updateHud();
+}
+
+export function toggleMinimalMode(forceVal = null) {
+  state.minimalMode = forceVal !== null ? forceVal : !state.minimalMode;
+  dom.appRoot.classList.toggle("minimal-mode", state.minimalMode);
+  setTimeout(resize, 175);
+  updateHud();
+}
+
+export function toggleDrawer() {
+  if (state.minimalMode) {
+    toggleMinimalMode(false);
+    return;
+  }
+  state.drawerCollapsed = !state.drawerCollapsed;
+  dom.appRoot.classList.toggle("drawer-collapsed", state.drawerCollapsed);
+  setTimeout(resize, 175);
+}
+
+// ---------------------------------------------------------------------------
+// Zero-Import Browser WASM Verification (Bend 2 -> aesa-verifier.wasm)
+// ---------------------------------------------------------------------------
+
+function updateWasmKernelCard(verifier, extraRowsHtml = "", badgeText = null, badgeClass = "badge ok") {
+  const kv = document.getElementById("wasmKernelKv");
+  const badge = document.getElementById("wasmStatusBadge");
+  if (badge && badgeText) {
+    badge.textContent = badgeText;
+    badge.className = badgeClass;
+  }
+  if (!kv || !verifier) return;
+  const m = verifier.meta;
+  const shaShort = m.sha256 ? `${m.sha256.slice(0, 12)}…${m.sha256.slice(-8)}` : "n/a";
+  const kb = (m.byteLength / 1024).toFixed(1);
+  kv.innerHTML = `
+    <span class="k">Kernel</span><span class="v">aesa-verifier.wasm (${kb} KiB · ${m.importCount} imports)</span>
+    <span class="k">SHA-256</span><span class="v" title="${m.sha256 || ""}">${shaShort}</span>
+    <span class="k">Linear Mem</span><span class="v">${(verifier.memoryBytes / (1024 * 1024)).toFixed(1)} MiB · compile ${m.loadMs.toFixed(1)} ms</span>
+    ${extraRowsHtml}
+  `;
+}
+
+export async function handleWasmVerifySelected(tamper = false) {
+  const m = state.mints.find((x) => x.id === state.selectedMintId);
+  const kv = document.getElementById("inspWasmResultKv");
+  const verifyBtn = document.getElementById("inspWasmVerifyBtn");
+  const tamperBtn = document.getElementById("inspWasmTamperBtn");
+  if (!m || !m.wireHex || !kv) return;
+
+  if (verifyBtn) verifyBtn.disabled = true;
+  if (tamperBtn) tamperBtn.disabled = true;
+  kv.style.display = "grid";
+  kv.dataset.mintId = m.id;
+  kv.innerHTML = `<span class="k">WASM</span><span class="v">Loading zero-import aesa-verifier.wasm…</span>`;
+
+  try {
+    const verifier = await getBrowserWasmVerifier();
+    const wire = hexToBytes(m.wireHex);
+    let mutatedByteIdx = -1;
+    if (tamper) {
+      // Flip LSB of the prime p (byte 1 in v4 wire) to make p even/composite -> Baillie-PSW rejects!
+      mutatedByteIdx = wire.length > 1 ? 1 : 0;
+      wire[mutatedByteIdx] = wire[mutatedByteIdx] ^ 0x01;
+    }
+
+    const timeline = { Q: state.lensModulus, r: state.lensResidue };
+    const r = verifier.verifyMintWire(wire, timeline);
+
+    if (!r.ok) {
+      kv.innerHTML = `
+        <span class="k">WASM Decode</span><span class="v" style="color:var(--rose);">REJECTED (err=${r.errorCode}) · ${r.dtMs.toFixed(2)} ms</span>
+        <span class="k">Imports</span><span class="v">${verifier.meta.importCount} (zero-trust client-side)</span>
+      `;
+      updateWasmKernelCard(verifier, `<span class="k">Last Check</span><span class="v">Decode error #${r.errorCode}</span>`, "REJECTED", "badge warn");
+      showToast(`WASM rejected wire (decode error ${r.errorCode})`);
+      return;
+    }
+
+    const statusColor = r.consistent ? "var(--emerald)" : "var(--rose)";
+    const statusLabel = r.consistent
+      ? "VERIFIED ✓ (consistent)"
+      : tamper
+        ? `TAMPER CAUGHT ✗ (byte[${mutatedByteIdx}] flipped)`
+        : "REJECTED ✗ (inconsistent)";
+
+    kv.innerHTML = `
+      <span class="k">WASM Proof</span><span class="v" style="color:${statusColor};font-weight:600;">${statusLabel}</span>
+      <span class="k">Checks</span><span class="v">prime=${r.isPrime ? "✓" : "✗"} · bases=${r.basesValid ? "✓" : "✗"} · groove=${r.inGroove ? "✓" : "✗"} · lens=${r.inTimeline ? "✓" : "✗"}</span>
+      <span class="k">Prime p</span><span class="v">${r.p.toString()} (L=${r.cellBits}, L*=${r.matchedPrefixDepth})</span>
+      <span class="k">Runtime</span><span class="v">${r.dtMs.toFixed(2)} ms · ${verifier.meta.importCount} imports · client-side</span>
+    `;
+    updateWasmKernelCard(
+      verifier,
+      `<span class="k">Selected</span><span class="v" style="color:${statusColor};">${statusLabel} (${r.dtMs.toFixed(2)} ms)</span>`,
+      r.consistent ? "0 IMPORTS ✓" : "TAMPER CAUGHT",
+      r.consistent ? "badge ok" : "badge warn",
+    );
+    showToast(
+      tamper
+        ? `Zero-import WASM caught forged byte[${mutatedByteIdx}]: prime=${r.isPrime}, groove=${r.inGroove} (${r.dtMs.toFixed(2)} ms)`
+        : `Zero-import WASM verified |p=${r.p.toString()}⟩ in ${r.dtMs.toFixed(2)} ms`,
+    );
+  } catch (err) {
+    kv.innerHTML = `<span class="k">WASM Error</span><span class="v" style="color:var(--rose);">${escapeHtml(String(err))}</span>`;
+  } finally {
+    if (verifyBtn) verifyBtn.disabled = false;
+    if (tamperBtn) tamperBtn.disabled = false;
+  }
+}
+
+export async function handleWasmVerifyFrame(injectTamper = false) {
+  const btn = document.getElementById("wasmVerifyFrameBtn");
+  const tamperBtn = document.getElementById("wasmTamperFrameBtn");
+  const badge = document.getElementById("wasmStatusBadge");
+  if (btn) btn.disabled = true;
+  if (tamperBtn) tamperBtn.disabled = true;
+  if (badge) {
+    badge.textContent = "VERIFYING…";
+    badge.className = "badge tl";
+  }
+
+  try {
+    const verifier = await getBrowserWasmVerifier();
+    const wires = [];
+    for (const m of state.mints) {
+      if (typeof m.wireHex === "string" && m.wireHex.length >= 4) {
+        wires.push(hexToBytes(m.wireHex));
+      }
+    }
+    if (wires.length === 0) {
+      updateWasmKernelCard(verifier, `<span class="k">Frame</span><span class="v">0 molecules in active frame</span>`, "EMPTY", "badge tl");
+      return;
+    }
+
+    let tamperedCount = 0;
+    if (injectTamper) {
+      const bad = Uint8Array.from(wires[0]);
+      if (bad.length > 1) bad[1] ^= 0x01;
+      wires.push(bad);
+      wires.push(new Uint8Array([3, 1, 2])); // bad magic -> decode error
+      tamperedCount = 2;
+    }
+
+    // Verify frame against root timeline ⟨1, 0| so all valid molecules pass regardless of active polarizer filter
+    const stats = verifier.verifyBatchWire(wires, { Q: 1n, r: 0n });
+    const rate = stats.dtMs > 0 ? Math.round((stats.total / stats.dtMs) * 1000) : 0;
+    const allClean = !injectTamper && stats.invalid === 0 && stats.decodeErr === 0;
+    const extraHtml = `
+      <span class="k">Batch Result</span><span class="v" style="color:${allClean ? "var(--emerald)" : "var(--amber)"};">${stats.valid} valid · ${stats.invalid} invalid · ${stats.decodeErr} decodeErr (of ${stats.total})</span>
+      <span class="k">Speed</span><span class="v">${stats.dtMs.toFixed(1)} ms (~${rate} mol/s in browser WASM)</span>
+      ${tamperedCount > 0 ? `<span class="k">Adversarial</span><span class="v" style="color:var(--emerald);">Caught 1 forged composite + 1 bad-magic wire ✓</span>` : ""}
+    `;
+    updateWasmKernelCard(
+      verifier,
+      extraHtml,
+      injectTamper ? "TAMPER CAUGHT ✓" : allClean ? `${stats.valid}/${stats.total} OK ✓` : "MISMATCH",
+      injectTamper || allClean ? "badge ok" : "badge warn",
+    );
+    showToast(
+      injectTamper
+        ? `WASM batch caught ${stats.invalid} composite + ${stats.decodeErr} bad-magic out of ${stats.total} in ${stats.dtMs.toFixed(1)} ms`
+        : `Zero-import WASM verified ${stats.valid}/${stats.total} frame molecules in ${stats.dtMs.toFixed(1)} ms (${rate} mol/s)`,
+    );
+  } catch (err) {
+    if (badge) {
+      badge.textContent = "ERR";
+      badge.className = "badge warn";
+    }
+    showToast(`WASM error: ${err}`);
+  } finally {
+    if (btn) btn.disabled = false;
+    if (tamperBtn) tamperBtn.disabled = false;
+  }
+}

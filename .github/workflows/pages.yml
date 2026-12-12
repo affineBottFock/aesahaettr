@@ -25,11 +25,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      # Publish only the landing + WASM verifier assets — never markdown / ops notes from site/
+      # Publish only the landing, static #camSphere universe, and WASM verifier assets — never markdown / ops notes from site/
       - name: Stage public site
         run: |
           mkdir -p _site
-          cp site/index.html site/verify.html site/bg.jpg site/aesa-verifier.wasm site/aesa-verifier.wasm.sha256 _site/
+          cp site/index.html site/verify.html site/bg.jpg site/aesa-verifier.wasm site/aesa-verifier.wasm.sha256 site/aesa-worker.js site/genesis.car _site/
+          cp -r site/viewer _site/viewer
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

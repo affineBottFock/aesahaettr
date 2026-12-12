@@ -235,7 +235,7 @@
           <label><input type="checkbox" id="chkGroove" checked /> Φ v2 Groove wedge</label>
           <label><input type="checkbox" id="chkWakes" /> Default landmarks (P2/P3/P4)</label>
           <label><input type="checkbox" id="chkRays" checked /> Selected mint rays</label>
-          <label><input type="checkbox" id="chkWorldline" checked /> Lens ⟨Q,r| worldline</label>
+          <label><input type="checkbox" id="chkWorldline" /> Lens ⟨Q,r| worldline (W)</label>
           <label><input type="checkbox" id="chkLabels" checked /> Place labels</label>
           <label><input type="checkbox" id="chkDeclutterLabels" checked /> Declutter dense labels</label>
           <label><input type="checkbox" id="chkHopfFibers" checked /> Hopf S¹ phase circles</label>
@@ -286,8 +286,12 @@
       <div class="card">
         <h2><span>Keybindings &amp; 2D Perturbation</span></h2>
         <div class="kbd-hint">
+          <kbd>/</kbd> focus omnibar ·
           <kbd>←↑↓→</kbd> rotate `#camSphere` / pan 2D (invert via <em>Flip controls</em>) ·
           <kbd>Space</kbd> hold to lock target feature onto crosshair while zooming ·
+          <kbd>Shift</kbd>+<kbd>Enter</kbd> enter focused base/portal ·
+          <kbd>Alt</kbd>+<kbd>Enter</kbd> ascend to parent base ·
+          <kbd>W</kbd> toggle in-view worldlines &amp; edge labels ·
           <kbd>Shift</kbd>+<kbd>←↑↓→</kbd> zoom in / fly forward within active base ·
           <kbd>Alt</kbd>+<kbd>←↑↓→</kbd> zoom out / fly backward ·
           <kbd>Wheel</kbd> smooth hyperbolic zoom inside active base (hold <kbd>Ctrl</kbd>+<kbd>Wheel</kbd> or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>↑</kbd> to discover &amp; descend into child bases; <kbd>Ctrl</kbd>+zoom-out at origin to ascend) ·
@@ -396,7 +400,7 @@
     <div class="hud-top">
       <button class="btn small" id="hudMinimalBtn" title="Toggle Minimalist / Prod UI (M)">✦ Minimal</button>
       <button class="btn small" id="hudBlackSkyBtn" title="Toggle Black Sky — hide all backdrop graphics (B)">◼ Black Sky</button>
-      <button class="btn small" id="hudAscendBtn" disabled title="Ascend to parent container">↑ Ascend</button>
+      <button class="btn small" id="hudAscendBtn" disabled title="Ascend to parent container (Alt+Enter)">↑ Ascend</button>
       <button class="btn small" id="hudLockBtn">🔓 Auto</button>
       <button class="btn small" id="hudCenterMintBtn">◎ Mint</button>
       <button class="btn small" id="hudResetBtn">⌂ Root</button>
@@ -423,7 +427,7 @@
         type="text"
         id="omniPayloadInput"
         class="omni-payload"
-        placeholder="type to mint |p, a⟩ (Enter to send · Esc to dismiss)…"
+        placeholder="press / to focus · mint |p, a⟩ (Enter to send · Esc to dismiss)…"
       />
     </div>
 

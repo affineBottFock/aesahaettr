@@ -1,133 +1,798 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Æsahættr</title>
-  <meta name="description" content="Æsahættr — pure-integer combinatorial spacetime for content-addressed places, profinite timelines, and consensus-free mutual witnessing." />
+  <title>Æsahættr — Live #camSphere Spacetime</title>
+  <meta name="description" content="Æsahættr — pure-integer combinatorial spacetime for content-addressed places, profinite prime timelines, and consensus-free mutual witnessing. Running live in-browser via WebAssembly &amp; IndexedDB." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./viewer/styles.css" />
   <style>
-    :root {
-      --bg: #07090c;
-      --ink: #d8dce0;
-      --muted: #7a8088;
-      --line: rgba(216, 220, 224, 0.14);
-      --hi: #5ee0a8;
-      --hi2: #d9a55a;
-    }
-    * { box-sizing: border-box; }
-    html, body { height: 100%; margin: 0; }
-    body {
-      font-family: "IBM Plex Mono", ui-monospace, monospace;
-      color: var(--ink);
-      background: var(--bg);
-      min-height: 100%;
-    }
-    .stage {
+    /* Homepage Hero Overlay above the live #camSphere sky */
+    .hero-overlay {
       position: fixed;
       inset: 0;
-      background:
-        linear-gradient(105deg, rgba(7, 9, 12, 0.92) 0%, rgba(7, 9, 12, 0.72) 42%, rgba(7, 9, 12, 0.45) 100%),
-        url("bg.jpg") center / cover no-repeat;
-    }
-    main {
-      position: relative;
-      z-index: 1;
-      min-height: 100vh;
+      z-index: 40;
       display: flex;
-      flex-direction: column;
-      justify-content: center;
+      align-items: center;
+      justify-content: space-between;
+      gap: clamp(1.5rem, 4vw, 3rem);
       padding: clamp(1.5rem, 5vw, 3.5rem);
-      max-width: 44rem;
+      pointer-events: auto;
+      cursor: pointer;
+      background: linear-gradient(
+        105deg,
+        rgba(4, 6, 10, 0.88) 0%,
+        rgba(4, 6, 10, 0.62) 48%,
+        rgba(4, 6, 10, 0.44) 100%
+      );
+      transition: opacity 280ms ease, visibility 280ms ease;
     }
-    .brand {
-      font-size: clamp(2.4rem, 8vw, 3.6rem);
+    .hero-overlay.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .hero-inner {
+      max-width: 40rem;
+      pointer-events: auto;
+      cursor: default;
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+    }
+    .hero-kbd-panel {
+      flex: 0 1 23rem;
+      max-width: 24rem;
+      pointer-events: auto;
+      cursor: default;
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      background: rgba(7, 11, 20, 0.78);
+      border: 1px solid rgba(142, 163, 195, 0.22);
+      border-radius: 6px;
+      padding: 1rem 1.15rem;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      color: #c8d6ec;
+    }
+    .hero-kbd-title {
+      font-size: 0.68rem;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: #5ee0a8;
+      margin: 0 0 0.7rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid rgba(216, 220, 224, 0.12);
+      padding-bottom: 0.45rem;
+    }
+    .hero-kbd-grid {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 0.42rem 0.85rem;
+      align-items: baseline;
+      font-size: 0.72rem;
+      line-height: 1.45;
+    }
+    .hero-kbd-keys {
+      white-space: nowrap;
+      color: #e6eefc;
+    }
+    .hero-kbd-grid kbd {
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(148, 163, 184, 0.34);
+      border-radius: 3px;
+      padding: 0.08rem 0.34rem;
+      font-family: inherit;
+      font-size: 0.67rem;
+      color: #e6eefc;
+    }
+    .hero-kbd-desc {
+      color: #9cb0ce;
+    }
+    .hero-kbd-foot {
+      margin-top: 0.75rem;
+      padding-top: 0.55rem;
+      border-top: 1px solid rgba(216, 220, 224, 0.12);
+      font-size: 0.66rem;
+      color: #7c91b2;
+    }
+    @media (max-width: 920px) {
+      .hero-overlay {
+        flex-direction: column;
+        justify-content: center;
+        align-items: flex-start;
+        overflow-y: auto;
+      }
+      .hero-kbd-panel {
+        width: 100%;
+        max-width: 40rem;
+      }
+    }
+    .hero-brand {
+      font-size: clamp(2.4rem, 7.5vw, 3.6rem);
       font-weight: 500;
       line-height: 1.05;
       letter-spacing: 0.02em;
-      margin: 0 0 1rem;
-      animation: rise 700ms ease-out both;
+      margin: 0 0 0.85rem;
+      color: #e6eefc;
     }
-    .brand span { color: var(--hi); }
-    .lede {
-      font-size: 0.9rem;
-      line-height: 1.6;
-      color: var(--muted);
+    .hero-brand span { color: #5ee0a8; }
+    .hero-lede {
+      font-size: 0.88rem;
+      line-height: 1.62;
+      color: #9cb0ce;
       max-width: 34rem;
-      margin: 0 0 1.75rem;
-      animation: rise 700ms ease-out 100ms both;
+      margin: 0 0 1.5rem;
     }
-    .actions {
+    .hero-actions {
       display: flex;
       flex-wrap: wrap;
-      gap: 0.75rem 1.1rem;
-      margin-bottom: 2.5rem;
-      animation: rise 700ms ease-out 180ms both;
+      gap: 0.65rem 1.05rem;
+      margin-bottom: 2rem;
+      align-items: center;
     }
-    a.btn {
-      color: var(--bg);
-      background: var(--hi);
+    .hero-btn {
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      color: #04060a;
+      background: #5ee0a8;
+      border: 1px solid transparent;
       text-decoration: none;
-      padding: 0.55rem 0.9rem;
+      padding: 0.58rem 0.98rem;
       font-size: 0.78rem;
       font-weight: 500;
-      border: 1px solid transparent;
-      transition: filter 140ms ease;
+      cursor: pointer;
+      transition: filter 140ms ease, transform 120ms ease;
     }
-    a.btn:hover { filter: brightness(1.08); }
-    a.link {
-      color: var(--ink);
+    .hero-btn:hover { filter: brightness(1.09); }
+    .hero-btn.secondary {
+      background: rgba(13, 19, 32, 0.85);
+      color: #e6eefc;
+      border: 1px solid rgba(94, 224, 168, 0.42);
+    }
+    .hero-link {
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      color: #d8dce0;
       text-decoration: none;
-      border-bottom: 1px solid var(--line);
+      border-bottom: 1px solid rgba(216, 220, 224, 0.22);
       padding-bottom: 0.08rem;
       font-size: 0.78rem;
-      align-self: center;
     }
-    a.link:hover { color: var(--hi2); border-bottom-color: var(--hi2); }
-    .meta {
-      border-top: 1px solid var(--line);
-      padding-top: 1.1rem;
-      font-size: 0.68rem;
-      color: var(--muted);
+    .hero-link:hover { color: #d9a55a; border-bottom-color: #d9a55a; }
+    .hero-meta {
+      border-top: 1px solid rgba(216, 220, 224, 0.16);
+      padding-top: 1rem;
+      font-size: 0.69rem;
+      color: #8ea3c3;
       line-height: 1.7;
-      animation: rise 700ms ease-out 260ms both;
+      margin: 0;
     }
-    .meta code {
-      color: var(--ink);
-      font-size: inherit;
+    .hero-meta code {
+      color: #e6eefc;
       font-family: inherit;
+      font-size: inherit;
     }
-    @keyframes rise {
-      from { opacity: 0; transform: translateY(8px); }
-      to { opacity: 1; transform: translateY(0); }
+    .hero-live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 0.69rem;
+      color: #5ee0a8;
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(94, 224, 168, 0.35);
+      padding: 0.24rem 0.62rem;
+      border-radius: 999px;
+      margin-bottom: 1rem;
     }
-    @media (prefers-reduced-motion: reduce) {
-      .brand, .lede, .actions, .meta { animation: none; }
+    .hero-live-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #5ee0a8;
+      box-shadow: 0 0 8px #5ee0a8;
+    }
+    .hero-reopen-btn {
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      border-color: rgba(94, 224, 168, 0.45) !important;
+      color: #5ee0a8 !important;
     }
   </style>
 </head>
 <body>
-  <div class="stage" aria-hidden="true"></div>
-  <main>
-    <h1 class="brand">Æsah<span>æ</span>ttr</h1>
-    <p class="lede">
+<div class="app minimal-mode" id="appRoot">
+  <header>
+    <div class="brand">
+      <button class="btn small" id="toggleDrawerBtn" title="Toggle Dev Inspector Drawer">☰ Dev</button>
+      <span>Æsahættr</span>
+      <span class="pill">core v0.4</span>
+      <span class="pill violet">Prüfer Ẑ_odd</span>
+      <span class="pill green" id="engineBadge">#camSphere H³</span>
+    </div>
+    <div class="mode-switch" role="group" aria-label="View mode">
+      <button id="modeSkyBtn" class="active">Sky-Dome #camSphere</button>
+      <button id="modeBallBtn">Bulk Ball H³</button>
+      <button id="mode2dBtn">2D Plane</button>
+      <button id="modeHopfBtn">Hopf S³ GodMode</button>
+    </div>
+    <div class="header-meta">
+      <span id="hdrLens">⟨1,0| #0</span>
+      <span id="hdrContainer">Root M</span>
+      <span id="hdrZoom">ρ: 0.00</span>
+      <span id="hdrMints">mints: 0</span>
+    </div>
+  </header>
+
+  <aside>
+    <div class="tabs">
+      <button class="active" data-tab="space">Space</button>
+      <button data-tab="timeline">Prüfer</button>
+      <button data-tab="camera">Camera</button>
+      <button data-tab="resources">Resources</button>
+    </div>
+
+    <!-- TAB 1: SPACE, CONTAINER STACK, POPULATED BASES, MINTING -->
+    <div class="tab-pane active" id="tab-space">
+      <div class="card">
+        <h2>
+          <span>Spatial Lineage (WHERE · bases)</span>
+          <button class="btn small" id="stepOutBtn" disabled>Ascend ↑</button>
+        </h2>
+        <div class="breadcrumbs" id="breadcrumbs"></div>
+        <label for="populatedBaseSelect">Populated Bases (jump directly to active containers)</label>
+        <div class="row">
+          <select id="populatedBaseSelect"></select>
+          <button class="btn small shrink" id="focusContainerBtn">Focus</button>
+        </div>
+        <label for="presetSelect">Landmark Containers</label>
+        <select id="presetSelect"></select>
+        <div class="row" style="margin-top:7px;">
+          <button class="btn emerald" id="findLocalBtn">Find Local Minibrot Here</button>
+        </div>
+        <div class="local-hit-box" id="localHitBox">
+          <div style="font-weight:600;color:var(--emerald);" id="localHitLabel"></div>
+          <div class="mint-sub" id="localHitMeta"></div>
+          <div class="row" style="margin-top:6px;">
+            <button class="btn primary small" id="enterLocalBtn">Enter Container (Soft-Rebase)</button>
+            <button class="btn small shrink" id="focusLocalBtn">Focus</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Mint Molecule |p, a⟩ (WHAT)</span>
+          <span style="font-size:10px;color:var(--violet);" id="mintLensTag">⟨1,0| #0</span>
+        </h2>
+        <div class="row">
+          <div>
+            <label for="mintMode">Kind</label>
+            <select id="mintMode">
+              <option value="text">Leaf (UTF-8 → .w1)</option>
+              <option value="center">Center (Lavaurs root)</option>
+            </select>
+          </div>
+          <div id="cutProfileWrap">
+            <label for="cutProfileSelect">CutProfile v1</label>
+            <select id="cutProfileSelect" title="Determines how multi-unit UTF-8 text is cut into |p, a⟩ molecules (zero truncation)">
+              <option value="aesa-cut-v1-default">token · flat siblings (default)</option>
+              <option value="aesa-cut-v1-grapheme" selected>grapheme · flat siblings</option>
+              <option value="aesa-cut-v1-grapheme-branching">grapheme · branching portals</option>
+              <option value="aesa-cut-v1-explode">grapheme · linear χ chain</option>
+              <option value="aesa-cut-v1-line">line · flat siblings</option>
+              <option value="aesa-cut-v1-atom">atom · single leaf</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="textModeInputs">
+          <label for="sideBaseLabel">Base Label (optional — empty = current lineage)</label>
+          <input type="text" id="sideBaseLabel" class="mono" placeholder="empty = continue current base (e.g. root, p2, custom)" />
+          <label for="mintText">UTF-8 Payload (Enter to mint · Shift+Enter newline)</label>
+          <textarea id="mintText" class="mono" placeholder="e.g. A, π, 🔥, or any text — minted locally in IndexedDB"></textarea>
+        </div>
+        <div id="centerModeInputs" style="display:none;">
+          <div class="row">
+            <div>
+              <label for="centerPeriod">Period (1..8)</label>
+              <input type="number" id="centerPeriod" min="1" max="8" value="3" />
+            </div>
+            <div>
+              <label for="centerIndex">Index</label>
+              <input type="number" id="centerIndex" min="0" max="30" value="1" />
+            </div>
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label for="mintPStart">Search from p ≥</label>
+            <input type="text" id="mintPStart" class="mono" value="1009" />
+          </div>
+          <div style="flex:0 0 84px;">
+            <label for="mintSearchL">Search L</label>
+            <input type="number" id="mintSearchL" min="4" max="24" value="7" />
+          </div>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <button class="btn primary" id="mintBtn">CRT AP-Jump Mint |p, a⟩</button>
+        </div>
+        <div class="media-dropzone" id="mediaDropzone" title="Drop any file (image / audio / binary → 36B CID leaf) OR drop a .car witness archive to import">
+          📎 Drop media file (→ 36B CID leaf) or .car archive (→ import DAG)
+          <input type="file" id="mediaFileInput" style="display:none;" />
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <input type="text" id="urlIngestInput" class="mono" placeholder="https://… (local Node viewer only)" />
+          <button class="btn emerald small shrink" id="urlIngestBtn">Ingest URL</button>
+        </div>
+        <div class="error-msg" id="mintErr"></div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Selected Molecule Inspector</span>
+          <span id="inspTimeline" class="badge tl">|p, a⟩</span>
+        </h2>
+        <div class="kv" id="inspectorKv">
+          <span class="k">Hint</span><span class="v">Click any star (double-click to fly in) or glowing portal.</span>
+        </div>
+        <div class="insp-media-preview" id="inspMediaPreview"></div>
+        <div class="row" style="margin-top:7px;" id="inspActions">
+          <button class="btn small" id="inspCenterBtn" disabled>Center Active Mint</button>
+          <button class="btn small violet" id="inspRecoverBaseBtn" disabled>Enter Mint's Base</button>
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <button class="btn emerald small" id="inspWasmVerifyBtn" disabled title="Verify raw v4 wire bytes client-side in zero-import aesa-verifier.wasm">WASM Verify</button>
+          <button class="btn small" id="inspWasmTamperBtn" disabled title="Flip 1 prime bit in a copy of the wire and verify rejection in WASM">Tamper &amp; Reject</button>
+        </div>
+        <div class="kv" id="inspWasmResultKv" style="margin-top:6px;display:none;"></div>
+      </div>
+    </div>
+
+    <!-- TAB 2: PRÜFER POLARIZER LENS ⟨Q, r| & SEQUENCE REPLAY -->
+    <div class="tab-pane" id="tab-timeline">
+      <div class="card">
+        <h2>
+          <span>Prüfer Polarizer Lens ⟨Q, r|</span>
+          <span id="lensMatchBadge" class="badge match">0/0 pass</span>
+        </h2>
+        <label for="lensPresetSelect">Preset Polarizer (highlights passing mints, keeps all visible)</label>
+        <select id="lensPresetSelect"></select>
+        <div class="row" style="margin-top:6px;">
+          <div>
+            <label for="lensModulus">Odd Modulus Q ≥ 1</label>
+            <input type="text" id="lensModulus" class="mono" value="1" />
+          </div>
+          <div>
+            <label for="lensResidue">Residue r (gcd=1)</label>
+            <input type="text" id="lensResidue" class="mono" value="0" />
+          </div>
+        </div>
+        <div class="row" style="margin-top:7px;">
+          <button class="btn primary small" id="applyLensBtn">Apply ⟨Q, r|</button>
+          <button class="btn emerald small" id="replayBtn">▶ Replay Lens</button>
+        </div>
+        <div class="kv" id="replayStatusKv" style="margin-top:6px;"></div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Φ v2 Lightcone Groove (Z₂ factor)</span>
+          <span id="grooveLBadge" style="color:var(--cyan);font-size:10.5px;">L=5</span>
+        </h2>
+        <div class="row">
+          <input type="text" id="primeInput" class="mono" value="1009" />
+          <button class="btn small shrink" id="prevPrimeBtn">◀</button>
+          <button class="btn small shrink" id="nextPrimeBtn">▶</button>
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <button class="btn small" id="jumpGenesisBtn">p=2</button>
+          <button class="btn small" id="jump1009Btn">p=1009</button>
+          <button class="btn small" id="jumpCosmicBtn">p≈10^25</button>
+          <select id="cellBitsSelect" style="flex:0 0 88px;">
+            <option value="auto">L auto</option>
+            <option value="4">L=4</option>
+            <option value="5" selected>L=5</option>
+            <option value="6">L=6</option>
+            <option value="8">L=8</option>
+          </select>
+        </div>
+        <div class="kv" id="grooveKv"></div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Molecules |p, a⟩ (all visible; ⟨Q,r| highlighted)</span>
+          <span class="badge ok" id="mintPageBadge">0/0</span>
+        </h2>
+        <div class="row" id="mintPagerBar" style="display:none;margin-bottom:6px;align-items:center;">
+          <button class="btn small shrink" id="mintPagePrevBtn">◀ Older</button>
+          <span id="mintPageLabel" style="font-size:10.5px;color:var(--muted);text-align:center;flex:1;"></span>
+          <button class="btn small shrink" id="mintPageNextBtn">Newer ▶</button>
+        </div>
+        <div class="mint-list" id="mintList"></div>
+      </div>
+    </div>
+
+    <!-- TAB 3: CAMERA, HYPERBOLIC FLIGHT, M-WRAP SLIDERS -->
+    <div class="tab-pane" id="tab-camera">
+      <div class="card">
+        <h2><span>#camSphere Flight &amp; Overlays</span><span id="camLockBadge" class="badge ok">AUTO-FOCUS</span></h2>
+        <div class="checks">
+          <label><input type="checkbox" id="blackSkyChk" /> Black Sky (hide graphics)</label>
+          <label><input type="checkbox" id="treadmillChk" checked /> Ctrl+Zoom lineage discovery</label>
+          <label><input type="checkbox" id="emitVisitChk" /> Emit empty visit mint on base handoff</label>
+          <label><input type="checkbox" id="flipControlsChk" checked /> Flip controls (invert look/pan)</label>
+          <label><input type="checkbox" id="lockCameraChk" /> Lock camera</label>
+          <label><input type="checkbox" id="localFrameChk" checked /> Soft-rebase local frame</label>
+          <label><input type="checkbox" id="chkGroove" checked /> Φ v2 Groove wedge</label>
+          <label><input type="checkbox" id="chkWakes" /> Default landmarks (P2/P3/P4)</label>
+          <label><input type="checkbox" id="chkRays" checked /> Selected mint rays</label>
+          <label><input type="checkbox" id="chkWorldline" /> Lens ⟨Q,r| worldline (W)</label>
+          <label><input type="checkbox" id="chkLabels" checked /> Place labels</label>
+          <label><input type="checkbox" id="chkDeclutterLabels" checked /> Declutter dense labels</label>
+          <label><input type="checkbox" id="chkHopfFibers" checked /> Hopf S¹ phase circles</label>
+          <label><input type="checkbox" id="forcePerturbChk" /> Force 2D perturbation</label>
+          <label><input type="checkbox" id="chkTelemetry" checked /> Telemetry HUD</label>
+          <label><input type="checkbox" id="chkOmniBar" checked /> Floating omnifield</label>
+        </div>
+        <div class="legend-inline">
+          <div class="leg-row"><span class="swatch" style="background:#38bdf8;"></span> Φ v2 Groove (Z₂)</div>
+          <div class="leg-row"><span class="swatch" style="background:#f59e0b;"></span> Passing ⟨Q, r|</div>
+          <div class="leg-row"><span class="swatch" style="background:#10b981;"></span> Active Leaf (.w1)</div>
+          <div class="leg-row"><span class="swatch" style="background:transparent;border:1.5px solid #a78bfa;"></span> Outer Ancestor / Portal</div>
+        </div>
+        <div class="row" style="margin-top:9px;">
+          <button class="btn small" id="resetViewBtn">Reset Root</button>
+          <button class="btn small violet" id="resetQuatBtn">Reset Flight</button>
+          <button class="btn small" id="fitMintsBtn">Fit Mints</button>
+        </div>
+        <div class="kv" id="camHudKv"></div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Stereographic M-Wrap Ratio Lab</span>
+          <button class="btn small" id="resetWrapBtn">Default (1.5)</button>
+        </h2>
+        <div class="slider-row">
+          <span>Wrap Radius (R)</span>
+          <strong id="wrapRadiusVal">1.50</strong>
+        </div>
+        <input type="range" id="wrapRadiusSlider" min="0.35" max="2.60" step="0.05" value="1.50" />
+
+        <div class="slider-row">
+          <span>Stereographic Center (Re)</span>
+          <strong id="wrapCenterReVal">-0.50</strong>
+        </div>
+        <input type="range" id="wrapCenterReSlider" min="-1.50" max="0.25" step="0.05" value="-0.50" />
+
+        <div class="row" style="margin-top:7px;">
+          <button class="btn small" id="wrapPresetClassicBtn">Classic (1.50)</button>
+          <button class="btn small emerald" id="wrapPresetEquatorBtn">Equator-Fit (0.85)</button>
+          <button class="btn small" id="wrapPresetWideBtn">Full-Wrap (0.60)</button>
+        </div>
+        <div class="kv" id="wrapStatsKv"></div>
+        <div class="bar-meter"><div class="bar-fill" id="wrapBalanceBar"></div></div>
+      </div>
+
+      <div class="card">
+        <h2><span>Keybindings &amp; 2D Perturbation</span></h2>
+        <div class="kbd-hint">
+          <kbd>/</kbd> focus omnibar ·
+          <kbd>←↑↓→</kbd> rotate `#camSphere` / pan 2D ·
+          <kbd>Space</kbd> lock crosshair target ·
+          <kbd>Shift</kbd>+<kbd>Enter</kbd> enter focused base/portal ·
+          <kbd>Alt</kbd>+<kbd>Enter</kbd> ascend to parent base ·
+          <kbd>W</kbd> toggle in-view worldlines &amp; edge labels ·
+          <kbd>Wheel</kbd> smooth hyperbolic zoom (hold <kbd>Ctrl</kbd>+<kbd>Wheel</kbd> to descend into portals) ·
+          <kbd>Dbl-Click</kbd> fly to star ·
+          <kbd>B</kbd> Black Sky · <kbd>M</kbd> Dev Inspector · <kbd>H</kbd> Title Overlay.
+        </div>
+        <label for="maxIterInput">Max 2D Iterations</label>
+        <div class="row">
+          <input type="number" id="maxIterInput" min="64" max="4000" step="64" value="256" />
+          <button class="btn small shrink" id="reRenderBtn">Render</button>
+          <button class="btn primary small shrink" id="deepDemoBtn">2D @ 1e−16</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 4: RESOURCE MANAGER & LAYER-1 WITNESS DAG (IndexedDB) -->
+    <div class="tab-pane" id="tab-resources">
+      <div class="card">
+        <h2>
+          <span>Browser Witness DAG (IndexedDB)</span>
+          <span class="badge ok" id="dagStatusBadge">IPLD ✓</span>
+        </h2>
+        <div class="kv" id="dagSummaryKv"></div>
+        <label for="workspaceSelect">Local Workspace (persists in browser IndexedDB)</label>
+        <div class="row">
+          <select id="workspaceSelect"></select>
+          <button class="btn small shrink" id="newWorkspaceBtn">+ New</button>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <button class="btn primary small" id="exportDagBtn">Export CAR v1</button>
+          <button class="btn small" id="refreshDagBtn">Refresh DAG</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Pull CAR v1 / Peer Relay</span>
+          <span class="badge ok" id="syncStatusBadge">IDLE</span>
+        </h2>
+        <label for="peerUrlInput">Remote Peer / Blind Witness Relay / .car URL</label>
+        <input type="text" id="peerUrlInput" class="mono" placeholder="./genesis.car or https://relay.example/v/…/v1/car" />
+        <label for="peerTokenInput">Bearer Token (optional)</label>
+        <input type="password" id="peerTokenInput" class="mono" placeholder="optional Bearer secret" />
+        <div class="row" style="margin-top:7px;">
+          <button class="btn emerald small" id="syncPullBtn">Pull CAR v1</button>
+          <button class="btn primary small" id="brokerDiscoverBtn" title="Spectral Broker auto-discovery (Node peer)">Broker</button>
+        </div>
+        <div class="kv" id="syncResultKv">
+          <span class="k">Status</span><span class="v">Pull any CORS-enabled peer CAR v1 or drop a .car file onto the sky.</span>
+        </div>
+        <div class="bar-meter" id="syncResonanceMeter" style="display:none;">
+          <div class="bar-fill" id="syncResonanceBar"></div>
+        </div>
+        <div class="error-msg" id="syncErr"></div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Zero-Import WASM Verifier (Bend 2)</span>
+          <span class="badge tl" id="wasmStatusBadge">IDLE</span>
+        </h2>
+        <div class="kv" id="wasmKernelKv">
+          <span class="k">Kernel</span><span class="v">aesa-verifier.wasm (0 imports · client-side)</span>
+          <span class="k">Status</span><span class="v">Click below to compile &amp; verify active frame in browser.</span>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <button class="btn emerald small" id="wasmVerifyFrameBtn">Verify Frame in WASM</button>
+          <button class="btn small" id="wasmTamperFrameBtn">Tamper Test</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Resource Manager</span>
+          <span class="badge ok" id="resTotalBadge">0 molecules</span>
+        </h2>
+        <div class="kv" id="resourceSummaryKv"></div>
+        <div class="row" style="margin-top:8px;">
+          <button class="btn primary small" id="exportJsonBtn">Export JSON</button>
+          <button class="btn small" id="copySummaryBtn">Copy Stats</button>
+          <button class="btn small" id="clearMintsBtn" title="Switch to a clean workspace (stored CIDs remain immutable in IndexedDB)">Clean Sky</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2><span>Populated Containers (click to fly in)</span></h2>
+        <table class="res-table">
+          <thead>
+            <tr>
+              <th>Lineage</th>
+              <th>Depth</th>
+              <th>Mints</th>
+              <th>Wire</th>
+            </tr>
+          </thead>
+          <tbody id="resContainersBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </aside>
+
+  <main class="stage" id="stage" tabindex="0">
+    <canvas id="mandelCanvas"></canvas>
+    <canvas id="overlayCanvas"></canvas>
+
+    <div class="hud-top">
+      <button class="btn small hero-reopen-btn" id="hudHeroBtn" title="Toggle Æsahættr Title Overlay (H)">Æ About</button>
+      <button class="btn small" id="hudMinimalBtn" title="Toggle Dev Inspector Drawer (M)">☰ Inspector</button>
+      <button class="btn small" id="hudBlackSkyBtn" title="Toggle Black Sky — hide backdrop graphics (B)">◼ Black Sky</button>
+      <button class="btn small" id="hudAscendBtn" disabled title="Ascend to parent container (Alt+Enter)">↑ Ascend</button>
+      <button class="btn small" id="hudLockBtn">🔓 Auto</button>
+      <button class="btn small" id="hudCenterMintBtn">◎ Mint</button>
+      <button class="btn small" id="hudResetBtn">⌂ Root</button>
+    </div>
+
+    <!-- Floating omnifield: type any UTF-8 text + Enter to mint directly into your live sky -->
+    <div class="omni-bar" id="omniBar">
+      <input
+        type="text"
+        id="omniBaseInput"
+        class="omni-base"
+        placeholder="base (empty = current)"
+        title="Optional base label / preset (e.g. root, p2, p3-rabbit). Leave empty to mint in current container."
+      />
+      <select id="omniProfileSelect" class="omni-profile" title="CutProfile v1 for omnifield minting">
+        <option value="aesa-cut-v1-default">token</option>
+        <option value="aesa-cut-v1-grapheme" selected>grapheme</option>
+        <option value="aesa-cut-v1-grapheme-branching">branch</option>
+        <option value="aesa-cut-v1-explode">χ-chain</option>
+        <option value="aesa-cut-v1-line">line</option>
+        <option value="aesa-cut-v1-atom">atom</option>
+      </select>
+      <input
+        type="text"
+        id="omniPayloadInput"
+        class="omni-payload"
+        placeholder="press / to focus · mint |p, a⟩ into your sky (Enter to send · Esc to dismiss)…"
+      />
+    </div>
+
+    <div class="status-toast" id="toast"></div>
+
+    <div class="hud" id="hud">
+      <div><strong>crosshair</strong> = <span id="hudCursor">−0.500000 + 0.000000i</span></div>
+      <div><strong>lineage</strong>: <span id="hudCenter">Root M</span> · <span id="hudHalfW">|a|=0.00 (ρ=0.00)</span> · <span id="hudEngine">#camSphere H³</span></div>
+    </div>
+
+    <div class="minimap-box" id="minimapBox">
+      <div class="minimap-head">
+        <span id="minimapTitle">Orientation Cube</span>
+        <button class="btn small" id="minimapResetBtn" style="padding:1px 5px;font-size:10px;">Reset</button>
+      </div>
+      <canvas id="minimapCanvas" class="minimap-canvas" width="132" height="112"></canvas>
+    </div>
+  </main>
+</div>
+
+<!-- Toggleable Hero Typography Overlay (hides into the live #camSphere on click, Enter, Esc, or #m= link) -->
+<div class="hero-overlay" id="heroOverlay">
+  <div class="hero-inner">
+    <div class="hero-live-pill">
+      <span class="hero-live-dot"></span>
+      <span>LIVE IN-BROWSER #camSphere · ZERO SERVER · WASM + INDEXEDDB</span>
+    </div>
+    <h1 class="hero-brand">Æsah<span>æ</span>ttr</h1>
+    <p class="hero-lede">
       The Subtle Knife — a pure-integer combinatorial spacetime for content-addressed places,
       profinite prime timelines, and consensus-free mutual witnessing.
+      The sky behind this text is live: drag to look around, press <code>/</code> to mint your own <code>|p, a⟩</code> molecule, or verify every wire byte client-side in zero-import WebAssembly.
     </p>
-    <div class="actions">
-      <a class="btn" href="./verify.html">Live WASM Verifier</a>
-      <a class="link" href="https://github.com/affineBottFock/aesahaettr">View on GitHub</a>
-      <a class="link" href="https://github.com/affineBottFock/aesahaettr/blob/main/PAPER.md">Technical paper</a>
-      <a class="link" href="https://github.com/affineBottFock/aesahaettr/blob/main/docs/00-genesis.md">Genesis</a>
+    <div class="hero-actions">
+      <button class="hero-btn" id="enterSkyBtn">Enter the Universe ↵</button>
+      <button class="hero-btn secondary" id="openInspectorBtn">Open Dev Inspector</button>
+      <a class="hero-link" href="./verify.html" target="_blank" rel="noopener noreferrer">WASM Verifier ↗</a>
+      <a class="hero-link" href="https://github.com/affineBottFock/aesahaettr" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a class="hero-link" href="https://github.com/affineBottFock/aesahaettr/blob/main/PAPER.md" target="_blank" rel="noopener noreferrer">Paper</a>
+      <a class="hero-link" href="https://github.com/affineBottFock/aesahaettr/blob/main/docs/00-genesis.md" target="_blank" rel="noopener noreferrer">Genesis</a>
     </div>
-    <p class="meta">
+    <p class="meta hero-meta">
       Layer&nbsp;0 is identity-free mathematics (<code>core/</code> v0.4 · Bend 2 <code>ALL PROOFS CHECK</code> · zero-import <code>aesa-verifier.wasm</code>).<br />
-      Authorship attestation: <code>identity/</code> · verify with
-      <code>node mvp-0/scripts/seal-identity.mjs --verify</code><br />
+      Local Witness DAG persists in your browser's IndexedDB &amp; exports standard IPLD <code>.car</code> files.<br />
+      Authorship attestation: <code>identity/</code> · verify with <code>node mvp-0/scripts/seal-identity.mjs --verify</code><br />
       ABF · MIT License · reference implementation, not a token product
     </p>
-  </main>
+  </div>
+
+  <aside class="hero-kbd-panel" aria-label="Controls and Keybindings">
+    <div class="hero-kbd-title">
+      <span>Flight Controls</span>
+      <span><kbd>H</kbd> toggle</span>
+    </div>
+    <div class="hero-kbd-grid">
+      <span class="hero-kbd-keys"><kbd>Enter</kbd> / <kbd>Esc</kbd></span>
+      <span class="hero-kbd-desc">Dismiss overlay &amp; fly</span>
+
+      <span class="hero-kbd-keys"><kbd>Drag</kbd> / <kbd>←↑↓→</kbd></span>
+      <span class="hero-kbd-desc">Look around <code>#camSphere</code></span>
+
+      <span class="hero-kbd-keys"><kbd>Wheel</kbd></span>
+      <span class="hero-kbd-desc">Hyperbolic zoom inside base</span>
+
+      <span class="hero-kbd-keys"><kbd>Shift</kbd>+<kbd>Enter</kbd></span>
+      <span class="hero-kbd-desc">Enter focused portal / base</span>
+
+      <span class="hero-kbd-keys"><kbd>Alt</kbd>+<kbd>Enter</kbd></span>
+      <span class="hero-kbd-desc">Ascend to parent base</span>
+
+      <span class="hero-kbd-keys"><kbd>Space</kbd></span>
+      <span class="hero-kbd-desc">Hold to lock crosshair target</span>
+
+      <span class="hero-kbd-keys"><kbd>/</kbd></span>
+      <span class="hero-kbd-desc">Focus omnibar to mint text</span>
+
+      <span class="hero-kbd-keys"><kbd>W</kbd></span>
+      <span class="hero-kbd-desc">Toggle worldlines &amp; edge labels</span>
+
+      <span class="hero-kbd-keys"><kbd>B</kbd> · <kbd>M</kbd></span>
+      <span class="hero-kbd-desc">Black Sky · Dev Inspector</span>
+
+      <span class="hero-kbd-keys"><kbd>Dbl-Click</kbd></span>
+      <span class="hero-kbd-desc">Fly smoothly to any star</span>
+    </div>
+    <div class="hero-kbd-foot">
+      Click anywhere outside these cards or press <strong>Enter</strong> / <strong>Esc</strong> to close.
+    </div>
+  </aside>
+</div>
+
+<script>
+  window.__AESA_CONFIG__ = {
+    mode: "worker",
+    workerUrl: "./aesa-worker.js",
+    wasmUrl: "./aesa-verifier.wasm",
+    genesisUrl: "./genesis.car",
+    startMinimal: true,
+    startBlackSky: false,
+  };
+</script>
+<script type="module">
+  import "./viewer/app.js";
+
+  const hero = document.getElementById("heroOverlay");
+  const enterBtn = document.getElementById("enterSkyBtn");
+  const inspBtn = document.getElementById("openInspectorBtn");
+  const hudHeroBtn = document.getElementById("hudHeroBtn");
+  const hudMinimalBtn = document.getElementById("hudMinimalBtn");
+
+  function setHeroVisible(visible) {
+    if (!hero) return;
+    hero.classList.toggle("hidden", !visible);
+    if (!visible) {
+      document.getElementById("stage")?.focus();
+    }
+  }
+
+  // If opened with a direct `#m=<wireHex>` star link (initially or via hashchange), jump straight into the live sky!
+  function syncHeroWithHash() {
+    if (window.location.hash && window.location.hash.startsWith("#m=")) {
+      setHeroVisible(false);
+    }
+  }
+  syncHeroWithHash();
+  window.addEventListener("hashchange", syncHeroWithHash);
+
+  enterBtn?.addEventListener("click", () => {
+    setHeroVisible(false);
+  });
+
+  // Clicking empty backdrop area of the overlay closes it
+  hero?.addEventListener("click", (e) => {
+    if (e.target === hero) {
+      setHeroVisible(false);
+    }
+  });
+
+  inspBtn?.addEventListener("click", () => {
+    setHeroVisible(false);
+    if (document.getElementById("appRoot")?.classList.contains("minimal-mode")) {
+      hudMinimalBtn?.click();
+    }
+  });
+
+  hudHeroBtn?.addEventListener("click", () => {
+    setHeroVisible(hero?.classList.contains("hidden"));
+  });
+
+  window.addEventListener("keydown", (e) => {
+    const tag = document.activeElement?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    const isVisible = hero && !hero.classList.contains("hidden");
+    const noMod = !e.ctrlKey && !e.altKey && !e.metaKey;
+
+    if (isVisible) {
+      if (
+        (e.key === "Enter" && noMod && !e.shiftKey) ||
+        e.key === "Escape" ||
+        (noMod && (e.key === "h" || e.key === "H"))
+      ) {
+        e.preventDefault();
+        setHeroVisible(false);
+      }
+      return;
+    }
+
+    if (noMod && (e.key === "h" || e.key === "H")) {
+      e.preventDefault();
+      setHeroVisible(true);
+    }
+  });
+</script>
 </body>
 </html>

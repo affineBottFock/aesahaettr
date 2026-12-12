@@ -225,9 +225,11 @@ export class BrowserAesaWasmVerifier {
   }
 }
 
+import { wasmAssetUrl } from "./backend.js";
+
 let cachedPromise = null;
 
-export function getBrowserWasmVerifier(url = "/wasm/aesa-verifier.wasm") {
+export function getBrowserWasmVerifier(url = wasmAssetUrl) {
   if (!cachedPromise) {
     cachedPromise = BrowserAesaWasmVerifier.loadFromUrl(url).catch((err) => {
       cachedPromise = null;

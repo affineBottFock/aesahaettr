@@ -31,7 +31,8 @@
     "view": "node --experimental-strip-types view/server.ts",
     "api": "node --experimental-strip-types api/server.ts",
     "aesa": "node --experimental-strip-types cli/aesa.ts",
-    "build:wasm": "node scripts/build-wasm.mjs"
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "build:site": "node --experimental-strip-types scripts/build-site.mjs"
   },
   "bin": {
     "aesa": "./cli/aesa.ts"
