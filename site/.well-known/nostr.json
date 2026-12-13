@@ -1,0 +1,15 @@
+{
+  "names": {
+    "_": "439388388b5806e1b39bdb1d49227f7095a196a30bbfd9dc858be0ff8985d9fb",
+    "abf": "439388388b5806e1b39bdb1d49227f7095a196a30bbfd9dc858be0ff8985d9fb",
+    "affinebottfock": "439388388b5806e1b39bdb1d49227f7095a196a30bbfd9dc858be0ff8985d9fb"
+  },
+  "relays": {
+    "439388388b5806e1b39bdb1d49227f7095a196a30bbfd9dc858be0ff8985d9fb": [
+      "wss://relay.damus.io",
+      "wss://nos.lol",
+      "wss://relay.primal.net",
+      "wss://relay.snort.social"
+    ]
+  }
+}
