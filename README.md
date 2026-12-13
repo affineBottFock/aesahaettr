@@ -98,7 +98,7 @@ npm run build:site
 - **Press `Shift+Enter`** to descend into the focused child portal / base (or hold `Ctrl` + zoom), and **`Alt+Enter`** to ascend to the parent container.
 - **Press `W`** to toggle viewport-scoped worldlines with off-screen destination edge labels; **`Space`** to lock onto the crosshair target; **`M`** for Dev Inspector / Minimalist mode; **`B`** for Black Sky; **`H`** for the static landing overlay.
 - **Zero-click P2P Swarm:** Open `aesahaettr.com/?room=<slug>` (or click **Join Swarm** under Resources) to sync live tab-to-tab over `$0` WebRTC DataChannels + public Nostr signaling, verified client-side by zero-import `aesa-verifier.wasm`.
-- **1-Line Static Mirror:** `site/` is 100% static (zero backend, zero telemetry, zero cookies) — mirror it anywhere via `ipfs add -r site/`, a Tor `.onion`, or any static file server.
+- **1-Line Static Mirror & Prüfer Verification Circles:** `site/` is 100% static (zero backend, zero telemetry, zero cookies) — mirror it anywhere via `ipfs add -r --cid-version=1 site/`, a Tor `.onion`, or any static file server. See [`docs/07-mirror-kit-and-verification-circles.md`](./docs/07-mirror-kit-and-verification-circles.md) for the mirror kit, free/paid relay boundary, and reproducible Prüfer CRT verification & offline equivocation walkthrough.
 
 ### 3. Mint, encrypt, stream (`0x84`), and delta-sync two nodes from the CLI
 ```bash
@@ -120,7 +120,7 @@ npm run aesa -- query --modulus 3 --residue 1 --key-file /tmp/aesa/aesa.key --st
 ```
 
 ### 4. Blind Witness Relay (BWR) & Encrypted Folder Sync
-A multi-tenant blind relay (`relay/`) enforces `AENC` AES-256-GCM encryption on every pushed CAR v1 block (HTTP `422` on plaintext), per-vault storage quotas (HTTP `413`), and zero-KYC `HTTP 402` payment rails (`L402` Lightning + `XMR402` Monero). The relay never sees filenames, directory trees, or plaintext bytes:
+A multi-tenant blind relay (`relay/`) enforces `AENC` AES-256-GCM encryption on every pushed CAR v1 block (HTTP `422` on plaintext), per-vault storage quotas (HTTP `413`), and zero-KYC `HTTP 402` payment rails (`L402` Lightning + `XMR402` Monero). The relay never sees filenames, directory trees, or plaintext bytes — the static index, verifier, and CLI are permanently MIT/free, while optional paid relays cover always-on availability, storage, and bandwidth only:
 
 ```bash
 # Terminal 1: start a local Blind Witness Relay (admin token bypasses 402 for local testing)
@@ -155,6 +155,7 @@ rm -rf /tmp/aesa
 | [`docs/04-api-and-cli.md`](./docs/04-api-and-cli.md) | REST v1, JSON-RPC 2.0, Blind Witness Relay routes, and headless `aesa` CLI reference |
 | [`docs/05-identity-and-commitments.md`](./docs/05-identity-and-commitments.md) | ABF identity public keys and signed authorship (plus a quiet defensive name-reservation appendix) |
 | [`docs/06-viewer-status.md`](./docs/06-viewer-status.md) | Interactive viewer scope: lazy frames, lineage portals, browser WASM verifier, and `#userLand` non-goals |
+| [`docs/07-mirror-kit-and-verification-circles.md`](./docs/07-mirror-kit-and-verification-circles.md) | 1-command static mirror kit (IPFS / HTTP / Tor `.onion`), free-vs-paid Blind Relay boundary, and reproducible Prüfer CRT verification & equivocation walkthrough |
 | [`identity/`](./identity/) | Public keys, fingerprints, and detached authorship signatures (`node mvp-0/scripts/seal-identity.mjs --verify`) |
 | [`PAPER.md`](./PAPER.md) | Formal technical paper: combinatorial spacetime, profinite timelines, Lorentz navigation, and consensus-free mutual witnessing |
 | [`site/`](./site/) | Zero-server `aesahaettr.com` static `#camSphere` universe (`aesa-worker.js` + `aesa-swarm.js` + `aesa-core.car` self-hosting kernel quine + IndexedDB DAG + `verify.html` zero-import WASM verifier) |

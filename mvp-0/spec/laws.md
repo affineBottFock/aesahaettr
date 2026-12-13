@@ -17,11 +17,11 @@ Integer angle laws forced by the quadratic Mandelbrot set, paired with the arith
 8. **Ban on `prev`, hashes, and mandatory owner identity in `core/`.** No `prev` links, no DAG/tree identity, no cryptographic hashes, and no mandatory author/owner tags on `Mint` molecules in `core/`. Sovereignty & cryptographic authorship live strictly in `#userLand` envelopes (`docs/05-identity-and-commitments.md`, `userland/`).
 9. **Eternal arithmetic axis (`#0Timeline`, direct prime ticks).** A tick is a prime integer `p ≥ 2` directly (no ordinal `n = π(p)` lookup or prime sieve on the critical path). Primality is verified locally by a uniform pure-`bigint` law: deterministic 12-base Miller–Rabin (provably exact for `p < 3.317 × 10^24 ≈ 2^81`) combined with the strong Lucas test (**strengthened Baillie–PSW**) for all `p ≥ 2^81`.
 10. **Canonical profinite splitting $\widehat{\mathbb{Z}} \cong \mathbb{Z}_2 \times \widehat{\mathbb{Z}}_{\text{odd}}$:**
-    - **$\mathbb{Z}_2$ owns the spatial groove $\Phi_L(p)$ (`PHI_VERSION = 2`, `bitrev-dyadic`):**
+    - **The 2-adic factor $\mathbb{Z}_2$ owns the spatial groove $\Phi_L(p)$ (`PHI_VERSION = 2`, `bitrev-dyadic`):**
       - Genesis tick `p = 2 ↦ cellIndex = 0` (`"0".repeat(L)`).
       - Odd prime `p ≥ 3`: `Φ_L(p) = rev_L((p − 1) >> 1) ∈ {0, …, 2^L − 1}`.
       - Strictly prefix-nested across `L`.
-    - **$\widehat{\mathbb{Z}}_{\text{odd}}$ owns orthogonal temporal lenses (`TimelineBall`):**
+    - **The odd-profinite factor $\widehat{\mathbb{Z}}_{\text{odd}}$ owns orthogonal temporal lenses (`TimelineBall`):**
       - A temporal branch is a clopen ball `U(r, Q) = { p ∈ P : p ≡ r (mod Q) }` with odd `Q ≥ 1n`, `0 ≤ r < Q`, `gcd(r, Q) = 1` (`ROOT_TIMELINE = U(0, 1)` = `#0Timeline`).
       - **CRT orthogonality:** `gcd(Q, 2^{L+1}) = 1` for every odd `Q`, so spatial grooves and temporal lenses never conflict; AP-jump steps along `p ≡ a (mod Q · 2^{L+1})`.
       - **Forks & Meetings:** distinct residues modulo the same prime `q` are strictly disjoint forks (zero shared ticks); coprime moduli `Q_A, Q_B` intersect infinitely often at `U(r_{AB}, lcm(Q_A, Q_B))` (synchronous meeting channels).
@@ -49,7 +49,9 @@ Integer angle laws forced by the quadratic Mandelbrot set, paired with the arith
 
 ## Explicitly out of v0.4 core
 
-- Branch-point co-landing with ≥3 rays (same type, deferred tests).
-- `numerics/` ray landing, Newton + soft ball certification (interval Krawczyk = Future Work), Green potential `G_M(c)`, straightening frames, perturbation, Poincaré Bulk Ball ($\mathbb{H}^3 / B^3$), Hopf $S^3 \to S^2$ lift.
-- Cryptographic authorship / signing (`userland/envelope.ts`) and `#userLand` gossip/storage.
-- Optional ECPP primality certificates if ticks ever exceed `2^81` and a future version upgrades beyond strengthened BPSW.
+These capabilities live strictly *outside* `core/` (never imported by `core/` and never participating in Layer-0 equality):
+
+- Branch-point co-landing with ≥3 rays (same `CoLandingCertificate` type; deferred tests).
+- `numerics/` derived geometry (implemented in `numerics/`): ray landing, Newton + soft ball certification, **directed-rounding IEEE-754 interval arithmetic & Moore/Rump complex Krawczyk certification (`numerics/interval.ts`, `numerics/krawczyk.ts`)**, Green potential `G_M(c)`, straightening frames, perturbation, Poincaré Bulk Ball ($\mathbb{H}^3 / B^3$), Hopf $S^3 \to S^2$ lift.
+- Layer-1 persistence, cryptographic authorship / signing (`storage/`, `userland/envelope.ts`), `#userLand` transport/gossip (`transport/`), and Blind Witness Relay (`relay/`).
+- Optional ECPP primality certificates if ticks ever exceed $2^{81}$ and a future core version upgrades beyond strengthened BPSW.
