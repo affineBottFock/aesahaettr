@@ -59,13 +59,19 @@ export const state = {
   skyLorentz: lorentzFromQuat(defaultCamQuat()),
   camPos: { x: 0, y: 0, z: 0 },
   flightRho: 0,
+  signedFlightRho: 0, // Signed along camera look axis: >0 flying forward toward constellation, <0 pulled back into overview
   flightDir: { x: -1, y: 0, z: 0 },
   camFovScale: 0.88,
   ballScale: 0.42,
   skyStars: [],
+  bootLoading: true, // Crosshair spinner + M-set hue/luminosity wave during boot / frame load
+  loadingLabel: "Booting #camSphere…",
+  loadingRafId: null,
   transitionBusy: false,
   lastHandoffAt: 0,
   visiblePortals: [],
+  portalTransit: null, // Seamless horizonless portal transition state ({ kind, startedAt, durationMs, ... })
+  parentSkyContext: [], // Ghosted outer-shell stars/portals from parent base so entering a portal never feels like an opaque void!
   cubeFaceHits: [],
   minimap2DCache: null,
 
@@ -82,6 +88,9 @@ export const state = {
   projectionPlan: null,
   planPortals: [],
   workspaceContainers: [],
+  civicEdges: [], // 3D Statutory Worldlines (amendments, citations, repeals) in active frame
+  highlightedCivicActId: null, // Optional Act idPath emphasized via floating Graph HUD hover
+  hoveredPortalKey: null, // Currently hovered child portal key for subtle contextual search pill
   totalActiveMints: 0,
   activeOffset: 0,
   hasMoreActiveMints: false,
@@ -150,6 +159,9 @@ export function syncStateFromSkyLorentz() {
   state.flightDir = flightDir;
   state.camPos = camPos;
   state.camQuat = camQuat;
+  const lookWorld = vNormalize(qRot(qConj(camQuat), { x: 0, y: 0, z: 1 }));
+  const dot = flightDir.x * lookWorld.x + flightDir.y * lookWorld.y + flightDir.z * lookWorld.z;
+  state.signedFlightRho = flightRho * dot;
 }
 
 export function resetSkyLorentz(quat = defaultCamQuat(), worldBoostPos = null) {
@@ -332,6 +344,7 @@ export function getActiveChildPortals() {
       passingCount: pp.passingCount ?? pp.descendantCount,
       populated: true,
       childSpecs: pp.childSpecs,
+      previewChildren: Array.isArray(pp.previewChildren) ? pp.previewChildren : [],
     };
     byKey.set(pp.key, entry);
   }

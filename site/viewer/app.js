@@ -2,6 +2,7 @@
 
 import { backend } from "./backend.js";
 import { initSwarmControls, notifySwarmLocalMint } from "./swarm-ui.js";
+import { initCivicAtlasUi, isCivicOverlayOpen, openCivicAct, updateSkyHoverSearch } from "./civic-ui.js";
 import {
   defaultCamQuat,
   qFromAxisAngle,
@@ -43,7 +44,9 @@ import {
   ensureSelectedMintRays,
   findCrosshairTarget,
   fitViewportToMints,
+  frameActiveSkyConstellation,
   flyHyperbolic,
+  flyThroughPortalSmooth,
   flyToMintSmooth,
   handleBatchFileDrop,
   handleFileIngest,
@@ -72,7 +75,9 @@ import {
   setContainerStack,
   setCutProfile,
   setViewMode,
+  startLoadingLoop,
   stepFramePage,
+  stopLoadingLoop,
   switchWorkspace,
   toggleBaseDocumentOverlay,
   toggleBaseDocumentRawMode,
@@ -150,7 +155,11 @@ dom.stage.addEventListener("mousedown", (e) => {
     e.target.closest(".omni-bar") ||
     e.target.closest(".hud-top") ||
     e.target.closest(".minimap-box") ||
-    e.target.closest(".doc-overlay")
+    e.target.closest(".doc-overlay") ||
+    e.target.closest(".civic-palette-overlay") ||
+    e.target.closest(".civic-hud-box") ||
+    e.target.closest(".civic-hud-topbar") ||
+    e.target.closest(".sky-hover-search")
   ) return;
   dom.stage.focus();
   state.dragging = true;
@@ -174,23 +183,52 @@ window.addEventListener("mousemove", (e) => {
   }
 
   if (!state.dragging) {
-    // Hover-to-reveal decluttered mint labels without clicking
+    // Hover-to-reveal decluttered mint labels + subtle contextual hover search pill
     if (
       inStage &&
       !e.target.closest(".omni-bar") &&
       !e.target.closest(".hud-top") &&
       !e.target.closest(".minimap-box") &&
-      !e.target.closest(".doc-overlay")
+      !e.target.closest(".doc-overlay") &&
+      !e.target.closest(".civic-palette-overlay") &&
+      !e.target.closest(".civic-hud-box") &&
+      !e.target.closest(".civic-hud-topbar") &&
+      !e.target.closest(".sky-hover-search")
     ) {
-      const hit = hitTestMint(e.clientX - rect.left, e.clientY - rect.top, 14);
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const hit = hitTestMint(sx, sy, 14);
       const nextId = hit ? hit.id : null;
       if (nextId !== state.hoveredMintId) {
         state.hoveredMintId = nextId;
         drawOverlay();
       }
-    } else if (state.hoveredMintId !== null) {
-      state.hoveredMintId = null;
-      drawOverlay();
+      if (hit && hit.civicIdPath) {
+        updateSkyHoverSearch({ kind: "mint", mint: hit }, sx, sy);
+      } else {
+        let hitPortal = null;
+        if (state.viewMode !== "hopf") {
+          for (const vp of state.visiblePortals) {
+            if (Math.hypot(vp.sx - sx, vp.sy - sy) <= vp.rPx + 6) {
+              hitPortal = vp;
+              break;
+            }
+          }
+        }
+        if (hitPortal) {
+          updateSkyHoverSearch({ kind: "portal", portal: hitPortal.portal }, hitPortal.sx, hitPortal.sy);
+        } else {
+          updateSkyHoverSearch(null, 0, 0);
+        }
+      }
+    } else {
+      if (state.hoveredMintId !== null) {
+        state.hoveredMintId = null;
+        drawOverlay();
+      }
+      if (!e.target.closest(".sky-hover-search")) {
+        updateSkyHoverSearch(null, 0, 0);
+      }
     }
     return;
   }
@@ -241,7 +279,11 @@ dom.stage.addEventListener("wheel", (e) => {
   if (
     e.target.closest(".omni-bar") ||
     e.target.closest(".minimap-box") ||
-    e.target.closest(".doc-overlay")
+    e.target.closest(".doc-overlay") ||
+    e.target.closest(".civic-palette-overlay") ||
+    e.target.closest(".civic-hud-box") ||
+    e.target.closest(".civic-hud-topbar") ||
+    e.target.closest(".sky-hover-search")
   ) return;
   e.preventDefault();
   if (state.viewMode === "sky") {
@@ -280,7 +322,16 @@ dom.stage.addEventListener("wheel", (e) => {
 
 // Click mint OR child container portal
 dom.stage.addEventListener("click", (e) => {
-  if (e.target.closest(".omni-bar") || e.target.closest(".hud-top") || e.target.closest(".minimap-box")) return;
+  if (
+    e.target.closest(".omni-bar") ||
+    e.target.closest(".hud-top") ||
+    e.target.closest(".minimap-box") ||
+    e.target.closest(".doc-overlay") ||
+    e.target.closest(".civic-palette-overlay") ||
+    e.target.closest(".civic-hud-box") ||
+    e.target.closest(".civic-hud-topbar") ||
+    e.target.closest(".sky-hover-search")
+  ) return;
   if (Math.hypot(e.clientX - state.dragStartX, e.clientY - state.dragStartY) > 4) return;
   const rect = dom.stage.getBoundingClientRect();
   const sx = e.clientX - rect.left;
@@ -295,8 +346,7 @@ dom.stage.addEventListener("click", (e) => {
   if (state.viewMode !== "hopf") {
     for (const vp of state.visiblePortals) {
       if (Math.hypot(vp.sx - sx, vp.sy - sy) <= vp.rPx) {
-        setContainerStack(vp.portal.childSpecs, false, { resetFlight: true });
-        showToast(`Entered portal ${vp.portal.fullLabel} (depth ${vp.portal.childSpecs.length})`);
+        flyThroughPortalSmooth(vp.portal);
         return;
       }
     }
@@ -305,13 +355,26 @@ dom.stage.addEventListener("click", (e) => {
 
 // Double-click any mint to smoothly fly toward it in #camSphere (or zoom in 2D)
 dom.stage.addEventListener("dblclick", (e) => {
-  if (e.target.closest(".omni-bar") || e.target.closest(".hud-top") || e.target.closest(".minimap-box")) return;
+  if (
+    e.target.closest(".omni-bar") ||
+    e.target.closest(".hud-top") ||
+    e.target.closest(".minimap-box") ||
+    e.target.closest(".doc-overlay") ||
+    e.target.closest(".civic-palette-overlay") ||
+    e.target.closest(".civic-hud-box") ||
+    e.target.closest(".civic-hud-topbar") ||
+    e.target.closest(".sky-hover-search")
+  ) return;
   const rect = dom.stage.getBoundingClientRect();
   const hit = hitTestMint(e.clientX - rect.left, e.clientY - rect.top, 18);
   if (hit) {
     state.selectedMintId = hit.id;
     renderMintList();
     renderInspector();
+    if (hit.civicIdPath) {
+      openCivicAct(hit.civicIdPath);
+      return;
+    }
     flyToMintSmooth(hit);
   }
 });
@@ -410,10 +473,10 @@ window.addEventListener("keydown", (e) => {
   const tag = (e.target && e.target.tagName) || "";
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
-  // When the static homepage hero overlay is visible, let it own Enter/Esc/H and don't hijack typing into the omnibar.
+  // When the static homepage hero overlay or Civic Atlas is open, don't hijack typing/hotkeys.
   const heroOverlay = document.getElementById("heroOverlay");
   const heroVisible = Boolean(heroOverlay && !heroOverlay.classList.contains("hidden"));
-  if (heroVisible) return;
+  if (heroVisible || isCivicOverlayOpen()) return;
 
   const noMod = !e.ctrlKey && !e.altKey && !e.metaKey;
   if (noMod && e.key === "Escape" && isBaseDocumentOverlayOpen()) {
@@ -911,10 +974,10 @@ const resetRoot = () => {
   state.camRe = -0.65;
   state.camIm = 0.0;
   state.camHalfW = 1.9;
-  resetSkyLorentz(defaultCamQuat(), null);
+  resetSkyLorentz(defaultCamQuat(), { x: Math.tanh(0.35), y: 0, z: 0 });
   state.camFovScale = 0.88;
   state.ballScale = 0.42;
-  setContainerStack([], "force", { resetFlight: true });
+  setContainerStack([], "force", { resetFlight: false });
 };
 document.getElementById("resetViewBtn").addEventListener("click", resetRoot);
 document.getElementById("hudResetBtn").addEventListener("click", resetRoot);
@@ -1052,9 +1115,15 @@ async function handleStarHashLink() {
 async function init() {
   buildSphereBackdrop();
   resize();
+  startLoadingLoop("Hydrating #camSphere & Law Atlas…");
   window.addEventListener("resize", resize);
   window.addEventListener("hashchange", handleStarHashLink);
-  const data = await backend.init();
+  let data;
+  try {
+    data = await backend.init();
+  } finally {
+    stopLoadingLoop();
+  }
   if (data.serverVersion !== "m8-v4") {
     showToast("⚠ Old server process detected on this port! Restart `npm run view` for latest backend.", 10000);
   }
@@ -1069,6 +1138,7 @@ async function init() {
   state.projectionPlan = data.plan || null;
   state.planPortals = data.portals || [];
   state.workspaceContainers = data.containers || [];
+  state.civicEdges = data.civicEdges || [];
   state.totalActiveMints = data.totalActiveMints ?? state.mints.length;
   state.activeOffset = data.activeOffset ?? 0;
   state.hasMoreActiveMints = Boolean(data.hasMoreActiveMints);
@@ -1117,12 +1187,18 @@ async function init() {
     toggleBlackSky(true);
   }
 
+  // Default overview pull-back in H³ so the entire active constellation / portals are framed on boot
+  if (state.viewMode === "sky") {
+    frameActiveSkyConstellation();
+  }
+
   renderBreadcrumbs();
   renderGroovePanel();
   renderMintList();
   renderInspector();
   renderPopulatedBasesAndResources();
   initSwarmControls();
+  initCivicAtlasUi();
   window.addEventListener("aesa:local-mint", (ev) => {
     notifySwarmLocalMint(ev?.detail?.wiresHex);
   });

@@ -19,6 +19,7 @@ import {
   sha256HexClient,
 } from "./pointer-utils.js";
 import {
+  defaultCamQuat,
   qRot,
   quatLookAt,
   skyWorldToCamDir,
@@ -83,48 +84,184 @@ export function resize() {
 }
 
 // ---------------------------------------------------------------------------
-// Hyperbolic Flight & Ctrl-gated Container Descent / Ascent
+// Seamless Horizonless Portal Transit + Hyperbolic Flight
 // ---------------------------------------------------------------------------
+
+/** Run a short rAF aperture bloom + continuous H³ settle after entering or ascending a base. */
+export function triggerPortalTransitAnimation(kind = "enter", opts = {}) {
+  if (state.viewMode !== "sky") return;
+  if (state.flyAnimRafId) {
+    cancelAnimationFrame(state.flyAnimRafId);
+    state.flyAnimRafId = null;
+  }
+  const durationMs = opts.durationMs ?? 360;
+  const startedAt = performance.now();
+  state.portalTransit = { kind, startedAt, durationMs };
+
+  // Compute gentle arrival glide: entering settles softly from slight pullback into panoramic view;
+  // ascending glides softly outward from the portal just exited.
+  const startRhoStep = kind === "enter" ? 0.34 : -0.26;
+  let lastT = 0;
+  const tick = () => {
+    const now = performance.now();
+    const t = Math.min(1, (now - startedAt) / durationMs);
+    const ease = 1 - Math.pow(1 - t, 3);
+    const dt = ease - lastT;
+    lastT = ease;
+    if (Math.abs(dt) > 1e-4) {
+      boostSkyCameraZ(startRhoStep * dt);
+    }
+    drawOverlay();
+    updateHud();
+    if (t < 1) {
+      state.flyAnimRafId = requestAnimationFrame(tick);
+    } else {
+      state.portalTransit = null;
+      state.flyAnimRafId = null;
+      drawOverlay();
+    }
+  };
+  state.flyAnimRafId = requestAnimationFrame(tick);
+}
+
+/**
+ * Smoothly fly into a child portal by aiming at its aperture, diving forward through
+ * its dilating transparent window, and seamlessly rebasing into `portal.childSpecs`.
+ */
+export async function flyThroughPortalSmooth(portal) {
+  if (!portal || state.transitionBusy) return;
+  if (state.viewMode !== "sky") {
+    await setContainerStack(portal.childSpecs, false, { resetFlight: true });
+    showToast(`Entered portal ${portal.fullLabel} (depth ${portal.childSpecs.length})`);
+    return;
+  }
+  state.transitionBusy = true;
+  state.lastHandoffAt = performance.now();
+  try {
+    if (state.flyAnimRafId) {
+      cancelAnimationFrame(state.flyAnimRafId);
+      state.flyAnimRafId = null;
+    }
+    const targetS2 = complexToS2(portal.localCenter.re, portal.localCenter.im);
+    // 10-frame rapid hyperbolic dive straight into the dilating transparent window (~160 ms)
+    const frames = 10;
+    for (let i = 0; i < frames; i++) {
+      const dirCam = skyWorldToCamDir(state.skyLorentz, targetS2);
+      aimCameraAtCamDir(dirCam);
+      boostSkyCameraZ(0.22);
+      drawOverlay();
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+    await setContainerStack(portal.childSpecs, false, { resetFlight: true, portalTransit: "enter" });
+    showToast(`Entered ${portal.fullLabel} (depth ${portal.childSpecs.length})`, 2200);
+  } finally {
+    state.transitionBusy = false;
+  }
+}
+
+export function startLoadingLoop(label = "Loading #camSphere…") {
+  state.bootLoading = true;
+  state.loadingLabel = label;
+  if (state.loadingRafId) return;
+  const tick = () => {
+    if (!state.bootLoading && !state.transitionBusy) {
+      state.loadingRafId = null;
+      drawOverlay();
+      return;
+    }
+    drawOverlay();
+    state.loadingRafId = requestAnimationFrame(tick);
+  };
+  state.loadingRafId = requestAnimationFrame(tick);
+}
+
+export function stopLoadingLoop() {
+  state.bootLoading = false;
+  state.loadingLabel = "";
+  if (state.loadingRafId && !state.transitionBusy) {
+    cancelAnimationFrame(state.loadingRafId);
+    state.loadingRafId = null;
+  }
+}
 
 export async function flyHyperbolic(stepRho, allowDiscovery = false) {
   if (state.transitionBusy) return;
   const now = performance.now();
-  const discoveryEnabled = allowDiscovery && document.getElementById("treadmillChk").checked;
+  const treadmillOn = Boolean(document.getElementById("treadmillChk")?.checked);
+  const discoveryEnabled = allowDiscovery && treadmillOn;
 
   if (stepRho > 0) {
-    if (state.flightRho < MAX_IN_BASE_RHO) {
-      const clampedStep = Math.min(stepRho, MAX_IN_BASE_RHO - state.flightRho);
+    if (state.flightRho < MAX_IN_BASE_RHO || state.signedFlightRho < 0) {
+      const clampedStep =
+        state.signedFlightRho < 0
+          ? stepRho
+          : Math.min(stepRho, MAX_IN_BASE_RHO - state.flightRho);
       boostSkyCameraZ(clampedStep);
     } else if (!discoveryEnabled) {
-      showToast("f64 horizon in active base (ρ=32) — hold Ctrl+Zoom or click a portal to rebase deeper", 1800);
+      showToast("f64 horizon in active base (ρ=32) — zoom through a portal or hold Ctrl+Zoom", 1800);
     }
+
+    // Seamless Horizonless Zoom-Through: ONLY when genuinely flying FORWARD (`signedFlightRho >= 2.0`)
+    // straight into the single crosshair-focused dilated portal aperture!
+    if (treadmillOn && state.viewMode === "sky" && state.signedFlightRho >= 2.0 && now - state.lastHandoffAt > 560) {
+      const w = dom.stage.clientWidth;
+      const h = dom.stage.clientHeight;
+      const cx0 = w * 0.5;
+      const cy0 = h * 0.5;
+      let centeredPortal = null;
+      let bestDist = Infinity;
+      for (const vp of state.visiblePortals || []) {
+        if (!vp.portal?.populated || !vp.isFocus) continue;
+        const d = Math.hypot(vp.sx - cx0, vp.sy - cy0);
+        if ((vp.align ?? 0) > 0.94 && (vp.aperturePx || 0) >= 64 && d < Math.max(56, (vp.aperturePx || 24) * 0.72) && d < bestDist) {
+          bestDist = d;
+          centeredPortal = vp.portal;
+        }
+      }
+      if (centeredPortal) {
+        state.transitionBusy = true;
+        state.lastHandoffAt = now;
+        startLoadingLoop(`Entering ${centeredPortal.fullLabel}…`);
+        try {
+          await setContainerStack(centeredPortal.childSpecs, false, { resetFlight: true, portalTransit: "enter" });
+          showToast(`⬇ Passed through ${centeredPortal.fullLabel} (depth ${state.baseSpecs.length})`, 2200);
+        } finally {
+          state.transitionBusy = false;
+          stopLoadingLoop();
+        }
+        return;
+      }
+    }
+
     const r = vNorm(state.camPos);
 
-    if (discoveryEnabled && r >= DESCENT_RADIUS && now - state.lastHandoffAt > 420) {
+    if (discoveryEnabled && state.signedFlightRho > 0 && r >= DESCENT_RADIUS && now - state.lastHandoffAt > 420) {
       await attemptLineageDescent();
       return;
     }
   } else if (stepRho < 0) {
-    if (state.flightRho > 0.04) {
-      const prevRho = state.flightRho;
-      const prevL = state.skyLorentz.slice();
-      boostSkyCameraZ(stepRho);
-      if (state.flightRho < 0.025 && prevRho < Math.abs(stepRho) + 0.06) {
-        resetSkyLorentz(state.camQuat, null);
-      } else if (state.flightRho > prevRho && prevRho < 0.35) {
-        state.skyLorentz = prevL;
-        const nextRho = Math.max(0, prevRho - Math.abs(stepRho));
-        if (nextRho < 0.02) {
-          resetSkyLorentz(state.camQuat, null);
-        } else {
-          resetSkyLorentz(state.camQuat, vScale(state.flightDir, Math.tanh(nextRho * 0.5)));
-        }
-      }
-    } else if (state.baseSpecs.length > 0 && discoveryEnabled && now - state.lastHandoffAt > 420) {
+    // True signed hyperbolic pull-back:
+    //   - When flying forward (`signedFlightRho > 0`), zoom-out smoothly unwinds forward flight.
+    //   - Once past the panoramic overview (`signedFlightRho <= -1.25`), continuing to zoom out
+    //     reliably ascends to the parent base at EVERY depth (including depth 3 ↔ 4 ↔ 5)!
+    //   - At Root M (depth 0), gently clamp pull-back at `signedFlightRho >= -1.6` so you never
+    //     run away to ρ = 30 behind the sphere!
+    const atRoot = state.baseSpecs.length === 0;
+    if (atRoot && state.signedFlightRho <= -1.6) {
+      drawOverlay();
+      updateHud();
+      return;
+    }
+    boostSkyCameraZ(stepRho);
+
+    if (
+      !atRoot &&
+      state.signedFlightRho <= -1.25 &&
+      (discoveryEnabled || treadmillOn) &&
+      now - state.lastHandoffAt > 560
+    ) {
       await attemptLineageAscent();
       return;
-    } else {
-      resetSkyLorentz(state.camQuat, null);
     }
   }
   keepLockedTargetCentered();
@@ -307,17 +444,14 @@ export async function attemptLineageAscent() {
   }
   state.transitionBusy = true;
   state.lastHandoffAt = performance.now();
+  startLoadingLoop("Ascending…");
   try {
-    const exited = state.baseSpecs[state.baseSpecs.length - 1];
     const parentSpecs = state.baseSpecs.slice(0, -1);
-    await setContainerStack(parentSpecs, false, { resetFlight: false });
-    const lc = exited && exited.localCenter ? exited.localCenter : { re: -0.75, im: 0 };
-    const s = complexToS2(lc.re, lc.im);
-    const qLook = quatLookAt(s, { x: 0, y: 0, z: 1 });
-    resetSkyLorentz(qLook, vScale(s, 0.44));
+    await setContainerStack(parentSpecs, false, { resetFlight: true, portalTransit: "ascend" });
     showToast(`⬆ Ascended to ${state.containerLabel} (depth ${state.baseSpecs.length})`);
   } finally {
     state.transitionBusy = false;
+    stopLoadingLoop();
     drawOverlay();
     updateHud();
   }
@@ -834,15 +968,33 @@ export function renderBreadcrumbs() {
 }
 
 export async function setContainerStack(newSpecs, focusCamera = true, opts = {}) {
+  const prevDepth = state.baseSpecs.length;
+  // Snapshot outgoing outer-shell stars/portals when descending so the parent sky stays
+  // softly visible in the periphery instead of snapping into an opaque black void!
+  if (newSpecs.length > prevDepth) {
+    const ghosts = [];
+    for (const pt of (state.planPortals || []).slice(0, 32)) {
+      if (pt.localCenter && Number.isFinite(pt.localCenter.re) && Number.isFinite(pt.localCenter.im)) {
+        ghosts.push({ re: pt.localCenter.re, im: pt.localCenter.im, kind: "portal" });
+      }
+    }
+    for (const m of (state.mints || []).slice(0, 48)) {
+      const c = getMintDrawCoord(m);
+      if (c && Number.isFinite(c.re) && Number.isFinite(c.im)) {
+        ghosts.push({ re: c.re, im: c.im, kind: "star" });
+      }
+    }
+    state.parentSkyContext = ghosts;
+  } else if (newSpecs.length === 0) {
+    state.parentSkyContext = [];
+  }
+
   state.baseSpecs = newSpecs;
   state.highPrecReStr = null;
   state.highPrecImStr = null;
   state.localHit = null;
   document.getElementById("localHitBox").style.display = "none";
-  if (opts.resetFlight) {
-    resetSkyLorentz(state.camQuat, null);
-    state.camFovScale = 0.88;
-  }
+  state.camFovScale = 0.88;
   renderBreadcrumbs();
 
   const frameBody = {
@@ -854,10 +1006,17 @@ export async function setContainerStack(newSpecs, focusCamera = true, opts = {})
   if (typeof opts.activeOffset === "number") {
     frameBody.activeOffset = opts.activeOffset;
   }
+  const shouldSpin = !state.bootLoading && !state.transitionBusy;
+  if (shouldSpin) {
+    startLoadingLoop(`Loading ${newSpecs.length ? (newSpecs[newSpecs.length - 1]?.label || "base") : "Root M"}…`);
+  }
   let frame = null;
   try {
     frame = await backend.frame(frameBody);
   } catch {}
+  finally {
+    if (shouldSpin) stopLoadingLoop();
+  }
   if (frame) {
     if (Array.isArray(frame.enrichedSpecs) && frame.enrichedSpecs.length === state.baseSpecs.length) {
       state.baseSpecs = frame.enrichedSpecs;
@@ -879,12 +1038,22 @@ export async function setContainerStack(newSpecs, focusCamera = true, opts = {})
     if (frame.plan) state.projectionPlan = frame.plan;
     if (Array.isArray(frame.portals)) state.planPortals = frame.portals;
     if (Array.isArray(frame.containers)) state.workspaceContainers = frame.containers;
+    state.civicEdges = Array.isArray(frame.civicEdges) ? frame.civicEdges : [];
     state.totalActiveMints =
       typeof frame.totalActiveMints === "number" ? frame.totalActiveMints : state.mints.length;
     state.activeOffset = typeof frame.activeOffset === "number" ? frame.activeOffset : 0;
     state.hasMoreActiveMints = Boolean(frame.hasMoreActiveMints);
     if (typeof frame.totalWorkspaceMints === "number") state.totalWorkspaceMints = frame.totalWorkspaceMints;
     if (typeof frame.totalWorkspaceWireBytes === "number") state.totalWorkspaceWireBytes = frame.totalWorkspaceWireBytes;
+
+    // Frame the newly entered container's mints & portals panoramically in H³ so entering any base
+    // never drops the camera at (0,0,0) staring into empty void!
+    if (opts.resetFlight && state.viewMode !== "2d") {
+      frameActiveSkyConstellation();
+      if (opts.portalTransit) {
+        triggerPortalTransitAnimation(opts.portalTransit);
+      }
+    }
 
     const localMode = isLocalRebaseMode();
     const targetView = localMode ? (frame.localView || [-0.65, 0, 1.9]) : frame.suggestedView;
@@ -894,6 +1063,8 @@ export async function setContainerStack(newSpecs, focusCamera = true, opts = {})
       state.camHalfW = targetView[2];
       renderMain(false, updateHud);
     }
+  } else if (opts.resetFlight && state.viewMode !== "2d") {
+    frameActiveSkyConstellation();
   }
 
   await refreshGroove(document.getElementById("primeInput").value);
@@ -1430,15 +1601,30 @@ export function renderInspector() {
   }
 
   // Actionable Pointer & Checksum Verification Card (magnet:, ipfs://, sha256:, CID, URL)
+  // + Native Civic Statute Reader Card when selecting a UK Atlas Act star directly in `#camSphere`
   const ptrBox = document.getElementById("inspPointerCard");
   if (ptrBox) {
     const pointers = detectPointersInText(m.label || "");
-    if (pointers.length === 0) {
+    const civicHtml = m.civicIdPath
+      ? `<div style="border:1px solid rgba(16,185,129,0.45);border-radius:6px;padding:7px 8px;margin-top:6px;background:rgba(16,185,129,0.10);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;">
+            <span class="badge ok">⚖ UK STATUTE</span>
+            <span class="mono" style="font-size:10px;color:var(--emerald);">${escapeHtml(m.civicIdPath)}</span>
+          </div>
+          <div style="font-size:11px;color:var(--text);margin-bottom:6px;">${escapeHtml(m.civicTitle || m.label)}</div>
+          <div class="row" style="gap:5px;">
+            <button class="btn emerald small" type="button" data-open-civic-act="${escapeHtml(m.civicIdPath)}">Open in Law Reader ↗</button>
+          </div>
+        </div>`
+      : "";
+    if (pointers.length === 0 && !civicHtml) {
       ptrBox.style.display = "none";
       ptrBox.innerHTML = "";
     } else {
       ptrBox.style.display = "block";
-      ptrBox.innerHTML = pointers
+      ptrBox.innerHTML =
+        civicHtml +
+        pointers
         .map((p, idx) => {
           const openBtn = p.openHref
             ? `<a class="btn small" href="${escapeHtml(p.openHref)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">Open ↗</a>`
@@ -1466,6 +1652,15 @@ export function renderInspector() {
           `;
         })
         .join("");
+
+      ptrBox.querySelectorAll("[data-open-civic-act]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idPath = (btn.getAttribute("data-open-civic-act") || "").trim();
+          if (idPath) {
+            window.dispatchEvent(new CustomEvent("aesa:open-civic-act", { detail: { idPath } }));
+          }
+        });
+      });
 
       ptrBox.querySelectorAll("[data-jump-wikilink]").forEach((btn) => {
         btn.addEventListener("click", async () => {
@@ -1624,10 +1819,63 @@ export function selectMint(id) {
   ensureSelectedMintRays(id);
 }
 
+/**
+ * Compute the unit-sphere centroid of active mints + child portals in the current base
+ * and pull the H³ camera back gently along `-centroid` so conformal Lorentz aberration
+ * frames the entire populated hemisphere in one panoramic glance (never staring into void!).
+ */
+export function frameActiveSkyConstellation() {
+  if (state.viewMode === "2d") return;
+  const dirs = [];
+  for (const m of state.mints || []) {
+    if (!passesActiveLens(m)) continue;
+    const pt = getMintDrawCoord(m);
+    if (pt && Number.isFinite(pt.re) && Number.isFinite(pt.im)) {
+      dirs.push(complexToS2(pt.re, pt.im));
+    }
+  }
+  for (const pt of state.planPortals || []) {
+    if (pt.localCenter && Number.isFinite(pt.localCenter.re) && Number.isFinite(pt.localCenter.im)) {
+      dirs.push(complexToS2(pt.localCenter.re, pt.localCenter.im));
+    }
+  }
+  if (dirs.length > 0) {
+    let sx = 0, sy = 0, sz = 0;
+    for (const d of dirs) { sx += d.x; sy += d.y; sz += d.z; }
+    const len = Math.hypot(sx, sy, sz);
+    if (len > 1e-4) {
+      const centroid = { x: sx / len, y: sy / len, z: sz / len };
+      const q = quatLookAt(centroid, { x: 0, y: 0, z: 1 });
+      const backR = Math.tanh(0.42);
+      resetSkyLorentz(q, { x: -centroid.x * backR, y: -centroid.y * backR, z: -centroid.z * backR });
+      return;
+    }
+  }
+  // Fallback when empty or diametrically balanced: look toward Mandelbrot front (-1,0,0) with pull-back
+  resetSkyLorentz(defaultCamQuat(), { x: Math.tanh(0.38), y: 0, z: 0 });
+}
+
 export function fitViewportToMints(mints) {
   if (!mints || mints.length === 0) return;
   if (state.viewMode !== "2d") {
-    resetSkyLorentz(undefined, null);
+    const dirs = [];
+    for (const m of mints) {
+      const pt = getMintDrawCoord(m);
+      dirs.push(complexToS2(pt.re, pt.im));
+    }
+    let sx = 0, sy = 0, sz = 0;
+    for (const d of dirs) { sx += d.x; sy += d.y; sz += d.z; }
+    const len = Math.hypot(sx, sy, sz);
+    if (len > 1e-4) {
+      const centroid = { x: sx / len, y: sy / len, z: sz / len };
+      const backR = Math.tanh(0.42);
+      resetSkyLorentz(
+        quatLookAt(centroid, { x: 0, y: 0, z: 1 }),
+        { x: -centroid.x * backR, y: -centroid.y * backR, z: -centroid.z * backR },
+      );
+    } else {
+      resetSkyLorentz(defaultCamQuat(), { x: Math.tanh(0.35), y: 0, z: 0 });
+    }
     drawOverlay();
     updateHud();
     return;
