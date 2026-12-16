@@ -1,0 +1,29 @@
+[Unit]
+Description=Aesahaettr phoenixd Lightning Daemon (L402 Backend over Tor SOCKS5)
+After=network-online.target tor.service
+Wants=network-online.target tor.service
+
+[Service]
+Type=simple
+User=aesa-phoenixd
+Group=aesa-phoenixd
+Environment=HOME=/var/lib/aesa-phoenixd
+WorkingDirectory=/var/lib/aesa-phoenixd
+# Note: `torsocks` wraps outbound IPv4 TCP connections to ACINQ LSP & Electrum through
+# local Tor SOCKS5 (127.0.0.1:9050) — required on IPv6-only VPS hosts (like Kyun)!
+# If your VPS has native IPv4 and you don't want Tor, remove `/usr/bin/torsocks`.
+ExecStart=/usr/bin/torsocks /usr/local/bin/phoenixd --agree-to-terms-of-service --http-bind-ip 127.0.0.1 --http-bind-port 9740
+Restart=always
+RestartSec=10
+LimitNOFILE=4096
+
+# Hardening — isolated from `aesa-bwr` so BWR only ever sees `http-password-limited-access`
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/aesa-phoenixd
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
