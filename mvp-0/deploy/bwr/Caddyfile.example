@@ -1,0 +1,22 @@
+# Caddyfile — Automatic HTTPS reverse proxy for Blind Witness Relay
+# Replace `relay.example.org` with your domain (or skip Caddy entirely if serving ONLY via Tor .onion!)
+
+relay.example.org {
+    encode zstd gzip
+
+    # Allow CAR v1 deltas up to 32 MiB (matches BlindWitnessRelay maxBodyBytes)
+    request_body {
+        max_size 34MB
+    }
+
+    reverse_proxy 127.0.0.1:4202 {
+        header_up X-Real-IP {remote_host}
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+        -Server
+    }
+}

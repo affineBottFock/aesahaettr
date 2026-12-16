@@ -1,0 +1,32 @@
+[Unit]
+Description=Monero View-Only Wallet RPC for Aesa Blind Witness Relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aesa-bwr
+Group=aesa-bwr
+EnvironmentFile=/etc/aesa-bwr/bwr.env
+ExecStart=/bin/sh -c 'exec /usr/bin/monero-wallet-rpc ${AESA_MONERO_NET_FLAG} \
+  --daemon-address "${AESA_MONERO_DAEMON}" \
+  --wallet-file "${AESA_MONERO_WALLET_FILE}" \
+  --password-file "${AESA_MONERO_WALLET_PASS_FILE}" \
+  --rpc-bind-ip 127.0.0.1 \
+  --rpc-bind-port "${AESA_MONERO_RPC_PORT}" \
+  --rpc-login "${AESA_MONERO_RPC_USER}:${AESA_MONERO_RPC_PASS}" \
+  --non-interactive \
+  --log-level 1'
+Restart=always
+RestartSec=5
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/aesa-bwr/wallet /var/log/aesa-bwr
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

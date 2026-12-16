@@ -22,7 +22,16 @@
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { AesaNodeApi, sendCompressedJson, type DagBundleV1 } from "../api/service.ts";
@@ -38,6 +47,9 @@ import {
 import { isEncryptedPayload, type SignatureAlgorithm } from "../userland/index.ts";
 import {
   DEFAULT_RELAY_TIERS,
+  Xmr402PaymentRail,
+  issueRelayBearerPass,
+  verifyRelayBearerPass,
   type PaymentChallenge,
   type PaymentRail,
   type PaymentRailKind,
@@ -45,6 +57,31 @@ import {
   type RelayTierSpec,
   type VerifiedPaymentGrant,
 } from "./payment.ts";
+import { renderRelayLandingHtml, type RelayLandingModel } from "./landing.ts";
+
+/**
+ * Load or generate a persistent 32-byte relay HMAC root secret stored at `<rootDir>/relay-secret.key`
+ * (mode `0600`) so server restarts preserve all active 30-day L402 / XMR402 challenges & Bearer passes!
+ */
+export function loadOrCreateRelayRootSecret(rootDir: string): Uint8Array {
+  const dir = resolve(rootDir);
+  mkdirSync(dir, { recursive: true });
+  const keyPath = join(dir, "relay-secret.key");
+  if (existsSync(keyPath)) {
+    const hex = readFileSync(keyPath, "utf8").trim();
+    if (/^[0-9a-fA-F]{64}$/.test(hex)) {
+      return new Uint8Array(Buffer.from(hex, "hex"));
+    }
+  }
+  const secret = randomBytes(32);
+  writeFileSync(keyPath, `${secret.toString("hex")}\n`, { encoding: "utf8", mode: 0o600 });
+  try {
+    chmodSync(keyPath, 0o600);
+  } catch {
+    // non-POSIX filesystem
+  }
+  return new Uint8Array(secret);
+}
 
 const VAULT_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 
@@ -64,6 +101,11 @@ export type BlindRelayOptions = {
   readonly rootDir: string;
   /** Enabled payment rails (e.g. L402 Lightning and/or XMR402 Monero). */
   readonly rails: readonly PaymentRail[];
+  /**
+   * Persistent HMAC secret used to sign & verify `Bearer bwr1.<...>` passes minted by `/relay/claim`.
+   * Defaults to `loadOrCreateRelayRootSecret(rootDir)` (`<rootDir>/relay-secret.key`).
+   */
+  readonly rootSecret?: Uint8Array;
   /** Optional pricing tiers override. */
   readonly tiers?: Readonly<Record<RelayTierId, RelayTierSpec>>;
   /** Require all pushed non-empty leaves/media to carry `AENC` ciphertext (default: true). */
@@ -83,6 +125,8 @@ export type BlindRelayOptions = {
 type PersistedRelayState = {
   readonly version: 1;
   readonly vaults: Record<string, VaultQuotaRecord>;
+  /** Anti-replay map: `paymentProofId` (e.g. Monero txid or L402 paymentHash) -> `grantId` that first redeemed it. */
+  readonly redeemedProofs?: Record<string, string>;
 };
 
 function directoryByteSize(dir: string): number {
@@ -181,6 +225,7 @@ export class BlindWitnessRelay {
   readonly #rootDir: string;
   readonly #vaultsDir: string;
   readonly #statePath: string;
+  readonly #rootSecret: Uint8Array;
   readonly #rails = new Map<PaymentRailKind, PaymentRail>();
   readonly #tiers: Readonly<Record<RelayTierId, RelayTierSpec>>;
   readonly #requireEncrypted: boolean;
@@ -191,6 +236,7 @@ export class BlindWitnessRelay {
   readonly #maxBodyBytes: number;
   readonly #apis = new Map<string, AesaNodeApi>();
   #vaultRecords: Record<string, VaultQuotaRecord> = {};
+  #redeemedProofs: Record<string, string> = {};
 
   constructor(opts: BlindRelayOptions) {
     if (opts.rails.length === 0) {
@@ -200,6 +246,7 @@ export class BlindWitnessRelay {
     this.#vaultsDir = join(this.#rootDir, "vaults");
     this.#statePath = join(this.#rootDir, "relay-state.json");
     mkdirSync(this.#vaultsDir, { recursive: true });
+    this.#rootSecret = opts.rootSecret ?? loadOrCreateRelayRootSecret(this.#rootDir);
 
     for (const r of opts.rails) this.#rails.set(r.kind, r);
     this.#tiers = opts.tiers ?? DEFAULT_RELAY_TIERS;
@@ -219,9 +266,11 @@ export class BlindWitnessRelay {
       const parsed = JSON.parse(readFileSync(this.#statePath, "utf8")) as PersistedRelayState;
       if (parsed && parsed.version === 1 && parsed.vaults) {
         this.#vaultRecords = { ...parsed.vaults };
+        this.#redeemedProofs = parsed.redeemedProofs ? { ...parsed.redeemedProofs } : {};
       }
     } catch {
       this.#vaultRecords = {};
+      this.#redeemedProofs = {};
     }
   }
 
@@ -230,16 +279,10 @@ export class BlindWitnessRelay {
     const payload: PersistedRelayState = {
       version: 1,
       vaults: this.#vaultRecords,
+      redeemedProofs: this.#redeemedProofs,
     };
     writeFileSync(tmp, JSON.stringify(payload, null, 2), "utf8");
-    // Atomic rename on POSIX
-    writeFileSync(this.#statePath, readFileSync(tmp));
-    try {
-      // Clean tmp best-effort
-      statSync(tmp);
-    } catch {
-      // ignore
-    }
+    renameSync(tmp, this.#statePath);
   }
 
   #getVaultDir(vaultId: string): string {
@@ -277,10 +320,21 @@ export class BlindWitnessRelay {
     };
   }
 
-  #applyPaymentGrant(grant: VerifiedPaymentGrant): VaultQuotaRecord {
+  #applyPaymentGrant(
+    grant: VerifiedPaymentGrant,
+  ): { readonly ok: true; readonly quota: VaultQuotaRecord } | { readonly ok: false; readonly reason: string } {
+    // Anti-replay check: a single payment proof (txid / paymentHash) may only redeem ONE grantId!
+    const existingGrantForProof = this.#redeemedProofs[grant.paymentProofId];
+    if (existingGrantForProof && existingGrantForProof !== grant.grantId) {
+      return {
+        ok: false,
+        reason: `Payment proof "${grant.paymentProofId}" was already redeemed for another challenge (${existingGrantForProof})`,
+      };
+    }
+
     const prev = this.getQuotaRecord(grant.vaultId);
     const alreadyApplied = prev.grantIds.includes(grant.grantId);
-    if (alreadyApplied) return prev;
+    if (alreadyApplied) return { ok: true, quota: prev };
 
     const now = Date.now();
     const activeBaseQuota = prev.expiresAtMs > now ? prev.quotaBytes : 0;
@@ -295,8 +349,9 @@ export class BlindWitnessRelay {
       equivocationsDetected: prev.equivocationsDetected,
     };
     this.#vaultRecords[grant.vaultId] = next;
+    this.#redeemedProofs[grant.paymentProofId] = grant.grantId;
     this.#saveState();
-    return next;
+    return { ok: true, quota: next };
   }
 
   async createChallenge(params: {
@@ -338,6 +393,41 @@ export class BlindWitnessRelay {
       return { ok: true, mode: "admin", quota: adminQuota };
     }
 
+    // Fast-path stateless Bearer pass minted by POST /relay/claim (`Bearer bwr1.<payload>.<sig>`)
+    if (trimmed.startsWith("Bearer bwr1.")) {
+      const passToken = trimmed.slice(7).trim();
+      const verifiedPass = verifyRelayBearerPass(this.#rootSecret, passToken);
+      if (!verifiedPass) {
+        return { ok: false, reason: "Invalid or expired Blind Witness Relay Bearer pass" };
+      }
+      if (verifiedPass.vaultId !== vaultId) {
+        return {
+          ok: false,
+          reason: `Pass is bound to vault "${verifiedPass.vaultId}", not "${vaultId}"`,
+        };
+      }
+      const tier = this.#tiers[verifiedPass.tierId] ?? {
+        id: verifiedPass.tierId,
+        label: verifiedPass.tierId,
+        quotaBytes: verifiedPass.quotaBytes,
+        ttlSeconds: Math.max(60, Math.floor((verifiedPass.expMs - Date.now()) / 1000)),
+        priceSats: 0,
+        pricePiconero: "0",
+      };
+      const applied = this.#applyPaymentGrant({
+        ok: true,
+        rail: verifiedPass.rail,
+        grantId: verifiedPass.grantId,
+        vaultId: verifiedPass.vaultId,
+        tier,
+        quotaBytes: verifiedPass.quotaBytes,
+        expiresAtMs: verifiedPass.expMs,
+        paymentProofId: verifiedPass.proofId,
+      });
+      if (!applied.ok) return applied;
+      return { ok: true, mode: verifiedPass.rail, quota: applied.quota };
+    }
+
     const lower = trimmed.toLowerCase();
     const railKind: PaymentRailKind | null =
       lower.startsWith("l402 ") || lower.startsWith("lsat ")
@@ -347,7 +437,7 @@ export class BlindWitnessRelay {
           : null;
 
     if (!railKind) {
-      return { ok: false, reason: "Unsupported Authorization scheme (use L402 or XMR402)" };
+      return { ok: false, reason: "Unsupported Authorization scheme (use Bearer bwr1..., L402, or XMR402)" };
     }
     const rail = this.#rails.get(railKind);
     if (!rail) {
@@ -363,8 +453,9 @@ export class BlindWitnessRelay {
         reason: `Pass is bound to vault "${verified.vaultId}", not "${vaultId}"`,
       };
     }
-    const quota = this.#applyPaymentGrant(verified);
-    return { ok: true, mode: railKind, quota };
+    const applied = this.#applyPaymentGrant(verified);
+    if (!applied.ok) return applied;
+    return { ok: true, mode: railKind, quota: applied.quota };
   }
 
   /** Build the standard HTTP 402 Payment Required response with active challenges for all enabled rails. */
@@ -400,7 +491,7 @@ export class BlindWitnessRelay {
     );
   }
 
-  info(): Record<string, unknown> {
+  info(): RelayLandingModel {
     return {
       service: "aesahaettr-blind-witness-relay",
       version: "v1",
@@ -439,8 +530,25 @@ export class BlindWitnessRelay {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
         const pathname = url.pathname;
 
-        // Public relay info & pricing
-        if (req.method === "GET" && (pathname === "/" || pathname === "/relay/info")) {
+        // Public relay info & pricing (HTML checkout page for browsers on GET /, pure JSON for API/CLI)
+        if (req.method === "GET" && pathname === "/") {
+          const accept = String(req.headers.accept ?? "");
+          if (accept.includes("text/html") && !accept.includes("application/json")) {
+            const html = renderRelayLandingHtml(this.info());
+            res.writeHead(200, {
+              "content-type": "text/html; charset=utf-8",
+              "cache-control": "no-store",
+              "x-content-type-options": "nosniff",
+              ...corsHeaders,
+            });
+            res.end(html);
+            return;
+          }
+          sendJson(res, 200, this.info(), corsHeaders);
+          return;
+        }
+
+        if (req.method === "GET" && pathname === "/relay/info") {
           sendJson(res, 200, this.info(), corsHeaders);
           return;
         }
@@ -467,6 +575,80 @@ export class BlindWitnessRelay {
             "www-authenticate": challenge.wwwAuthenticate,
             ...corsHeaders,
           });
+          return;
+        }
+
+        // Zero-friction XMR402 subaddress claim endpoint:
+        // Poll with `{ token }` after sending XMR to the challenge's subaddress -> returns `Bearer bwr1.<...>` pass!
+        if (req.method === "POST" && pathname === "/relay/claim") {
+          const raw = await readRawBody(req, 64 * 1024);
+          const body = raw.length
+            ? (JSON.parse(new TextDecoder().decode(raw)) as Record<string, unknown>)
+            : {};
+          const token = typeof body["token"] === "string" ? body["token"].trim() : "";
+          if (!token) {
+            sendJson(res, 400, { error: "Missing required `token` field (challenge macaroon)" }, corsHeaders);
+            return;
+          }
+          const xmrRail = this.#rails.get("xmr402");
+          if (!(xmrRail instanceof Xmr402PaymentRail) || !xmrRail.supportsSubaddressClaim) {
+            sendJson(
+              res,
+              501,
+              { error: "XMR402 subaddress polling claims are not enabled on this relay" },
+              corsHeaders,
+            );
+            return;
+          }
+          const claim = await xmrRail.claimByChallengeToken(token);
+          if (!claim.ok) {
+            sendJson(res, 400, { paid: false, error: claim.reason }, corsHeaders);
+            return;
+          }
+          if (!claim.paid) {
+            sendJson(
+              res,
+              202,
+              {
+                paid: false,
+                vaultId: claim.vaultId,
+                subaddress: claim.subaddress,
+                requiredPiconero: claim.requiredPiconero,
+                receivedPiconero: claim.receivedPiconero,
+                poolPiconero: claim.poolPiconero,
+                confirmations: claim.confirmations,
+                minConfirmations: claim.minConfirmations,
+                reason: claim.reason,
+              },
+              corsHeaders,
+            );
+            return;
+          }
+          const applied = this.#applyPaymentGrant(claim.grant);
+          if (!applied.ok) {
+            sendJson(res, 409, { paid: false, error: applied.reason }, corsHeaders);
+            return;
+          }
+          const bearerToken = issueRelayBearerPass(this.#rootSecret, claim.grant);
+          sendJson(
+            res,
+            200,
+            {
+              paid: true,
+              rail: "xmr402",
+              vaultId: claim.grant.vaultId,
+              grantId: claim.grant.grantId,
+              txid: claim.grant.paymentProofId,
+              confirmations: claim.confirmations,
+              minConfirmations: claim.minConfirmations,
+              receivedPiconero: claim.receivedPiconero,
+              quotaBytes: applied.quota.quotaBytes,
+              expiresAt: new Date(applied.quota.expiresAtMs).toISOString(),
+              token: bearerToken,
+              authorization: `Bearer ${bearerToken}`,
+            },
+            corsHeaders,
+          );
           return;
         }
 

@@ -1,0 +1,32 @@
+[Unit]
+Description=Aesahaettr Blind Witness Relay (HTTP 402 XMR402 Vault Sync)
+After=network-online.target aesa-monero-wallet-rpc.service
+Wants=aesa-monero-wallet-rpc.service
+
+[Service]
+Type=simple
+User=aesa-bwr
+Group=aesa-bwr
+WorkingDirectory=/opt/aesa-bwr/app
+EnvironmentFile=/etc/aesa-bwr/bwr.env
+ExecStart=/bin/sh -c 'exec /usr/bin/node --experimental-strip-types cli/aesa.ts relay \
+  --host "${AESA_BWR_HOST}" \
+  --port "${AESA_BWR_PORT}" \
+  --root "${AESA_BWR_ROOT}" \
+  --monero-rpc "${AESA_MONERO_RPC_URL}" \
+  --monero-account "${AESA_MONERO_ACCOUNT}" \
+  --monero-min-conf "${AESA_MONERO_MIN_CONF}" \
+  --cors "${AESA_BWR_CORS}"'
+Restart=always
+RestartSec=5
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/aesa-bwr
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

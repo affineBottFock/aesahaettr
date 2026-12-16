@@ -1,0 +1,8 @@
+# Tor Hidden Service snippet — Zero-Domain, Zero-KYC `.onion` Blind Witness Relay
+# Append to `/etc/tor/torrc` and `systemctl restart tor`
+# Then read your live `.onion` hostname from:
+#   sudo cat /var/lib/tor/aesa-bwr/hostname
+
+HiddenServiceDir /var/lib/tor/aesa-bwr/
+HiddenServiceVersion 3
+HiddenServicePort 80 127.0.0.1:4202

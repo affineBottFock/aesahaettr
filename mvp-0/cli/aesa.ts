@@ -30,6 +30,10 @@ import {
   BlindVaultSyncClient,
   BlindWitnessRelay,
   createLocalPaymentRails,
+  createMoneroXmr402Rail,
+  loadOrCreateRelayRootSecret,
+  type PaymentRail,
+  type RelayTierId,
 } from "../relay/index.ts";
 import {
   type SignatureAlgorithm,
@@ -97,8 +101,9 @@ function usage(): string {
     "  aesa announce <http://broker-host:port> [--endpoint URL] [--modulus Q --residue r] [--ttl 3600] [--token SECRET] [--store .aesa-store]",
     "  aesa discover <http://broker-host:port> [--top 5] [--min-sim 0.3] [--modulus Q --residue r] [--auto-sync] [--token SECRET] [--store .aesa-store]",
     "  aesa serve [--port 4180] [--host 127.0.0.1] [--token SECRET] [--cors '*'] [--store .aesa-store] [--alg ed25519|ml-dsa-65]",
-    "  aesa relay [--port 4202] [--host 127.0.0.1] [--root .aesa-relay] [--admin-token SECRET] [--public-reads] [--allow-plaintext] [--cors '*']",
-    "  aesa watch <folderDir> --relay <url> --vault <id> --auth <L402|XMR402|Bearer header> (--key-file path | --key B64|HEX | --passphrase P) [--interval 5000] [--once]",
+    "  aesa relay [--port 4202] [--host 127.0.0.1] [--root .aesa-relay] [--monero-rpc URL] [--monero-user U --monero-pass P] [--monero-account 0] [--monero-min-conf 1] [--mock-rails] [--admin-token SECRET] [--public-reads] [--allow-plaintext] [--cors '*']",
+    "  aesa buy-pass --relay <url> --vault <id> [--tier pass-100mb] [--poll] [--interval 5000] [--timeout 1800] [--out .aesa-pass]",
+    "  aesa watch <folderDir> --relay <url> --vault <id> (--auth <header> | --auth-file <path>) (--key-file path | --key B64|HEX | --passphrase P) [--interval 5000] [--once]",
     "  aesa status [--store .aesa-store]",
   ].join("\n");
 }
@@ -629,10 +634,67 @@ async function main(): Promise<void> {
         : process.env["AESA_RELAY_ADMIN_TOKEN"];
     const corsOrigin =
       typeof flags["cors"] === "string" ? flags["cors"] : process.env["AESA_CORS_ORIGIN"];
-    const { l402, xmr402 } = createLocalPaymentRails();
+    const moneroRpcUrl =
+      typeof flags["monero-rpc"] === "string"
+        ? flags["monero-rpc"]
+        : process.env["AESA_MONERO_RPC_URL"];
+    const moneroUser =
+      typeof flags["monero-user"] === "string"
+        ? flags["monero-user"]
+        : process.env["AESA_MONERO_RPC_USER"];
+    const moneroPass =
+      typeof flags["monero-pass"] === "string"
+        ? flags["monero-pass"]
+        : process.env["AESA_MONERO_RPC_PASS"];
+    const moneroAccount = Number(
+      typeof flags["monero-account"] === "string"
+        ? flags["monero-account"]
+        : process.env["AESA_MONERO_ACCOUNT"] ?? 0,
+    );
+    const moneroMinConf = Number(
+      typeof flags["monero-min-conf"] === "string"
+        ? flags["monero-min-conf"]
+        : process.env["AESA_MONERO_MIN_CONF"] ?? 1,
+    );
+
+    const rootSecret = loadOrCreateRelayRootSecret(rootDir);
+    const rails: PaymentRail[] = [];
+    const railLabels: string[] = [];
+
+    if (moneroRpcUrl) {
+      const live = createMoneroXmr402Rail({
+        rootSecret,
+        rpc: {
+          url: moneroRpcUrl,
+          ...(moneroUser !== undefined ? { username: moneroUser } : {}),
+          ...(moneroPass !== undefined ? { password: moneroPass } : {}),
+        },
+        accountIndex: moneroAccount,
+        minConfirmations: moneroMinConf,
+      });
+      // Sanity-ping view-only monero-wallet-rpc on boot so misconfigurations fail loud and early
+      const ver = await live.rpc.getVersion();
+      const height = await live.rpc.getHeight();
+      rails.push(live.rail);
+      railLabels.push(`xmr402(live rpc v${ver.version}, height=${height}, minConf=${live.minConfirmations})`);
+    }
+
+    if (rails.length === 0 || Boolean(flags["mock-rails"])) {
+      const mock = createLocalPaymentRails(rootSecret);
+      if (!rails.some((r) => r.kind === "l402")) {
+        rails.push(mock.l402);
+        railLabels.push("l402(mock)");
+      }
+      if (!rails.some((r) => r.kind === "xmr402")) {
+        rails.push(mock.xmr402);
+        railLabels.push("xmr402(mock)");
+      }
+    }
+
     const relay = new BlindWitnessRelay({
       rootDir,
-      rails: [l402, xmr402],
+      rootSecret,
+      rails,
       requireEncryptedPayloads: !Boolean(flags["allow-plaintext"]),
       publicReads: Boolean(flags["public-reads"]),
       algorithm: alg,
@@ -642,21 +704,126 @@ async function main(): Promise<void> {
     const server = relay.createServer();
     server.listen(port, host, () => {
       console.log(
-        `Æsahættr Blind Witness Relay listening at http://${host}:${port} (root=${rootDir}, blind=${!Boolean(flags["allow-plaintext"])}, rails=l402,xmr402)`,
+        `Æsahættr Blind Witness Relay listening at http://${host}:${port} (root=${rootDir}, blind=${!Boolean(flags["allow-plaintext"])}, rails=${railLabels.join(",")})`,
       );
     });
     return;
+  }
+
+  if (cmd === "buy-pass") {
+    const relayUrl =
+      (typeof flags["relay"] === "string" ? flags["relay"] : process.env["AESA_RELAY_URL"])?.replace(/\/+$/, "");
+    const vaultId = typeof flags["vault"] === "string" ? flags["vault"] : process.env["AESA_VAULT_ID"];
+    const tierId = (typeof flags["tier"] === "string" ? flags["tier"] : "pass-100mb") as RelayTierId;
+    const poll = Boolean(flags["poll"]);
+    const outPath = typeof flags["out"] === "string" ? resolve(flags["out"]) : null;
+    const intervalMs = Math.max(
+      1000,
+      Number(typeof flags["interval"] === "string" ? flags["interval"] : 5000),
+    );
+    const timeoutSec = Math.max(
+      10,
+      Number(typeof flags["timeout"] === "string" ? flags["timeout"] : 1800),
+    );
+
+    if (!relayUrl || !vaultId) {
+      throw new Error(
+        "Usage: aesa buy-pass --relay <url> --vault <id> [--tier pass-10mb|pass-100mb|pass-1gb] [--poll] [--out .aesa-pass]",
+      );
+    }
+
+    const chalRes = await fetch(`${relayUrl}/relay/challenge`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ vaultId, rail: "xmr402", tierId }),
+    });
+    if (!chalRes.ok) {
+      throw new Error(`Challenge request failed (HTTP ${chalRes.status}): ${await chalRes.text()}`);
+    }
+    const chal = (await chalRes.json()) as {
+      challengeId: string;
+      macaroon: string;
+      subaddress: string;
+      amountPiconero: string;
+      amountXmr?: string;
+      moneroUri?: string;
+      expiresAt: string;
+    };
+
+    console.error(`\n[xmr402] Blind Witness Relay Pass Challenge`);
+    console.error(`  Vault ID    : ${vaultId}`);
+    console.error(`  Tier        : ${tierId}`);
+    console.error(`  Amount      : ${chal.amountXmr ?? chal.amountPiconero} XMR (${chal.amountPiconero} piconero)`);
+    console.error(`  Subaddress  : ${chal.subaddress}`);
+    if (chal.moneroUri) console.error(`  Monero URI  : ${chal.moneroUri}`);
+    console.error(`  Expires At  : ${chal.expiresAt}\n`);
+
+    if (!poll) {
+      console.log(JSON.stringify(chal, null, 2));
+      return;
+    }
+
+    console.error(`[xmr402] Waiting for Monero payment (polling every ${(intervalMs / 1000).toFixed(1)}s)...`);
+    const deadline = Date.now() + timeoutSec * 1000;
+    while (Date.now() < deadline) {
+      const claimRes = await fetch(`${relayUrl}/relay/claim`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: chal.macaroon }),
+      });
+      const claimJson = (await claimRes.json()) as {
+        paid?: boolean;
+        authorization?: string;
+        token?: string;
+        txid?: string;
+        confirmations?: number;
+        minConfirmations?: number;
+        receivedPiconero?: string;
+        reason?: string;
+        error?: string;
+      };
+      if (claimRes.status === 200 && claimJson.paid && claimJson.authorization) {
+        if (outPath) {
+          mkdirSync(dirname(outPath), { recursive: true });
+          writeFileSync(outPath, `${claimJson.authorization}\n`, { encoding: "utf8", mode: 0o600 });
+          try {
+            chmodSync(outPath, 0o600);
+          } catch {
+            // non-POSIX
+          }
+          console.error(`[xmr402] Payment confirmed! Saved Bearer pass (0600) -> ${outPath}`);
+        } else {
+          console.error(`[xmr402] Payment confirmed!`);
+        }
+        console.log(JSON.stringify(claimJson, null, 2));
+        return;
+      }
+      if (claimRes.status !== 202) {
+        throw new Error(`Claim failed (HTTP ${claimRes.status}): ${claimJson.error ?? claimJson.reason ?? "unknown"}`);
+      }
+      console.error(
+        `[xmr402] Pending: ${claimJson.reason ?? "waiting"} (received=${claimJson.receivedPiconero ?? "0"}, conf=${claimJson.confirmations ?? 0}/${claimJson.minConfirmations ?? 1})`,
+      );
+      await new Promise((r) => setTimeout(r, intervalMs));
+    }
+    throw new Error(`Timed out after ${timeoutSec}s waiting for Monero payment confirmation`);
   }
 
   if (cmd === "watch") {
     const folderDir = positional[1];
     const relayUrl = typeof flags["relay"] === "string" ? flags["relay"] : process.env["AESA_RELAY_URL"];
     const vaultId = typeof flags["vault"] === "string" ? flags["vault"] : process.env["AESA_VAULT_ID"];
-    const authHeader = typeof flags["auth"] === "string" ? flags["auth"] : process.env["AESA_RELAY_AUTH"];
+    const authFile = typeof flags["auth-file"] === "string" ? flags["auth-file"] : process.env["AESA_RELAY_AUTH_FILE"];
+    const authHeader =
+      typeof flags["auth"] === "string"
+        ? flags["auth"]
+        : authFile
+          ? readFileSync(resolve(authFile), "utf8").trim()
+          : process.env["AESA_RELAY_AUTH"];
 
     if (!folderDir || !relayUrl || !vaultId || !authHeader || (!vaultKey && !passphrase)) {
       throw new Error(
-        "Usage: aesa watch <folderDir> --relay <url> --vault <id> --auth <header> (--key-file path | --key B64|HEX | --passphrase P) [--interval 5000] [--once]",
+        "Usage: aesa watch <folderDir> --relay <url> --vault <id> (--auth <header> | --auth-file <path>) (--key-file path | --key B64|HEX | --passphrase P) [--interval 5000] [--once]",
       );
     }
     const keyMaterial = vaultKey ? { key: decodeVaultKey(vaultKey) } : { passphrase: passphrase! };
