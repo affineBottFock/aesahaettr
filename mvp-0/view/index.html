@@ -240,7 +240,7 @@
           <label><input type="checkbox" id="chkGroove" checked /> Φ v2 Groove wedge</label>
           <label><input type="checkbox" id="chkWakes" /> Default landmarks (P2/P3/P4)</label>
           <label><input type="checkbox" id="chkRays" checked /> Selected mint rays</label>
-          <label><input type="checkbox" id="chkWorldline" /> Lens ⟨Q,r| worldline (W)</label>
+          <label><input type="checkbox" id="chkWorldline" checked /> Worldlines &amp; Legal Edges (W)</label>
           <label><input type="checkbox" id="chkLabels" checked /> Place labels</label>
           <label><input type="checkbox" id="chkDeclutterLabels" checked /> Declutter dense labels</label>
           <label><input type="checkbox" id="chkHopfFibers" checked /> Hopf S¹ phase circles</label>
@@ -403,6 +403,7 @@
     <canvas id="overlayCanvas"></canvas>
 
     <div class="hud-top">
+      <button class="btn small" id="hudCivicBtn" title="Open UK Civic Legislation Atlas & Full-Text Search (Ctrl/Cmd+K)">⚖ Law Atlas</button>
       <button class="btn small" id="hudMinimalBtn" title="Toggle Minimalist / Prod UI (M)">✦ Minimal</button>
       <button class="btn small" id="hudDocBtn" title="Recompose active base's |p, a⟩ molecules in ascending prime order (D)">📄 Read Base</button>
       <button class="btn small" id="hudBlackSkyBtn" title="Toggle Black Sky — hide all backdrop graphics (B)">◼ Black Sky</button>
@@ -410,6 +411,112 @@
       <button class="btn small" id="hudLockBtn">🔓 Auto</button>
       <button class="btn small" id="hudCenterMintBtn">◎ Mint</button>
       <button class="btn small" id="hudResetBtn">⌂ Root</button>
+    </div>
+
+    <!-- Civic Legislation Atlas Command Palette (Ctrl/Cmd+K) -->
+    <div class="civic-palette-overlay" id="civicPaletteOverlay" aria-hidden="true">
+      <div class="civic-palette-sheet">
+        <div class="civic-palette-head">
+          <input
+            type="text"
+            id="civicPaletteInput"
+            class="civic-palette-input"
+            placeholder="Search UK Statutes (e.g. online safety, year:2020..2026, ukpga/1998/42)…"
+            autocomplete="off"
+          />
+          <div class="civic-mode-tabs">
+            <button type="button" class="btn small active" id="civicModeActsBtn">Acts (L0)</button>
+            <button type="button" class="btn small" id="civicModeFulltextBtn">Full-Text BM25 (L1)</button>
+          </div>
+          <div class="civic-year-wrap" id="civicPaletteYearWrap" style="display:none;">
+            <input type="text" id="civicPaletteYear" class="civic-year-input mono" placeholder="Year (opt)" maxlength="4" />
+          </div>
+          <button type="button" class="btn small" id="civicPaletteCloseBtn" title="Close (Esc)">✕</button>
+        </div>
+        <div class="civic-palette-meta" id="civicPaletteMeta">Press ↑/↓ to select · Enter to open verified statute · Esc to close</div>
+        <div class="civic-palette-results" id="civicPaletteResults"></div>
+      </div>
+    </div>
+
+    <!-- Modular Translucent Floating HUD Lenses for Civic Statute Reading (`#camSphere` stays live & interactive behind them!) -->
+    <div class="civic-reader-overlay" id="civicReaderOverlay" aria-hidden="true">
+      <div class="civic-hud-topbar">
+        <div class="civic-reader-title-wrap">
+          <button type="button" class="btn small" id="civicBackBtn" style="display:none;">← Back</button>
+          <div>
+            <div class="civic-act-title" id="civicActTitle">UK Legislation Reader</div>
+            <div class="civic-act-meta" id="civicActMeta">—</div>
+          </div>
+        </div>
+        <div class="civic-hud-toggles" title="Toggle independent translucent HUD boxes (drag/scroll #camSphere freely in the gaps!)">
+          <button type="button" class="btn small active" id="civicToggleNavBtn">Nav</button>
+          <button type="button" class="btn small active" id="civicToggleDocBtn">Doc</button>
+          <button type="button" class="btn small active" id="civicToggleCryptoBtn">Crypto</button>
+          <button type="button" class="btn small active" id="civicToggleEdgesBtn">Edges</button>
+          <button type="button" class="btn small active" id="civicSyncSkyBtn" title="Automatically fly #camSphere to the Act currently being read (on by default)">◎ Sync Sky</button>
+        </div>
+        <div class="civic-reader-actions">
+          <button type="button" class="btn small" id="civicReaderSearchBtn" title="Search Atlas (Ctrl/Cmd+K)">⌕ ⌘K</button>
+          <button type="button" class="btn small" id="civicPopoutBtn" title="Open clean statute document in an external browser tab so #camSphere stays 100% unobstructed">↗ Pop-Out</button>
+          <button type="button" class="btn small primary" id="civicPinSkyBtn" title="Fly to this Act's base in #camSphere and pin its verified Layer-0 mints">✦ Fly &amp; Pin</button>
+          <button type="button" class="btn small" id="civicReaderCloseBtn" title="Close HUD Lenses (Esc)">✕</button>
+        </div>
+      </div>
+
+      <div class="civic-hud-workspace">
+        <!-- Box 1: Nav / Outline Floating Lens -->
+        <nav class="civic-hud-box civic-outline-rail" id="civicBoxNav">
+          <div class="civic-box-head">
+            <span>Outline</span>
+            <button type="button" class="civic-box-min" data-hide-box="nav" title="Hide Outline">–</button>
+          </div>
+          <input type="text" id="civicOutlineFilter" class="civic-outline-filter" placeholder="Filter sections (§, title)…" />
+          <div class="civic-outline-list" id="civicOutlineList"></div>
+        </nav>
+
+        <!-- Box 2: Document Floating Lens -->
+        <section class="civic-hud-box civic-reader-body-wrap" id="civicBoxDoc">
+          <div class="civic-box-head">
+            <span>Statute Clauses</span>
+            <button type="button" class="civic-box-min" data-hide-box="doc" title="Hide Document">–</button>
+          </div>
+          <div class="civic-reader-body" id="civicReaderBody"></div>
+        </section>
+
+        <!-- Right column holding two independent boxes: Crypto + Edges -->
+        <div class="civic-hud-right-stack">
+          <!-- Box 3: Crypto / Provenance Floating Lens -->
+          <aside class="civic-hud-box civic-prov-card" id="civicBoxCrypto">
+            <div class="civic-box-head">
+              <span>Cryptographic Provenance</span>
+              <button type="button" class="civic-box-min" data-hide-box="crypto" title="Hide Provenance">–</button>
+            </div>
+            <div class="civic-prov-kv" id="civicProvKv"></div>
+          </aside>
+
+          <!-- Box 4: Graph / Statutory Worldlines Floating Lens -->
+          <aside class="civic-hud-box civic-prov-card civic-graph-card" id="civicBoxEdges">
+            <div class="civic-box-head">
+              <span>Worldlines &amp; Citations</span>
+              <button type="button" class="civic-box-min" data-hide-box="edges" title="Hide Edges">–</button>
+            </div>
+            <div class="civic-graph-scroll" id="civicGraphBox"></div>
+          </aside>
+        </div>
+      </div>
+    </div>
+
+    <!-- Subtle Hover-Anchored Contextual Search Pill next to hovered base/mint in `#camSphere` -->
+    <div class="sky-hover-search" id="skyHoverSearch" aria-hidden="true">
+      <span class="sky-hover-scope" id="skyHoverScope">uk</span>
+      <input
+        type="text"
+        id="skyHoverInput"
+        class="sky-hover-input"
+        placeholder="⌕ search here…"
+        autocomplete="off"
+      />
+      <div class="sky-hover-results" id="skyHoverResults"></div>
     </div>
 
     <!-- Base Document Reader Overlay (recomposed from ascending prime p molecules) -->

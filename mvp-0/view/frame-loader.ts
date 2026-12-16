@@ -45,6 +45,13 @@ import {
   NUMERICS_CACHE_VERSION,
 } from "./landing-cache.ts";
 
+export type PortalPreviewNode = {
+  readonly label: string;
+  readonly localCenter: Complex;
+  readonly kind: "portal" | "star";
+  readonly count?: number;
+};
+
 export type ViewerPortalEntry = {
   readonly key: string;
   readonly depth: number;
@@ -56,6 +63,8 @@ export type ViewerPortalEntry = {
   readonly populated: true;
   /** Exact container stack to enter when clicking or descending into this portal. */
   readonly childSpecs: readonly BasePairSpec[];
+  /** Optional 1-depth-ahead preview children rendered live inside the transparent portal aperture. */
+  readonly previewChildren?: readonly PortalPreviewNode[];
 };
 
 export type PopulatedContainerSummary = {
@@ -405,6 +414,44 @@ export function loadLazyFrame(
       localCenter,
     };
 
+    // Collect 1-depth-ahead preview nodes from workspace mintEntries so even non-Civic bases
+    // (like `aesahaettr` or user folders) show live inner stars/portals through their window!
+    const childDepth = childSpecs.length;
+    const previewMap = new Map<string, PortalPreviewNode>();
+    for (const me of mintEntries) {
+      if (previewMap.size >= 24) break;
+      if (!isPrefix(childSpecs, me.steps)) continue;
+      if (me.steps.length > childDepth) {
+        const gStep = me.steps[childDepth]!;
+        const gKey = `p:${gStep.B0}:${gStep.B1}#${gStep.label ?? ""}`;
+        const prev = previewMap.get(gKey);
+        if (prev) {
+          previewMap.set(gKey, { ...prev, count: (prev.count ?? 1) + 1 });
+        } else {
+          previewMap.set(gKey, {
+            label: gStep.label || `P${gStep.B0.length}`,
+            localCenter: resolveStepLocalCenter(gStep),
+            kind: "portal",
+            count: 1,
+          });
+        }
+      } else {
+        const sKey = `s:${me.cid}`;
+        if (!previewMap.has(sKey)) {
+          // Spread direct child stars deterministically inside the aperture using prime hash
+          const h = Number(BigInt(me.p) % 360n);
+          const ang = (h * Math.PI) / 180;
+          const rad = 0.35 + ((Number(BigInt(me.p) % 17n)) / 17) * 0.7;
+          previewMap.set(sKey, {
+            label: `p=${me.p}`,
+            localCenter: { re: -0.5 + Math.cos(ang) * rad, im: Math.sin(ang) * rad },
+            kind: "star",
+          });
+        }
+      }
+    }
+    const previewChildren = Array.from(previewMap.values());
+
     return {
       key: p.key,
       depth: p.depth,
@@ -419,6 +466,7 @@ export function loadLazyFrame(
       passingCount: passingMap.get(p.key) ?? p.descendantCount,
       populated: true,
       childSpecs,
+      ...(previewChildren.length > 0 ? { previewChildren } : {}),
     };
   });
 

@@ -94,6 +94,7 @@ const viewerAssets = [
   "wasm-client.js",
   "pointer-utils.js",
   "swarm-ui.js",
+  "civic-ui.js",
   "ui.js",
   "app.js",
 ];

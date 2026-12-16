@@ -303,4 +303,85 @@ export const backend = {
       body: JSON.stringify(body),
     });
   },
+
+  // ── Civic Legislation Atlas API ──────────────────────────────────────────
+  async civicStatus() {
+    if (isBrowserWorkerMode) return workerCall("civic-status");
+    return httpJson("/api/civic/status");
+  },
+
+  async civicLoadAtlas(manifestUrl) {
+    if (isBrowserWorkerMode) return workerCall("civic-load-atlas", { manifestUrl });
+    return httpJson("/api/civic/status");
+  },
+
+  async civicSearch(params = {}) {
+    if (isBrowserWorkerMode) return workerCall("civic-search", params);
+    const qs = new URLSearchParams();
+    if (params.q !== undefined) qs.set("q", String(params.q));
+    if (params.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params.xmlOnly) qs.set("xmlOnly", "1");
+    if (params.type) qs.set("type", String(params.type));
+    if (params.yearMin !== undefined) qs.set("yearMin", String(params.yearMin));
+    if (params.yearMax !== undefined) qs.set("yearMax", String(params.yearMax));
+    return httpJson(`/api/civic/search?${qs.toString()}`);
+  },
+
+  async civicFulltext(params = {}) {
+    if (isBrowserWorkerMode) return workerCall("civic-fulltext", params);
+    const qs = new URLSearchParams();
+    if (params.q !== undefined) qs.set("q", String(params.q));
+    if (params.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params.year !== undefined && params.year !== null && params.year !== "") {
+      qs.set("year", String(params.year));
+    }
+    if (Array.isArray(params.slices) && params.slices.length > 0) {
+      qs.set("slices", params.slices.join(","));
+    }
+    return httpJson(`/api/civic/fulltext?${qs.toString()}`);
+  },
+
+  async civicAct(id) {
+    if (isBrowserWorkerMode) return workerCall("civic-act", { id });
+    return httpJson(`/api/civic/act?id=${encodeURIComponent(id)}`);
+  },
+
+  async civicSection(params = {}) {
+    if (isBrowserWorkerMode) return workerCall("civic-section", params);
+    const qs = new URLSearchParams();
+    if (params.uri) qs.set("uri", params.uri);
+    if (params.cid) qs.set("cid", params.cid);
+    if (params.sliceId) qs.set("sliceId", params.sliceId);
+    return httpJson(`/api/civic/section?${qs.toString()}`);
+  },
+
+  async civicReceipt(uri) {
+    if (isBrowserWorkerMode) return workerCall("civic-receipt", { uri });
+    const res = await fetch(`/api/civic/receipt?uri=${encodeURIComponent(uri)}`);
+    if (!res.ok) {
+      let msg = `Receipt failed (${res.status})`;
+      try {
+        const j = await res.json();
+        if (j?.error) msg = j.error;
+      } catch { /* ignore */ }
+      throw new Error(msg);
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    return {
+      filename: `${uri.replace(/[^a-zA-Z0-9_-]+/g, "_")}.receipt.car`,
+      rootSnapshotCid: res.headers.get("x-aesa-root-cid") || "",
+      actMintCid: res.headers.get("x-aesa-mint-cid") || "",
+      sectionBlockCid: res.headers.get("x-aesa-section-cid") || "",
+      bytes,
+    };
+  },
+
+  async civicPinAct(idPath) {
+    if (isBrowserWorkerMode) return workerCall("civic-pin-act", { idPath });
+    return httpJson("/api/civic/pin-act", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ idPath }),
+    });
+  },
 };

@@ -153,7 +153,7 @@ async function runPaletteQuery() {
     if (backend.isWorker) {
       listEl.innerHTML = `<div class="civic-empty">No remote Civic Atlas loaded yet.<br/>Open with <code>?atlas=&lt;manifestUrl&gt;</code> (e.g. an IPFS gateway or static host serving <code>atlas-manifest.json</code> + sharded <code>.car</code> files), or run locally via <code>npm run view</code>.</div>`;
     } else {
-      listEl.innerHTML = `<div class="civic-empty">No UK Civic Atlas detected at <code>data/uk/atlas</code>.<br/>Run <code>npm run emit:uk -- --types ukpga --verify</code> in <code>mvp-1/</code>, then click Refresh.</div>`;
+      listEl.innerHTML = `<div class="civic-empty">No UK Civic Atlas detected at <code>data/uk/atlas</code>.<br/>Run <code>npm run emit:uk -- --types ukpga --verify</code> in <code>mvp-0/</code>, then click Refresh.</div>`;
     }
     return;
   }
@@ -898,12 +898,20 @@ async function handlePinCurrentActToSky() {
 
 export async function refreshCivicStatus() {
   try {
-    // Support `?atlas=<manifestUrl>` in static browser-worker mode
+    // Support `?atlas=<manifestOrCatalogUrl>` OR `window.__AESA_CONFIG__.defaultAtlasUrl`
+    // in static browser-worker mode so the `uk` Law Atlas portal appears by default on live sites!
     const params = new URLSearchParams(window.location.search);
+    const cfg = (typeof window !== "undefined" && window.__AESA_CONFIG__) || {};
     const atlasParam = params.get("atlas");
+    const targetAtlasUrl =
+      atlasParam === "off" || atlasParam === "none"
+        ? ""
+        : (atlasParam || cfg.defaultAtlasUrl || "");
     let st;
-    if (backend.isWorker && atlasParam) {
-      st = await backend.civicLoadAtlas(atlasParam);
+    if (backend.isWorker && targetAtlasUrl) {
+      const hudBtn = document.getElementById("hudCivicBtn");
+      if (hudBtn && !civicState.available) hudBtn.textContent = "⚖ Law Atlas (loading…)";
+      st = await backend.civicLoadAtlas(targetAtlasUrl);
     } else {
       st = await backend.civicStatus();
     }
@@ -919,13 +927,15 @@ export async function refreshCivicStatus() {
         hudBtn.textContent = "⚖ Law Atlas";
       }
     }
-    // In static worker mode with `?atlas=`, reload the active sky frame once the atlas is hydrated
+    // In static worker mode with an active atlas URL, reload the active sky frame once hydrated
     // so the `uk` portal and populated bases appear immediately without a manual refresh!
-    if (backend.isWorker && atlasParam && civicState.available) {
+    if (backend.isWorker && targetAtlasUrl && civicState.available) {
       await setContainerStack(state.baseSpecs || [], "force", { resetFlight: false, skipVisitEmit: true });
     }
   } catch {
     civicState.available = false;
+    const hudBtn = document.getElementById("hudCivicBtn");
+    if (hudBtn) hudBtn.textContent = "⚖ Law Atlas";
   }
 }
 

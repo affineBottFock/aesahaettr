@@ -242,6 +242,9 @@ export function draw3DOverlay() {
     }
 
     // 2. Mandelbrot silhouette point cloud on S² (sky) or shell r=0.72 (ball)
+    //    During boot/frame loading, animate iridescent hue & luminosity ripple waves across M-set dots!
+    const loadingWave = Boolean(state.bootLoading || state.transitionBusy);
+    const waveNow = loadingWave ? performance.now() * 0.0032 : 0;
     for (const st of state.skyStars) {
       const vec = isHopf
         ? hopfLiftR3({ x: st.sx, y: st.sy, z: st.sz }, 0)
@@ -251,12 +254,48 @@ export function draw3DOverlay() {
       const p = project3D(vec);
       if (!p) continue;
       if (!isSky && p.depth < -0.55) continue;
-      const alpha = isSky ? 0.44 : Math.max(0.08, Math.min(0.75, (p.depth + 0.7) * 0.55));
-      oCtx.fillStyle = st.inside
-        ? `rgba(28, 44, 76, ${alpha})`
-        : `rgba(56, 189, 248, ${alpha * 0.58})`;
-      oCtx.fillRect(p.sx - 1.15, p.sy - 1.15, 2.3, 2.3);
+      const baseAlpha = isSky ? 0.44 : Math.max(0.08, Math.min(0.75, (p.depth + 0.7) * 0.55));
+      if (loadingWave) {
+        const phase = (st.cr * 2.4 + st.ci * 1.9 + st.it * 0.14) - waveNow * 2.2;
+        const ripple = 0.5 + 0.5 * Math.sin(phase);
+        const crest = Math.pow(ripple, 2.2);
+        const hue = (196 + st.it * 4 + waveNow * 38 + ripple * 96) % 360;
+        const lum = st.inside ? 26 + crest * 28 : 48 + crest * 34;
+        const a = Math.min(0.95, baseAlpha * (0.45 + crest * 1.35));
+        const sz = 2.2 + crest * 1.5;
+        oCtx.fillStyle = `hsla(${hue.toFixed(0)}, 88%, ${lum.toFixed(0)}%, ${a.toFixed(3)})`;
+        oCtx.fillRect(p.sx - sz * 0.5, p.sy - sz * 0.5, sz, sz);
+      } else {
+        oCtx.fillStyle = st.inside
+          ? `rgba(28, 44, 76, ${baseAlpha})`
+          : `rgba(56, 189, 248, ${baseAlpha * 0.58})`;
+        oCtx.fillRect(p.sx - 1.15, p.sy - 1.15, 2.3, 2.3);
+      }
     }
+  }
+
+  // 2b. Ghosted Parent Sky Context (subtle outer-shell continuity so entering a portal never
+  //     snaps to a stark opaque void — parent sibling stars & portals linger softly in the periphery!)
+  if (isSky && !blackSky && Array.isArray(state.parentSkyContext) && state.parentSkyContext.length > 0 && state.baseSpecs.length > 0) {
+    oCtx.save();
+    for (const ghost of state.parentSkyContext) {
+      const gv = skyWorldToCamDir(L, complexToS2(ghost.re, ghost.im));
+      const gp = project3D(gv);
+      if (!gp) continue;
+      if (gp.sx < -20 || gp.sx > w + 20 || gp.sy < -20 || gp.sy > h + 20) continue;
+      oCtx.beginPath();
+      if (ghost.kind === "portal") {
+        oCtx.arc(gp.sx, gp.sy, 4.2, 0, Math.PI * 2);
+        oCtx.strokeStyle = "rgba(167, 139, 250, 0.16)";
+        oCtx.lineWidth = 1;
+        oCtx.stroke();
+      } else {
+        oCtx.arc(gp.sx, gp.sy, 1.8, 0, Math.PI * 2);
+        oCtx.fillStyle = "rgba(148, 163, 184, 0.22)";
+        oCtx.fill();
+      }
+    }
+    oCtx.restore();
   }
 
   // 3. Groove wedge rays
@@ -288,6 +327,15 @@ export function draw3DOverlay() {
 
   if (!isHopf) {
     const portals = getActiveChildPortals();
+    const cx0 = w * 0.5;
+    const cy0 = h * 0.5;
+    const forwardRho = Math.max(0, state.signedFlightRho ?? 0);
+
+    // Pre-project portals and identify the SINGLE best portal aligned with the crosshair
+    // so only the portal you are genuinely flying toward dilates its transparent window!
+    const projectedPortals = [];
+    let focusPortalKey = null;
+    let bestFocusDist = Infinity;
     for (const pt of portals) {
       if (blackSky && !pt.populated) continue;
       const vec = isSky
@@ -296,26 +344,155 @@ export function draw3DOverlay() {
       const p = project3D(vec);
       if (!p) continue;
       if (!isSky && p.depth < -0.35) continue;
+      const align = isSky ? Math.max(0, vec.z) : 0;
+      const distToCenter = Math.hypot(p.sx - cx0, p.sy - cy0);
+      projectedPortals.push({ pt, vec, p, align, distToCenter });
+      if (isSky && pt.populated && align > 0.90 && distToCenter < Math.min(w, h) * 0.28 && distToCenter < bestFocusDist) {
+        bestFocusDist = distToCenter;
+        focusPortalKey = pt.key;
+      }
+    }
 
-      const baseRadius = pt.populated ? 10 : 6.5;
-      const rPx = isSky
-        ? Math.max(6, Math.min(26, baseRadius * (1 + Math.min(1.8, state.flightRho * 0.25))))
-        : Math.max(5, Math.min(26, baseRadius / Math.max(0.32, p.dist)));
-      state.visiblePortals.push({ portal: pt, sx: p.sx, sy: p.sy, rPx: Math.max(14, rPx + 6) });
+    // Draw background portals first, focused dilating portal last (on top)
+    projectedPortals.sort((a, b) => (a.pt.key === focusPortalKey ? 1 : 0) - (b.pt.key === focusPortalKey ? 1 : 0));
+
+    for (const { pt, p, align, distToCenter } of projectedPortals) {
+      const isFocus = isSky && pt.key === focusPortalKey;
+      const centerProx = Math.max(0, 1 - distToCenter / (Math.min(w, h) * 0.30));
+      const baseRadius = pt.populated ? 11 : 6.5;
+      let rPx;
+      if (isSky) {
+        // Only dilate on FORWARD flight (`signedFlightRho > 0`), NEVER when pulling back!
+        const mildGrowth = baseRadius * (1 + Math.min(0.85, forwardRho * 0.22));
+        const approachBoost =
+          isFocus && forwardRho > 0.15
+            ? Math.pow(forwardRho, 1.55) * 44 * (0.45 + 0.55 * centerProx)
+            : 0;
+        rPx = Math.max(
+          7,
+          Math.min(Math.min(w, h) * 0.42, mildGrowth + approachBoost),
+        );
+      } else {
+        rPx = Math.max(5, Math.min(26, baseRadius / Math.max(0.32, p.dist)));
+      }
+      state.visiblePortals.push({
+        portal: pt,
+        sx: p.sx,
+        sy: p.sy,
+        rPx: Math.max(14, rPx + 6),
+        aperturePx: rPx,
+        align,
+        isFocus,
+      });
 
       oCtx.save();
+      // Transparent Window Interior: render 1-depth-ahead child portals/stars live *inside* the dilated portal lens!
+      const preview = Array.isArray(pt.previewChildren) ? pt.previewChildren : [];
+      if (pt.populated && rPx >= 11) {
+        oCtx.save();
+        oCtx.beginPath();
+        oCtx.arc(p.sx, p.sy, Math.max(2, rPx - 1), 0, Math.PI * 2);
+        oCtx.clip();
+
+        // Truly translucent glass aperture (deep sky stays visible behind it!)
+        const grad = oCtx.createRadialGradient(p.sx, p.sy, 0, p.sx, p.sy, rPx);
+        grad.addColorStop(0, "rgba(8, 17, 36, 0.36)");
+        grad.addColorStop(0.75, "rgba(18, 15, 44, 0.22)");
+        grad.addColorStop(1, "rgba(167, 139, 250, 0.20)");
+        oCtx.fillStyle = grad;
+        oCtx.fillRect(p.sx - rPx, p.sy - rPx, rPx * 2, rPx * 2);
+
+        if (preview.length > 0) {
+          // Subtle inner graticule ring
+          if (rPx > 26) {
+            oCtx.beginPath();
+            oCtx.arc(p.sx, p.sy, rPx * 0.56, 0, Math.PI * 2);
+            oCtx.strokeStyle = "rgba(56, 189, 248, 0.16)";
+            oCtx.lineWidth = 0.8;
+            oCtx.stroke();
+          }
+          // Auto-normalize child coordinates inside the aperture so even tightly clustered
+          // minibrot children fan out legibly across the entire circular window!
+          let minR = Infinity, maxR = -Infinity, minI = Infinity, maxI = -Infinity;
+          for (const ch of preview) {
+            if (ch.localCenter.re < minR) minR = ch.localCenter.re;
+            if (ch.localCenter.re > maxR) maxR = ch.localCenter.re;
+            if (ch.localCenter.im < minI) minI = ch.localCenter.im;
+            if (ch.localCenter.im > maxI) maxI = ch.localCenter.im;
+          }
+          const midR = 0.5 * (minR + maxR);
+          const midI = 0.5 * (minI + maxI);
+          const halfSpan = Math.max(0.08, 0.5 * Math.max(maxR - minR, maxI - minI));
+
+          const showInnerLabels = rPx >= 42;
+          for (let i = 0; i < preview.length; i++) {
+            const ch = preview[i];
+            let nx, ny;
+            if (preview.length === 1) {
+              nx = 0;
+              ny = 0;
+            } else {
+              nx = (ch.localCenter.re - midR) / halfSpan;
+              ny = -(ch.localCenter.im - midI) / halfSpan;
+              const rad = Math.hypot(nx, ny);
+              if (rad < 0.04) {
+                const ang = (i / preview.length) * Math.PI * 2;
+                nx = Math.cos(ang) * 0.42;
+                ny = Math.sin(ang) * 0.42;
+              } else if (rad > 0.85) {
+                nx = (nx / rad) * 0.85;
+                ny = (ny / rad) * 0.85;
+              }
+            }
+            const gx = p.sx + nx * (rPx * 0.78);
+            const gy = p.sy + ny * (rPx * 0.78);
+            const isStar = ch.kind === "star";
+            const dotR = isStar
+              ? Math.max(2.0, Math.min(4.2, rPx * 0.055))
+              : Math.max(2.6, Math.min(6.5, rPx * 0.075));
+
+            // Glow halo around inner child so it pops clearly against dark sky
+            oCtx.beginPath();
+            oCtx.arc(gx, gy, dotR * 2.1, 0, Math.PI * 2);
+            oCtx.fillStyle = isStar ? "rgba(52, 211, 153, 0.18)" : "rgba(196, 181, 253, 0.22)";
+            oCtx.fill();
+
+            oCtx.beginPath();
+            oCtx.arc(gx, gy, dotR, 0, Math.PI * 2);
+            oCtx.fillStyle = isStar ? "rgba(52, 211, 153, 0.96)" : "rgba(216, 196, 255, 0.96)";
+            oCtx.fill();
+
+            if (showInnerLabels && i < 12) {
+              oCtx.font = "10px ui-monospace, monospace";
+              oCtx.fillStyle = isStar ? "rgba(167, 243, 208, 0.92)" : "rgba(233, 213, 255, 0.94)";
+              oCtx.fillText(ch.label, gx + dotR + 4, gy + 3);
+            }
+          }
+        }
+        oCtx.restore();
+      }
+
+      // Outer aperture rim
       oCtx.beginPath();
       oCtx.arc(p.sx, p.sy, rPx, 0, Math.PI * 2);
-      oCtx.strokeStyle = pt.populated ? "rgba(167, 139, 250, 0.92)" : "rgba(167, 139, 250, 0.42)";
-      oCtx.lineWidth = pt.populated ? 2.0 : 1.2;
+      const isDilating = rPx > 32;
+      oCtx.strokeStyle = pt.populated
+        ? isDilating
+          ? "rgba(56, 189, 248, 0.92)"
+          : "rgba(167, 139, 250, 0.92)"
+        : "rgba(167, 139, 250, 0.42)";
+      oCtx.lineWidth = pt.populated ? (isDilating ? 2.4 : 2.0) : 1.2;
       if (!pt.populated) oCtx.setLineDash([4, 3]);
       oCtx.stroke();
 
-      if (pt.populated) {
-        oCtx.fillStyle = "rgba(167, 139, 250, 0.16)";
-        oCtx.fill();
+      // Count badge fades gently out as the portal opens into a live transparent window
+      if (pt.populated && rPx < 38) {
+        if (preview.length === 0) {
+          oCtx.fillStyle = "rgba(167, 139, 250, 0.16)";
+          oCtx.fill();
+        }
         oCtx.font = "600 10px ui-monospace, monospace";
-        oCtx.fillStyle = "#e6ddff";
+        oCtx.fillStyle = rPx > 24 ? "rgba(230, 221, 255, 0.55)" : "#e6ddff";
         oCtx.textAlign = "center";
         oCtx.textBaseline = "middle";
         oCtx.fillText(String(pt.mintCount), p.sx, p.sy);
@@ -348,9 +525,11 @@ export function draw3DOverlay() {
     }
   }
 
-  // 6. Viewport-scoped worldline connecting passing mints in view (+ off-screen edge labels)
+  // 6. Viewport-scoped Prüfer prime worldline (skip when real statutory civicEdges are present
+  //    so the sky displays authentic legal citation/amendment/repeal worldlines cleanly!)
   const depth = state.baseSpecs.length;
-  if (document.getElementById("chkWorldline").checked) {
+  const hasCivicEdges = Array.isArray(state.civicEdges) && state.civicEdges.length > 0;
+  if (document.getElementById("chkWorldline").checked && !hasCivicEdges) {
     const passing = state.mints
       .filter((m) => passesActiveLens(m) && (!isSky || specsEqual(m.baseSpecs || [], state.baseSpecs)))
       .sort((a, b) => (BigInt(a.p) < BigInt(b.p) ? -1 : 1));
@@ -362,6 +541,80 @@ export function draw3DOverlay() {
         return { mint: m, p, dirCam };
       });
       drawWorldlineViewportEdges(wlItems, w, h, state.lensColor, labelPlacer);
+    }
+  }
+
+  // 6b. 3D Statutory Worldlines (Citation, Amendment & Repeal Geodesic Arcs in `#camSphere`)
+  if (!isHopf && hasCivicEdges && document.getElementById("chkWorldline").checked) {
+    const selMint = state.mints.find((m) => m.id === state.selectedMintId);
+    const hovMint = state.mints.find((m) => m.id === state.hoveredMintId);
+    const activeCivicId =
+      state.highlightedCivicActId ||
+      hovMint?.civicIdPath ||
+      selMint?.civicIdPath ||
+      null;
+
+    // Check if the focused Act actually has any matching edges before dimming the rest!
+    const focusHasEdge =
+      activeCivicId !== null &&
+      state.civicEdges.some((e) => e.fromIdPath === activeCivicId || e.toIdPath === activeCivicId);
+
+    for (const edge of state.civicEdges) {
+      const isFocused =
+        focusHasEdge &&
+        (edge.fromIdPath === activeCivicId || edge.toIdPath === activeCivicId);
+      if (focusHasEdge && !isFocused && state.civicEdges.length > 50) continue;
+
+      const sFrom = complexToS2(edge.fromLocalC.re, edge.fromLocalC.im);
+      const sTo = complexToS2(edge.toLocalC.re, edge.toLocalC.im);
+      const steps = 18;
+      const pts = [];
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const x = sFrom.x * (1 - t) + sTo.x * t;
+        const y = sFrom.y * (1 - t) + sTo.y * t;
+        const z = sFrom.z * (1 - t) + sTo.z * t;
+        const n = Math.hypot(x, y, z) || 1;
+        const u = { x: x / n, y: y / n, z: z / n };
+        if (isSky) {
+          pts.push(skyWorldToCamDir(L, u));
+        } else {
+          const r = 0.72 - 0.14 * Math.sin(Math.PI * t);
+          pts.push(hypBoost({ x: u.x * r, y: u.y * r, z: u.z * r }, anchor));
+        }
+      }
+
+      const alpha = isFocused ? 0.92 : focusHasEdge ? 0.18 : 0.48;
+      const strokeColor =
+        edge.kind === "amendment"
+          ? `rgba(245, 158, 11, ${alpha})` // Amber = Amendment
+          : edge.kind === "repeal"
+            ? `rgba(248, 113, 113, ${alpha})` // Crimson = Repeal / Flagged revision
+            : `rgba(56, 189, 248, ${alpha})`; // Cyan = Citation
+      const width = isFocused ? 2.2 : 1.25;
+      const dash = edge.kind === "repeal" ? [5, 4] : edge.toPortalLabel ? [3, 3] : [];
+      strokePolyline3D(pts, strokeColor, width, dash);
+
+      // Draw subtle destination beacon & label for focused cross-year statutory endpoints
+      if (isFocused && edge.toPortalLabel) {
+        const endVec = pts[edge.direction === "outbound" ? pts.length - 1 : 0];
+        const ep = project3D(endVec);
+        if (ep && ep.sx > 8 && ep.sx < w - 8 && ep.sy > 8 && ep.sy < h - 8) {
+          oCtx.save();
+          oCtx.beginPath();
+          oCtx.arc(ep.sx, ep.sy, 3.2, 0, Math.PI * 2);
+          oCtx.fillStyle = strokeColor;
+          oCtx.fill();
+          const tag = edge.direction === "outbound" ? `→ ${edge.toLabel}` : `← ${edge.fromLabel}`;
+          const font = "10px ui-monospace, monospace";
+          if (!declutter || labelPlacer.tryPlace(ep.sx + 6, ep.sy + 3, tag, font, false)) {
+            oCtx.font = font;
+            oCtx.fillStyle = strokeColor;
+            oCtx.fillText(tag, ep.sx + 6, ep.sy + 3);
+          }
+          oCtx.restore();
+        }
+      }
     }
   }
 
@@ -530,19 +783,47 @@ export function draw3DOverlay() {
     const rFlight = vNorm(state.camPos);
     const frac = Math.min(1, rFlight / DESCENT_RADIUS);
     const locked = Boolean(state.lockedTargetId);
+    const isLoading = Boolean(state.bootLoading || state.transitionBusy);
     const cx0 = Math.round(w / 2) + 0.5;
     const cy0 = Math.round(h / 2) + 0.5;
-    oCtx.strokeStyle = locked
-      ? "rgba(245, 158, 11, 0.78)"
-      : frac > 0.78
-        ? "rgba(16, 185, 129, 0.55)"
-        : "rgba(56, 189, 248, 0.28)";
+    oCtx.strokeStyle = isLoading
+      ? "rgba(56, 189, 248, 0.88)"
+      : locked
+        ? "rgba(245, 158, 11, 0.78)"
+        : frac > 0.78
+          ? "rgba(16, 185, 129, 0.55)"
+          : "rgba(56, 189, 248, 0.28)";
     oCtx.lineWidth = 1;
     oCtx.beginPath();
     oCtx.moveTo(cx0 - 9, cy0); oCtx.lineTo(cx0 + 9, cy0);
     oCtx.moveTo(cx0, cy0 - 9); oCtx.lineTo(cx0, cy0 + 9);
     oCtx.stroke();
-    if (locked) {
+
+    if (isLoading) {
+      // Crosshair turns into a live dual-arc orbital spinner + subtle status caption while loading!
+      const spin = performance.now() * 0.0055;
+      oCtx.save();
+      oCtx.beginPath();
+      oCtx.arc(cx0, cy0, 15, spin, spin + Math.PI * 1.15);
+      oCtx.strokeStyle = "rgba(56, 189, 248, 0.92)";
+      oCtx.lineWidth = 1.8;
+      oCtx.stroke();
+
+      oCtx.beginPath();
+      oCtx.arc(cx0, cy0, 20, -spin * 0.75, -spin * 0.75 + Math.PI * 0.72);
+      oCtx.strokeStyle = "rgba(167, 139, 250, 0.72)";
+      oCtx.lineWidth = 1.25;
+      oCtx.stroke();
+
+      if (state.loadingLabel) {
+        oCtx.font = "11px ui-monospace, monospace";
+        oCtx.fillStyle = "rgba(186, 230, 253, 0.86)";
+        oCtx.textAlign = "center";
+        oCtx.fillText(state.loadingLabel, cx0, cy0 + 36);
+        oCtx.textAlign = "start";
+      }
+      oCtx.restore();
+    } else if (locked) {
       oCtx.beginPath();
       oCtx.arc(cx0, cy0, 13, 0, Math.PI * 2);
       oCtx.strokeStyle = "rgba(245, 158, 11, 0.72)";
@@ -556,6 +837,32 @@ export function draw3DOverlay() {
       oCtx.strokeStyle = frac > 0.78 ? "rgba(16, 185, 129, 0.58)" : "rgba(56, 189, 248, 0.45)";
       oCtx.lineWidth = 1;
       oCtx.stroke();
+    }
+  }
+
+  // 9. Seamless Horizonless Portal Transit Aperture Bloom (smooth iris expand / recede across frame rebase)
+  if (state.portalTransit) {
+    const tr = state.portalTransit;
+    const elapsed = performance.now() - tr.startedAt;
+    const t = Math.min(1, Math.max(0, elapsed / tr.durationMs));
+    const ease = 1 - Math.pow(1 - t, 3);
+    const maxR = Math.hypot(w, h) * 0.62;
+    const ringR =
+      tr.kind === "enter"
+        ? 24 + ease * maxR
+        : Math.max(12, (1 - ease) * maxR * 0.65);
+    const alpha = Math.max(0, (1 - ease) * 0.62);
+    if (alpha > 0.01) {
+      oCtx.save();
+      oCtx.beginPath();
+      oCtx.arc(w * 0.5, h * 0.5, ringR, 0, Math.PI * 2);
+      oCtx.strokeStyle =
+        tr.kind === "enter"
+          ? `rgba(56, 189, 248, ${alpha})`
+          : `rgba(167, 139, 250, ${alpha})`;
+      oCtx.lineWidth = Math.max(1.2, 4.5 * (1 - ease));
+      oCtx.stroke();
+      oCtx.restore();
     }
   }
 }

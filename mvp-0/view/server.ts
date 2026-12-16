@@ -23,9 +23,16 @@
  */
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CivicAtlasSession, type L0ActSearchHit, type L1SectionSearchHit } from "../civic/atlas-reader.ts";
+import type {
+  CivicAtlasCatalog,
+  CivicAtlasCatalogEntry,
+  CivicAtlasHttpManifest,
+} from "../civic/atlas-types.ts";
 import {
   type BasePairSpec,
   type LandedMintPacket,
@@ -42,6 +49,7 @@ import {
   toLandedMediaInfo,
 } from "./scene.ts";
 import { loadLazyFrame, loadMintRaysByCid } from "./frame-loader.ts";
+import { buildCivicActYearSpecs, labelsForCivicAct, mergeCivicAtlasIntoFrame } from "./civic-sky.ts";
 import {
   DisposableLandingCache,
   defaultCacheDirForStore,
@@ -55,6 +63,7 @@ import {
   MAX_MEDIA_BYTES,
   WitnessDagStore,
   fetchAndStoreUrlSnapshot,
+  importCarV1,
   loadMediaContent,
   loadMediaManifest,
   storeMediaPayload,
@@ -72,7 +81,9 @@ const STATIC_ASSETS: Readonly<Record<string, { file: string; mime: string }>> = 
   "/render2d.js": { file: "render2d.js", mime: "application/javascript; charset=utf-8" },
   "/render3d.js": { file: "render3d.js", mime: "application/javascript; charset=utf-8" },
   "/wasm-client.js": { file: "wasm-client.js", mime: "application/javascript; charset=utf-8" },
+  "/pointer-utils.js": { file: "pointer-utils.js", mime: "application/javascript; charset=utf-8" },
   "/swarm-ui.js": { file: "swarm-ui.js", mime: "application/javascript; charset=utf-8" },
+  "/civic-ui.js": { file: "civic-ui.js", mime: "application/javascript; charset=utf-8" },
   "/ui.js": { file: "ui.js", mime: "application/javascript; charset=utf-8" },
   "/app.js": { file: "app.js", mime: "application/javascript; charset=utf-8" },
 };
@@ -100,6 +111,17 @@ function parseStoreDir(): string {
     return resolve(process.env["AESA_STORE"]!);
   }
   return resolve(__dirname, "..", ".aesa-store");
+}
+
+function parseCivicAtlasDir(): string {
+  const idx = process.argv.indexOf("--civic-atlas");
+  if (idx !== -1 && process.argv[idx + 1]) {
+    return resolve(process.argv[idx + 1]!);
+  }
+  if (process.env["AESA_CIVIC_ATLAS"]) {
+    return resolve(process.env["AESA_CIVIC_ATLAS"]!);
+  }
+  return resolve(__dirname, "..", "..", "data", "uk", "atlas");
 }
 
 function hexToBytes(hex: string): Uint8Array {
@@ -202,6 +224,161 @@ const apiService = new AesaNodeApi(dagStore);
 /** Disposable sidecar landing & prefix-index cache beside `.aesa-store/` (never inside a CID). */
 const landingCache = new DisposableLandingCache(defaultCacheDirForStore(storeDir));
 
+// ---------------------------------------------------------------------------
+// Lazy Civic Legislation Atlas Loader (`data/uk/atlas` or `--civic-atlas`)
+// Supports both federated `atlas-catalog.json` (all 18 types) & single `atlas-manifest.json`!
+// ---------------------------------------------------------------------------
+
+const civicAtlasDir = parseCivicAtlasDir();
+
+interface ServerMountedCorpus {
+  readonly corpusId: string;
+  readonly type: string;
+  readonly dir: string;
+  readonly manifest: CivicAtlasHttpManifest;
+  readonly session: CivicAtlasSession;
+  graphPromise?: Promise<void>;
+}
+
+let serverCatalog: CivicAtlasCatalog | null = null;
+let serverBootPromise: Promise<void> | null = null;
+let serverPrimaryCorpusId: string | null = null;
+const serverCorpora = new Map<string, ServerMountedCorpus>();
+const serverCorpusPromises = new Map<string, Promise<ServerMountedCorpus | null>>();
+
+async function mountServerManifestDir(
+  dir: string,
+  expectedType?: string,
+): Promise<ServerMountedCorpus> {
+  const manifestPath = join(dir, "atlas-manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as CivicAtlasHttpManifest;
+  const indexBytes = new Uint8Array(await readFile(join(dir, manifest.indexCarFilename)));
+  const session = await CivicAtlasSession.fromIndexCarBytes(indexBytes, { verifyHashes: true });
+  const typeCode =
+    expectedType ?? session.index.acts[0]?.type ?? manifest.corpusId.replace(/^uk-/, "");
+  const mounted: ServerMountedCorpus = {
+    corpusId: manifest.corpusId,
+    type: typeCode,
+    dir,
+    manifest,
+    session,
+  };
+  serverCorpora.set(typeCode, mounted);
+  return mounted;
+}
+
+async function ensureServerCivicBoot(): Promise<boolean> {
+  if (!serverBootPromise) {
+    serverBootPromise = (async () => {
+      const catalogPath = join(civicAtlasDir, "atlas-catalog.json");
+      const manifestPath = join(civicAtlasDir, "atlas-manifest.json");
+      if (existsSync(catalogPath)) {
+        serverCatalog = JSON.parse(await readFile(catalogPath, "utf8")) as CivicAtlasCatalog;
+        serverPrimaryCorpusId = serverCatalog.defaultCorpusId;
+        const defEntry =
+          serverCatalog.corpora.find((c) => c.corpusId === serverCatalog!.defaultCorpusId) ??
+          serverCatalog.corpora[0];
+        if (defEntry) {
+          await ensureServerCorpusByType(defEntry.type).catch(() => null);
+        }
+      } else if (existsSync(manifestPath)) {
+        const mounted = await mountServerManifestDir(civicAtlasDir);
+        serverPrimaryCorpusId = mounted.corpusId;
+      }
+    })().catch((err) => {
+      serverBootPromise = null;
+      throw err;
+    });
+  }
+  await serverBootPromise;
+  return Boolean(serverCatalog || serverCorpora.size > 0);
+}
+
+async function ensureServerCorpusByType(typeCode: string): Promise<ServerMountedCorpus | null> {
+  const existing = serverCorpora.get(typeCode);
+  if (existing) return existing;
+  if (!serverCatalog) return null;
+  const entry = serverCatalog.corpora.find((c) => c.type === typeCode);
+  if (!entry) return null;
+  let inflight = serverCorpusPromises.get(typeCode);
+  if (!inflight) {
+    const subDir = dirname(join(civicAtlasDir, entry.manifestPath));
+    inflight = mountServerManifestDir(subDir, typeCode)
+      .catch(() => null)
+      .finally(() => {
+        serverCorpusPromises.delete(typeCode);
+      });
+    serverCorpusPromises.set(typeCode, inflight);
+  }
+  return inflight;
+}
+
+async function ensureServerGraphLoaded(corpus: ServerMountedCorpus): Promise<void> {
+  if (corpus.session.isGraphLoaded()) return;
+  if (!corpus.manifest.graphCarFilename) return;
+  if (!corpus.graphPromise) {
+    const graphPath = join(corpus.dir, corpus.manifest.graphCarFilename);
+    corpus.graphPromise = (async () => {
+      const bytes = new Uint8Array(await readFile(graphPath));
+      await corpus.session.loadGraphCarBytes(bytes, { verifyHashes: true });
+    })().catch((err) => {
+      delete corpus.graphPromise;
+      throw err;
+    });
+  }
+  await corpus.graphPromise;
+}
+
+async function ensureServerSliceLoaded(corpus: ServerMountedCorpus, sliceId: string): Promise<void> {
+  if (corpus.session.isSliceLoaded(sliceId)) return;
+  const desc = corpus.session.getSliceDescriptor(sliceId);
+  if (!desc) throw new Error(`Unknown civic slice "${sliceId}"`);
+  const sliceBytes = new Uint8Array(await readFile(join(corpus.dir, desc.filename)));
+  await corpus.session.loadSliceCarBytes(sliceId, sliceBytes, { verifyHashes: true });
+}
+
+function getPrimaryServerCorpus(): ServerMountedCorpus | null {
+  if (serverPrimaryCorpusId) {
+    for (const c of serverCorpora.values()) {
+      if (c.corpusId === serverPrimaryCorpusId) return c;
+    }
+  }
+  return serverCorpora.values().next().value ?? null;
+}
+
+async function resolveServerCorpusForFrame(
+  activeBases: readonly BasePairSpec[],
+): Promise<ServerMountedCorpus | null> {
+  await ensureServerCivicBoot().catch(() => false);
+  if (activeBases.length >= 2) {
+    const step1 = activeBases[1]!;
+    const pair = `${step1.B0}:${step1.B1}`;
+    for (const c of serverCorpora.values()) {
+      const sample = c.session.index.acts.find((a) => a.baseCoords.length >= 2);
+      if (sample && sample.baseCoords[1] === pair) return c;
+    }
+    const catEntry: CivicAtlasCatalogEntry | undefined = serverCatalog?.corpora.find(
+      (c) => c.typeCoord === pair && (!step1.label || step1.label === c.type),
+    );
+    if (catEntry) return ensureServerCorpusByType(catEntry.type);
+  }
+  return getPrimaryServerCorpus();
+}
+
+async function resolveServerCorpusForActId(idPath: string): Promise<ServerMountedCorpus | null> {
+  await ensureServerCivicBoot().catch(() => false);
+  const slashIdx = idPath.indexOf("/");
+  if (slashIdx > 0) {
+    const t = idPath.slice(0, slashIdx);
+    const byType = await ensureServerCorpusByType(t);
+    if (byType && byType.session.getActEntry(idPath)) return byType;
+  }
+  for (const c of serverCorpora.values()) {
+    if (c.session.getActEntry(idPath)) return c;
+  }
+  return null;
+}
+
 /** Persist a freshly landed packet (or batch) into the Layer-1 DAG and cut a causal snapshot. */
 function persistLandedMints(
   packets: readonly LandedMintPacket[],
@@ -238,11 +415,37 @@ function persistLandedMints(
   return { packets: enriched, snapshotCid: snap.cid };
 }
 
-/** Seed the default workspace with the M7/M8 showcase mints on first-ever boot (when store is empty). */
+const AESA_CORE_CAR_PATH = resolve(__dirname, "..", "..", "site", "aesa-core.car");
+
+/**
+ * Initial workspace policy:
+ *   - By default, seed a brand-new `default` workspace with the self-hosting Æsahættr source
+ *     quine (`site/aesa-core.car`) so the codebase itself lives in `#camSphere` out of the box.
+ *   - Pass `--empty` (or `AESA_EMPTY_SKY=1`) to start with a literal 0-mint sky.
+ *   - Pass `--seed-demo` (or `AESA_SEED_DEMO=1`) to seed the legacy M7/M8 demo showcase instead.
+ */
 function ensureDefaultWorkspaceSeeded(): void {
-  if (dagStore.getSummary().totalSnapshots === 0 && dagStore.getActiveWorkspace() === "default") {
+  if (
+    dagStore.getSummary().totalSnapshots !== 0 ||
+    dagStore.getActiveWorkspace() !== "default"
+  ) {
+    return;
+  }
+  if (process.argv.includes("--empty") || process.env["AESA_EMPTY_SKY"] === "1") {
+    return;
+  }
+  if (process.argv.includes("--seed-demo") || process.env["AESA_SEED_DEMO"] === "1") {
     const showcase = buildInitialShowcase();
-    persistLandedMints(showcase.mints, "genesis", "Initial Æsahættr genesis snapshot");
+    persistLandedMints(showcase.mints, "genesis", "Initial Æsahættr demo showcase snapshot");
+    return;
+  }
+  if (existsSync(AESA_CORE_CAR_PATH)) {
+    try {
+      const carBytes = new Uint8Array(readFileSync(AESA_CORE_CAR_PATH));
+      importCarV1(dagStore, carBytes, { workspace: "default", pinCausal: true });
+    } catch (err) {
+      console.warn(`[aesa-view] Could not import default aesa-core.car: ${String(err)}`);
+    }
   }
 }
 
@@ -250,7 +453,7 @@ function ensureDefaultWorkspaceSeeded(): void {
  * Load ONLY the active root frame (`baseSpecs = []`) on boot — never ray-lands nested subtrees
  * or ships heavy `rayPaths`/`localRayPaths` in bulk init.
  */
-function loadActiveWorkspaceInit(opts: {
+async function loadActiveWorkspaceInit(opts: {
   readonly baseSpecs?: readonly BasePairSpec[];
   readonly timeline?: TimelineBall;
   readonly maxPortals?: number;
@@ -260,17 +463,36 @@ function loadActiveWorkspaceInit(opts: {
   const lensPresets = getPruferLensPresets();
   const wakes = getLandmarkWakes();
 
+  const activeBases = opts.baseSpecs ?? [];
   const lazy = loadLazyFrame(dagStore, {
-    activeBases: opts.baseSpecs ?? [],
+    activeBases,
     timeline: opts.timeline ?? ROOT_TIMELINE,
     ...(opts.maxPortals !== undefined ? { maxPortals: opts.maxPortals } : {}),
     cache: landingCache,
   });
 
-  const anchorP = lazy.mints.length > 0 ? BigInt(lazy.mints[lazy.mints.length - 1]!.p) : 1009n;
+  // Project any mounted Civic Atlas (e.g. UK Legislation) directly into `#camSphere` as native lazy portals!
+  const civicCorpus = await resolveServerCorpusForFrame(lazy.activeBases).catch(() => null);
+  const merged = await mergeCivicAtlasIntoFrame({
+    session: civicCorpus?.session ?? null,
+    catalog: serverCatalog,
+    ensureSliceLoaded: (sid) =>
+      civicCorpus ? ensureServerSliceLoaded(civicCorpus, sid) : Promise.resolve(),
+    activeBases: lazy.activeBases,
+    existingPortals: lazy.portals,
+    existingMints: lazy.mints,
+    existingContainers: lazy.containers,
+    totalActiveMints: lazy.totalActiveMints,
+    totalWorkspaceMints: lazy.totalWorkspaceMints,
+    totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
+    landingCache,
+    ...(opts.maxPortals !== undefined ? { maxPortals: opts.maxPortals } : {}),
+  });
+
+  const anchorP = merged.mints.length > 0 ? BigInt(merged.mints[merged.mints.length - 1]!.p) : 1009n;
   const groove = buildGrooveState({
     presetId: "root",
-    ...(lazy.activeBases.length > 0 ? { baseSpecs: lazy.activeBases } : {}),
+    ...(merged.enrichedActiveBases.length > 0 ? { baseSpecs: merged.enrichedActiveBases } : {}),
     p: anchorP,
     cellBits: 5,
   });
@@ -281,16 +503,17 @@ function loadActiveWorkspaceInit(opts: {
     lensPresets,
     wakes,
     groove,
-    mints: lazy.mints,
+    mints: merged.mints,
     frame: lazy.frame,
     plan: lazy.plan,
-    portals: lazy.portals,
-    containers: lazy.containers,
-    totalActiveMints: lazy.totalActiveMints,
+    portals: merged.portals,
+    containers: merged.containers,
+    civicEdges: merged.civicEdges,
+    totalActiveMints: merged.totalActiveMints,
     activeOffset: lazy.activeOffset,
     hasMoreActiveMints: lazy.hasMoreActiveMints,
-    totalWorkspaceMints: lazy.totalWorkspaceMints,
-    totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
+    totalWorkspaceMints: merged.totalWorkspaceMints,
+    totalWorkspaceWireBytes: merged.totalWorkspaceWireBytes,
     dag: dagStore.getSummary(),
   };
 }
@@ -331,7 +554,7 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && url.pathname === "/api/init") {
-      sendJson(res, 200, loadActiveWorkspaceInit());
+      sendJson(res, 200, await loadActiveWorkspaceInit());
       return;
     }
 
@@ -627,7 +850,7 @@ const server = createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const name = typeof body["name"] === "string" ? body["name"] : "default";
       dagStore.switchWorkspace(name);
-      sendJson(res, 200, loadActiveWorkspaceInit());
+      sendJson(res, 200, await loadActiveWorkspaceInit());
       return;
     }
 
@@ -783,17 +1006,35 @@ const server = createServer(async (req, res) => {
         ...(activeOffset !== undefined ? { activeOffset } : {}),
         cache: landingCache,
       });
-      sendJson(res, 200, {
-        ...lazy.frame,
-        plan: lazy.plan,
-        portals: lazy.portals,
-        mints: lazy.mints,
-        containers: lazy.containers,
+      const civicCorpus = await resolveServerCorpusForFrame(baseSpecs).catch(() => null);
+      const merged = await mergeCivicAtlasIntoFrame({
+        session: civicCorpus?.session ?? null,
+        catalog: serverCatalog,
+        ensureSliceLoaded: (sid) =>
+          civicCorpus ? ensureServerSliceLoaded(civicCorpus, sid) : Promise.resolve(),
+        activeBases: baseSpecs,
+        existingPortals: lazy.portals,
+        existingMints: lazy.mints,
+        existingContainers: lazy.containers,
         totalActiveMints: lazy.totalActiveMints,
-        activeOffset: lazy.activeOffset,
-        hasMoreActiveMints: lazy.hasMoreActiveMints,
         totalWorkspaceMints: lazy.totalWorkspaceMints,
         totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
+        landingCache,
+        ...(maxPortals !== undefined ? { maxPortals } : {}),
+      });
+      sendJson(res, 200, {
+        ...lazy.frame,
+        enrichedSpecs: merged.enrichedActiveBases,
+        plan: lazy.plan,
+        portals: merged.portals,
+        mints: merged.mints,
+        containers: merged.containers,
+        civicEdges: merged.civicEdges,
+        totalActiveMints: merged.totalActiveMints,
+        activeOffset: lazy.activeOffset,
+        hasMoreActiveMints: lazy.hasMoreActiveMints,
+        totalWorkspaceMints: merged.totalWorkspaceMints,
+        totalWorkspaceWireBytes: merged.totalWorkspaceWireBytes,
       });
       return;
     }
@@ -828,6 +1069,346 @@ const server = createServer(async (req, res) => {
         maxIter: Number(body["maxIter"] ?? 1200),
       });
       sendJson(res, 200, packet);
+      return;
+    }
+
+    // -----------------------------------------------------------------------
+    // Civic Legislation Atlas API (`/api/civic/*`)
+    // -----------------------------------------------------------------------
+
+    if (req.method === "GET" && url.pathname === "/api/civic/status") {
+      const ok = await ensureServerCivicBoot().catch(() => false);
+      if (!ok) {
+        sendJson(res, 200, { available: false, atlasDir: civicAtlasDir });
+        return;
+      }
+      const primary = getPrimaryServerCorpus();
+      const loadedSlices: string[] = [];
+      const allSlices = [];
+      for (const c of serverCorpora.values()) {
+        loadedSlices.push(...c.session.getLoadedSliceIds());
+        allSlices.push(...c.session.index.slices);
+      }
+      sendJson(res, 200, {
+        available: true,
+        federated: Boolean(serverCatalog),
+        corpusId: serverCatalog ? "uk-all" : (primary?.corpusId ?? "uk"),
+        generatedAt: serverCatalog?.generatedAt ?? primary?.session.index.generatedAt ?? "",
+        rootSnapshotCid: primary?.session.rootSnapshotCid ?? "",
+        totals: serverCatalog?.totals ?? primary?.session.index.totals,
+        corpora: serverCatalog?.corpora ?? [],
+        loadedCorpora: [...serverCorpora.keys()].sort(),
+        slices: allSlices,
+        loadedSlices: loadedSlices.sort(),
+        manifest: primary?.manifest ?? null,
+        catalog: serverCatalog,
+      });
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/civic/search") {
+      const ok = await ensureServerCivicBoot().catch(() => false);
+      if (!ok) {
+        sendJson(res, 404, { error: "Civic atlas not found. Run `npm run emit:uk` first." });
+        return;
+      }
+      const q = url.searchParams.get("q") ?? "";
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") ?? 30) || 30));
+      const xmlOnly = url.searchParams.get("xmlOnly") === "1";
+      let type = url.searchParams.get("type") || undefined;
+      const yearMinRaw = url.searchParams.get("yearMin");
+      const yearMaxRaw = url.searchParams.get("yearMax");
+
+      const typeOp = q.match(/\btype:([a-z]+)\b/i);
+      if (typeOp) type = typeOp[1]!.toLowerCase();
+      const idPrefix = q.trim().match(/^([a-z]{2,6})\//i);
+      if (!type && idPrefix && serverCatalog?.corpora.some((c) => c.type === idPrefix[1]!.toLowerCase())) {
+        type = idPrefix[1]!.toLowerCase();
+      }
+      const cleanedQ = q.replace(/\btype:[a-z]+\b/gi, " ").trim();
+
+      if (type) await ensureServerCorpusByType(type);
+      const targets = type
+        ? (serverCorpora.get(type) ? [serverCorpora.get(type)!] : [])
+        : [...serverCorpora.values()];
+
+      const t0 = performance.now();
+      const allHits: L0ActSearchHit[] = [];
+      for (const c of targets) {
+        allHits.push(
+          ...c.session.searchActs(cleanedQ, {
+            limit,
+            xmlOnly,
+            ...(type ? { type } : {}),
+            ...(yearMinRaw ? { yearMin: Number(yearMinRaw) } : {}),
+            ...(yearMaxRaw ? { yearMax: Number(yearMaxRaw) } : {}),
+          }),
+        );
+      }
+      allHits.sort((a, b) => (b.score !== a.score ? b.score - a.score : b.act.year - a.act.year));
+      sendJson(res, 200, {
+        query: q,
+        elapsedMs: Math.round((performance.now() - t0) * 100) / 100,
+        searchedCorpora: targets.map((c) => c.type),
+        hits: allHits.slice(0, limit),
+      });
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/civic/fulltext") {
+      const ok = await ensureServerCivicBoot().catch(() => false);
+      if (!ok) {
+        sendJson(res, 404, { error: "Civic atlas not found" });
+        return;
+      }
+      const q = (url.searchParams.get("q") ?? "").trim();
+      if (!q) {
+        sendJson(res, 200, { query: "", elapsedMs: 0, searchedSlices: [], hits: [] });
+        return;
+      }
+      const limit = Math.min(80, Math.max(1, Number(url.searchParams.get("limit") ?? 25) || 25));
+      const slicesParam = url.searchParams.get("slices");
+      const yearParam = url.searchParams.get("year");
+      const reqType = url.searchParams.get("type") || undefined;
+      if (reqType) await ensureServerCorpusByType(reqType);
+      const targets = reqType
+        ? (serverCorpora.get(reqType) ? [serverCorpora.get(reqType)!] : [])
+        : [...serverCorpora.values()];
+
+      const explicitSlices = slicesParam
+        ? slicesParam.split(",").map((s) => s.trim()).filter(Boolean)
+        : [];
+      const searchedSlices: string[] = [];
+      const mergedHits: L1SectionSearchHit[] = [];
+      const t0 = performance.now();
+
+      for (const corpus of targets) {
+        let targetSlices: string[] = [];
+        if (explicitSlices.length > 0) {
+          targetSlices = explicitSlices.filter((sid) => corpus.session.getSliceDescriptor(sid) !== null);
+        } else if (yearParam && /^\d{4}$/.test(yearParam)) {
+          const y = Number(yearParam);
+          targetSlices = corpus.session.index.slices
+            .filter((s) => s.years.includes(y))
+            .slice(0, 6)
+            .map((s) => s.sliceId);
+        } else {
+          const l0 = corpus.session.searchActs(q, { xmlOnly: true, limit: 25 });
+          const set = new Set<string>(corpus.session.getLoadedSliceIds().slice(0, 3));
+          for (const h of l0) {
+            if (h.act.sliceId) set.add(h.act.sliceId);
+            if (set.size >= 6) break;
+          }
+          if (set.size === 0) {
+            for (const s of corpus.session.index.slices.slice(0, 4)) set.add(s.sliceId);
+          }
+          targetSlices = [...set];
+        }
+        for (const sid of targetSlices) {
+          await ensureServerSliceLoaded(corpus, sid);
+          searchedSlices.push(sid);
+        }
+        if (targetSlices.length > 0) {
+          mergedHits.push(...corpus.session.searchSections(q, { sliceIds: targetSlices, limit }));
+        }
+      }
+
+      mergedHits.sort((a, b) => b.score - a.score);
+      const loadedSlices: string[] = [];
+      for (const c of serverCorpora.values()) loadedSlices.push(...c.session.getLoadedSliceIds());
+      sendJson(res, 200, {
+        query: q,
+        elapsedMs: Math.round((performance.now() - t0) * 100) / 100,
+        searchedSlices,
+        loadedSlices: loadedSlices.sort(),
+        hits: mergedHits.slice(0, limit),
+      });
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/civic/act") {
+      const idPath = (url.searchParams.get("id") ?? "").trim();
+      const corpus = await resolveServerCorpusForActId(idPath);
+      if (!corpus) {
+        sendJson(res, 404, { error: `Act "${idPath}" not found in atlas` });
+        return;
+      }
+      const entry = corpus.session.getActEntry(idPath);
+      if (!entry) {
+        sendJson(res, 404, { error: `Act "${idPath}" not found in atlas` });
+        return;
+      }
+      if (entry.sliceId) {
+        await ensureServerSliceLoaded(corpus, entry.sliceId);
+      }
+      await ensureServerGraphLoaded(corpus).catch(() => {});
+      const bundle = corpus.session.getActBundle(idPath);
+      const graph = corpus.session.getActGraph(idPath);
+      sendJson(res, 200, {
+        entry,
+        yearBaseSpecs: buildCivicActYearSpecs(entry),
+        bundle,
+        graph: {
+          outboundCount: graph.outbound.length,
+          inboundCount: graph.inbound.length,
+          outbound: graph.outbound.slice(0, 120),
+          inbound: graph.inbound.slice(0, 120),
+        },
+        loadedSlices: corpus.session.getLoadedSliceIds(),
+      });
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/civic/section") {
+      const uri = (url.searchParams.get("uri") ?? "").trim();
+      const cid = (url.searchParams.get("cid") ?? "").trim();
+      if (uri) {
+        const hashIdx = uri.indexOf("#");
+        const actId = hashIdx > 0 ? uri.slice(0, hashIdx) : uri;
+        const corpus = await resolveServerCorpusForActId(actId);
+        if (!corpus) {
+          sendJson(res, 404, { error: `Section "${uri}" not found` });
+          return;
+        }
+        const entry = corpus.session.getActEntry(actId);
+        if (entry?.sliceId) await ensureServerSliceLoaded(corpus, entry.sliceId);
+        const resolved = corpus.session.getSectionByCanonicalUri(uri);
+        if (!resolved) {
+          sendJson(res, 404, { error: `Section "${uri}" not found` });
+          return;
+        }
+        sendJson(res, 200, {
+          sectionBlockCid: resolved.sectionBlockCid,
+          section: resolved.section,
+          actIdPath: resolved.act.idPath,
+        });
+        return;
+      }
+      if (cid) {
+        await ensureServerCivicBoot().catch(() => false);
+        const sliceId = url.searchParams.get("sliceId");
+        for (const corpus of serverCorpora.values()) {
+          if (sliceId && corpus.session.getSliceDescriptor(sliceId)) {
+            await ensureServerSliceLoaded(corpus, sliceId);
+          }
+          const section = corpus.session.getSectionBlock(cid);
+          if (section) {
+            sendJson(res, 200, { sectionBlockCid: cid, section });
+            return;
+          }
+        }
+        sendJson(res, 404, { error: `Section CID "${cid}" not loaded` });
+        return;
+      }
+      sendJson(res, 400, { error: "uri or cid query parameter required" });
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/civic/receipt") {
+      const uri = (url.searchParams.get("uri") ?? "").trim();
+      const hashIdx = uri.indexOf("#");
+      if (hashIdx <= 0) {
+        sendJson(res, 400, { error: "Expected canonical URI like ukpga/1998/42#section-6" });
+        return;
+      }
+      const actId = uri.slice(0, hashIdx);
+      const corpus = await resolveServerCorpusForActId(actId);
+      if (!corpus) {
+        sendJson(res, 404, { error: `Act not found for ${uri}` });
+        return;
+      }
+      const entry = corpus.session.getActEntry(actId);
+      if (!entry?.sliceId) {
+        sendJson(res, 404, { error: `Act not found for ${uri}` });
+        return;
+      }
+      await ensureServerSliceLoaded(corpus, entry.sliceId);
+      const receipt = corpus.session.exportSectionReceiptCar(uri);
+      const safeName = `${uri.replace(/[^a-zA-Z0-9_-]+/g, "_")}.receipt.car`;
+      res.writeHead(200, {
+        "content-type": "application/vnd.ipld.car",
+        "content-disposition": `attachment; filename="${safeName}"`,
+        "content-length": String(receipt.carBytes.byteLength),
+        "x-aesa-root-cid": receipt.rootSnapshotCid,
+        "x-aesa-mint-cid": receipt.actMintCid,
+        "x-aesa-section-cid": receipt.sectionBlockCid,
+        "cache-control": "no-store",
+      });
+      res.end(Buffer.from(receipt.carBytes));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/civic/pin-act") {
+      const body = await readJsonBody(req);
+      const idPath = typeof body["idPath"] === "string" ? body["idPath"].trim() : "";
+      const corpus = await resolveServerCorpusForActId(idPath);
+      if (!corpus) {
+        sendJson(res, 404, { error: `Act "${idPath}" not found` });
+        return;
+      }
+      const entry = corpus.session.getActEntry(idPath);
+      if (!entry?.sliceId || !entry.actMintCid || !entry.bundleCid) {
+        sendJson(res, 404, { error: `Act "${idPath}" has no verifiable Layer-0 mint` });
+        return;
+      }
+      await ensureServerSliceLoaded(corpus, entry.sliceId);
+      const actMintWire = corpus.session.getBlock(entry.actMintCid);
+      const anchorMintWire = entry.anchorMintCid ? corpus.session.getBlock(entry.anchorMintCid) : null;
+      const bundleRaw = corpus.session.getBlock(entry.bundleCid);
+      if (!actMintWire || !bundleRaw) {
+        sendJson(res, 500, { error: "Act blocks missing from loaded slice" });
+        return;
+      }
+      const baseLabels = [...labelsForCivicAct(entry)];
+      const importedMintCids: string[] = [];
+      dagStore.withIndexBatch(() => {
+        const storedPtr = dagStore.putMint(actMintWire, {
+          label: `${entry.idPath} — ${entry.title}`,
+          containerLabel: baseLabels.join(" / "),
+          baseLabels,
+        });
+        importedMintCids.push(storedPtr.cid);
+        if (anchorMintWire) {
+          const storedAnchor = dagStore.putMint(anchorMintWire, {
+            label: `⚖ ${entry.idPath} (${entry.year})`,
+            containerLabel: baseLabels.join(" / "),
+            baseLabels,
+          });
+          importedMintCids.push(storedAnchor.cid);
+        }
+        dagStore.appendSnapshot({
+          trigger: "witness-absorb",
+          mintCIDs: importedMintCids,
+          note: `Pinned civic statute ${entry.idPath} (${entry.title})`,
+        });
+      });
+
+      const baseSpecs = entry.baseCoords.map((pair, idx) => {
+        const [B0, B1] = pair.split(":");
+        return { B0: B0!, B1: B1!, label: baseLabels[idx] ?? `b${idx}` };
+      });
+      const lazy = loadLazyFrame(dagStore, {
+        activeBases: baseSpecs,
+        timeline: ROOT_TIMELINE,
+        cache: landingCache,
+      });
+      sendJson(res, 200, {
+        pinnedIdPath: entry.idPath,
+        baseSpecs,
+        dag: dagStore.getSummary(),
+        frame: {
+          ...lazy.frame,
+          plan: lazy.plan,
+          portals: lazy.portals,
+          mints: lazy.mints,
+          containers: lazy.containers,
+          totalActiveMints: lazy.totalActiveMints,
+          activeOffset: lazy.activeOffset,
+          hasMoreActiveMints: lazy.hasMoreActiveMints,
+          totalWorkspaceMints: lazy.totalWorkspaceMints,
+          totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
+        },
+      });
       return;
     }
 

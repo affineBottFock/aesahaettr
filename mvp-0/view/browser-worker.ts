@@ -46,6 +46,13 @@ import {
 } from "./scene.ts";
 import type { CachedLandingCoords } from "./landing-cache.ts";
 import { BrowserWitnessDagStore } from "./browser-store.ts";
+import { CivicAtlasSession, type L0ActSearchHit, type L1SectionSearchHit } from "../civic/atlas-reader.ts";
+import type {
+  CivicAtlasCatalog,
+  CivicAtlasCatalogEntry,
+  CivicAtlasHttpManifest,
+} from "../civic/atlas-types.ts";
+import { buildCivicActYearSpecs, labelsForCivicAct, mergeCivicAtlasIntoFrame } from "./civic-sky.ts";
 
 const DEFAULT_MAX_ACTIVE_MINTS = 1024;
 const HARD_MAX_ACTIVE_MINTS = 8192;
@@ -62,6 +69,192 @@ const coordsCache: LandingCoordsCacheLike = {
 let initialized = false;
 let initPromise: Promise<void> | null = null;
 let genesisUrl = "./genesis.car";
+
+// Browser-native Civic Atlas runtime (supports both single `atlas-manifest.json` and
+// federated multi-type `atlas-catalog.json` with lazy per-type index, graph & slice CARs!)
+interface MountedCorpus {
+  readonly corpusId: string;
+  readonly type: string;
+  readonly baseUrl: string;
+  readonly manifest: CivicAtlasHttpManifest;
+  readonly session: CivicAtlasSession;
+  graphPromise?: Promise<void>;
+}
+
+let civicCatalog: CivicAtlasCatalog | null = null;
+let civicCatalogBaseUrl = "";
+let primaryCivicCorpusId: string | null = null;
+const civicCorpora = new Map<string, MountedCorpus>(); // keyed by typeCode (e.g. "ukpga")
+const civicLoadPromises = new Map<string, Promise<MountedCorpus>>();
+
+function getCatalogEntryByType(typeCode: string): CivicAtlasCatalogEntry | null {
+  if (!civicCatalog) return null;
+  return civicCatalog.corpora.find((c) => c.type === typeCode) ?? null;
+}
+
+function getCatalogEntryByStep(step: BasePairSpec): CivicAtlasCatalogEntry | null {
+  if (!civicCatalog) return null;
+  const pair = `${step.B0}:${step.B1}`;
+  return (
+    civicCatalog.corpora.find(
+      (c) => c.typeCoord === pair && (!step.label || step.label === c.type),
+    ) ?? null
+  );
+}
+
+/**
+ * Normalize Archive.org download URLs to their official CORS-enabled endpoint
+ * (`https://archive.org/download/<item>/<path>` -> `https://cors.archive.org/cors/<item>/<path>`)
+ * because Archive.org's direct `ia*.us.archive.org` redirects omit `Access-Control-Allow-Origin`
+ * on binary `.car` files, whereas `cors.archive.org/cors/` returns HTTP 200 with full CORS headers.
+ */
+function normalizeRemoteAtlasUrl(url: string): string {
+  const m = url.match(/^https?:\/\/(?:www\.)?archive\.org\/download\/(.+)$/i);
+  if (m && m[1]) {
+    return `https://cors.archive.org/cors/${m[1]}`;
+  }
+  return url;
+}
+
+async function mountSingleManifest(
+  manifestUrl: string,
+  expectedType?: string,
+): Promise<MountedCorpus> {
+  const normalizedUrl = normalizeRemoteAtlasUrl(manifestUrl);
+  const res = await fetch(normalizedUrl);
+  if (!res.ok) throw new Error(`Failed to fetch atlas manifest (${res.status}) from ${normalizedUrl}`);
+  const manifest = (await res.json()) as CivicAtlasHttpManifest;
+  const baseUrl = normalizedUrl.slice(0, normalizedUrl.lastIndexOf("/") + 1);
+  const indexUrl = `${baseUrl}${manifest.indexCarFilename}`;
+  const idxRes = await fetch(indexUrl);
+  if (!idxRes.ok) throw new Error(`Failed to fetch atlas index CAR (${idxRes.status}) from ${indexUrl}`);
+  const indexBytes = new Uint8Array(await idxRes.arrayBuffer());
+  const session = await CivicAtlasSession.fromIndexCarBytes(indexBytes, { verifyHashes: true });
+  const typeCode =
+    expectedType ??
+    session.index.acts[0]?.type ??
+    manifest.corpusId.replace(/^uk-/, "");
+  const mounted: MountedCorpus = {
+    corpusId: manifest.corpusId,
+    type: typeCode,
+    baseUrl,
+    manifest,
+    session,
+  };
+  civicCorpora.set(typeCode, mounted);
+  return mounted;
+}
+
+async function ensureCivicCorpusByType(typeCode: string): Promise<MountedCorpus | null> {
+  const existing = civicCorpora.get(typeCode);
+  if (existing) return existing;
+  const entry = getCatalogEntryByType(typeCode);
+  if (!entry) return null;
+  let inflight = civicLoadPromises.get(typeCode);
+  if (!inflight) {
+    const manifestUrl = `${civicCatalogBaseUrl}${entry.manifestPath}`;
+    inflight = mountSingleManifest(manifestUrl, typeCode).finally(() => {
+      civicLoadPromises.delete(typeCode);
+    });
+    civicLoadPromises.set(typeCode, inflight);
+  }
+  return inflight;
+}
+
+async function ensureCorpusGraphLoaded(corpus: MountedCorpus): Promise<void> {
+  if (corpus.session.isGraphLoaded()) return;
+  if (!corpus.manifest.graphCarFilename) return;
+  if (!corpus.graphPromise) {
+    const graphUrl = `${corpus.baseUrl}${corpus.manifest.graphCarFilename}`;
+    corpus.graphPromise = (async () => {
+      const res = await fetch(graphUrl);
+      if (!res.ok) throw new Error(`Failed to fetch graph CAR (${res.status}) from ${graphUrl}`);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      await corpus.session.loadGraphCarBytes(bytes, { verifyHashes: true });
+    })().catch((err) => {
+      delete corpus.graphPromise;
+      throw err;
+    });
+  }
+  await corpus.graphPromise;
+}
+
+async function ensureCorpusSliceLoaded(corpus: MountedCorpus, sliceId: string): Promise<void> {
+  if (corpus.session.isSliceLoaded(sliceId)) return;
+  const desc = corpus.session.getSliceDescriptor(sliceId);
+  if (!desc) throw new Error(`Unknown civic slice "${sliceId}" in ${corpus.corpusId}`);
+  const url = `${corpus.baseUrl.replace(/\/+$/, "")}/${desc.filename.replace(/^\/+/, "")}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to fetch slice CAR (${res.status}) from ${url}`);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  await corpus.session.loadSliceCarBytes(sliceId, bytes, { verifyHashes: true });
+}
+
+function getPrimaryMountedCorpus(): MountedCorpus | null {
+  if (primaryCivicCorpusId) {
+    for (const c of civicCorpora.values()) {
+      if (c.corpusId === primaryCivicCorpusId) return c;
+    }
+  }
+  return civicCorpora.values().next().value ?? null;
+}
+
+async function resolveCorpusForFrame(activeBases: readonly BasePairSpec[]): Promise<MountedCorpus | null> {
+  if (activeBases.length >= 2) {
+    const step1 = activeBases[1]!;
+    // Check already-mounted corpora first
+    for (const c of civicCorpora.values()) {
+      const sample = c.session.index.acts.find((a) => a.baseCoords.length >= 2);
+      if (sample && sample.baseCoords[1] === `${step1.B0}:${step1.B1}`) {
+        return c;
+      }
+    }
+    // Otherwise lazy-hydrate from federated catalog!
+    const catEntry = getCatalogEntryByStep(step1);
+    if (catEntry) {
+      return ensureCivicCorpusByType(catEntry.type);
+    }
+  }
+  return getPrimaryMountedCorpus();
+}
+
+async function resolveCorpusForActId(idPath: string): Promise<MountedCorpus | null> {
+  const slashIdx = idPath.indexOf("/");
+  if (slashIdx > 0) {
+    const typeCode = idPath.slice(0, slashIdx);
+    const byType = await ensureCivicCorpusByType(typeCode);
+    if (byType && byType.session.getActEntry(idPath)) return byType;
+  }
+  for (const c of civicCorpora.values()) {
+    if (c.session.getActEntry(idPath)) return c;
+  }
+  return null;
+}
+
+function buildCivicStatusPayload() {
+  if (!civicCatalog && civicCorpora.size === 0) return { available: false };
+  const primary = getPrimaryMountedCorpus();
+  const loadedSlices: string[] = [];
+  const allSlices = [];
+  for (const c of civicCorpora.values()) {
+    loadedSlices.push(...c.session.getLoadedSliceIds());
+    allSlices.push(...c.session.index.slices);
+  }
+  return {
+    available: true,
+    federated: Boolean(civicCatalog),
+    corpusId: civicCatalog ? "uk-all" : (primary?.corpusId ?? "uk"),
+    generatedAt: civicCatalog?.generatedAt ?? primary?.session.index.generatedAt ?? "",
+    rootSnapshotCid: primary?.session.rootSnapshotCid ?? "",
+    totals: civicCatalog?.totals ?? primary?.session.index.totals,
+    corpora: civicCatalog?.corpora ?? [],
+    loadedCorpora: [...civicCorpora.keys()].sort(),
+    slices: allSlices,
+    loadedSlices: loadedSlices.sort(),
+    manifest: primary?.manifest ?? null,
+    catalog: civicCatalog,
+  };
+}
 
 function hexToBytes(hex: string): Uint8Array {
   const clean = hex.trim().replace(/^0x/i, "").replace(/\s+/g, "");
@@ -392,10 +585,25 @@ async function ensureInit(opts?: { genesisUrl?: string | null }): Promise<void> 
   await initPromise;
 }
 
-function buildInitPayload() {
+async function buildInitPayload() {
   const lazy = loadLazyBrowserFrame({ activeBases: [], timeline: ROOT_TIMELINE });
+  const primary = getPrimaryMountedCorpus();
+  const merged = await mergeCivicAtlasIntoFrame({
+    session: primary?.session ?? null,
+    catalog: civicCatalog,
+    ensureSliceLoaded: (sid) =>
+      primary ? ensureCorpusSliceLoaded(primary, sid) : Promise.resolve(),
+    activeBases: [],
+    existingPortals: lazy.portals,
+    existingMints: lazy.mints,
+    existingContainers: lazy.containers,
+    totalActiveMints: lazy.totalActiveMints,
+    totalWorkspaceMints: lazy.totalWorkspaceMints,
+    totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
+    landingCache: coordsCache,
+  });
   const anchorP =
-    lazy.mints[1] ? BigInt(lazy.mints[1].p) : lazy.mints[0] ? BigInt(lazy.mints[0].p) : 1009n;
+    merged.mints[1] ? BigInt(merged.mints[1].p) : merged.mints[0] ? BigInt(merged.mints[0].p) : 1009n;
   const groove = buildGrooveState({ presetId: "root", p: anchorP, cellBits: 5 });
   return {
     serverVersion: "m8-v4",
@@ -404,16 +612,17 @@ function buildInitPayload() {
     lensPresets: getPruferLensPresets(),
     wakes: getLandmarkWakes(),
     groove,
-    mints: lazy.mints,
+    mints: merged.mints,
     frame: lazy.frame,
     plan: lazy.plan,
-    portals: lazy.portals,
-    containers: lazy.containers,
-    totalActiveMints: lazy.totalActiveMints,
+    portals: merged.portals,
+    containers: merged.containers,
+    civicEdges: merged.civicEdges,
+    totalActiveMints: merged.totalActiveMints,
     activeOffset: lazy.activeOffset,
     hasMoreActiveMints: lazy.hasMoreActiveMints,
-    totalWorkspaceMints: lazy.totalWorkspaceMints,
-    totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
+    totalWorkspaceMints: merged.totalWorkspaceMints,
+    totalWorkspaceWireBytes: merged.totalWorkspaceWireBytes,
     dag: dagStore.getSummary(),
   };
 }
@@ -469,17 +678,35 @@ async function handleRpc(method: string, params: Record<string, unknown> = {}): 
         ...(maxActiveMints !== undefined ? { maxActiveMints } : {}),
         ...(activeOffset !== undefined ? { activeOffset } : {}),
       });
-      return {
-        ...lazy.frame,
-        plan: lazy.plan,
-        portals: lazy.portals,
-        mints: lazy.mints,
-        containers: lazy.containers,
+      const activeCorpus = await resolveCorpusForFrame(baseSpecs);
+      const merged = await mergeCivicAtlasIntoFrame({
+        session: activeCorpus?.session ?? null,
+        catalog: civicCatalog,
+        ensureSliceLoaded: (sid) =>
+          activeCorpus ? ensureCorpusSliceLoaded(activeCorpus, sid) : Promise.resolve(),
+        activeBases: baseSpecs,
+        existingPortals: lazy.portals,
+        existingMints: lazy.mints,
+        existingContainers: lazy.containers,
         totalActiveMints: lazy.totalActiveMints,
-        activeOffset: lazy.activeOffset,
-        hasMoreActiveMints: lazy.hasMoreActiveMints,
         totalWorkspaceMints: lazy.totalWorkspaceMints,
         totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
+        landingCache: coordsCache,
+        ...(maxPortals !== undefined ? { maxPortals } : {}),
+      });
+      return {
+        ...lazy.frame,
+        enrichedSpecs: merged.enrichedActiveBases,
+        plan: lazy.plan,
+        portals: merged.portals,
+        mints: merged.mints,
+        containers: merged.containers,
+        civicEdges: merged.civicEdges,
+        totalActiveMints: merged.totalActiveMints,
+        activeOffset: lazy.activeOffset,
+        hasMoreActiveMints: lazy.hasMoreActiveMints,
+        totalWorkspaceMints: merged.totalWorkspaceMints,
+        totalWorkspaceWireBytes: merged.totalWorkspaceWireBytes,
       };
     }
 
@@ -921,6 +1148,296 @@ async function handleRpc(method: string, params: Record<string, unknown> = {}): 
         mimeType: loaded.manifest.mimeType,
         filename: loaded.manifest.filename,
         bytes: loaded.bytes,
+      };
+    }
+
+    // ── Civic Legislation Atlas RPCs (pure browser Web Worker) ─────────────
+    case "civic-load-atlas": {
+      const rawManifestUrl = String(params["manifestUrl"] ?? "").trim();
+      if (!rawManifestUrl) throw new Error("manifestUrl is required");
+      const manifestUrl = normalizeRemoteAtlasUrl(rawManifestUrl);
+      const res = await fetch(manifestUrl);
+      if (!res.ok) throw new Error(`Failed to fetch atlas manifest (${res.status})`);
+      const doc = (await res.json()) as Record<string, unknown>;
+      const baseUrl = manifestUrl.slice(0, manifestUrl.lastIndexOf("/") + 1);
+
+      // Reset previous mounts
+      civicCatalog = null;
+      civicCatalogBaseUrl = "";
+      primaryCivicCorpusId = null;
+      civicCorpora.clear();
+      civicLoadPromises.clear();
+
+      if (doc["kind"] === "aesa-civic-catalog-v1" && Array.isArray(doc["corpora"])) {
+        const cat = doc as unknown as CivicAtlasCatalog;
+        civicCatalog = cat;
+        civicCatalogBaseUrl = baseUrl;
+        primaryCivicCorpusId = cat.defaultCorpusId;
+        // Eagerly hydrate ONLY the tiny default corpus index (e.g. `ukpga`) in the background/boot
+        // so L0 search works immediately while all 18 types appear as instant portals in `Root M -> uk`!
+        const defEntry =
+          cat.corpora.find((c) => c.corpusId === cat.defaultCorpusId) ?? cat.corpora[0];
+        if (defEntry) {
+          await ensureCivicCorpusByType(defEntry.type).catch(() => null);
+        }
+      } else {
+        const manifest = doc as unknown as CivicAtlasHttpManifest;
+        const indexUrl = `${baseUrl}${manifest.indexCarFilename}`;
+        const idxRes = await fetch(indexUrl);
+        if (!idxRes.ok) throw new Error(`Failed to fetch atlas index CAR (${idxRes.status})`);
+        const indexBytes = new Uint8Array(await idxRes.arrayBuffer());
+        const session = await CivicAtlasSession.fromIndexCarBytes(indexBytes, { verifyHashes: true });
+        const typeCode = session.index.acts[0]?.type ?? manifest.corpusId.replace(/^uk-/, "");
+        civicCorpora.set(typeCode, {
+          corpusId: manifest.corpusId,
+          type: typeCode,
+          baseUrl,
+          manifest,
+          session,
+        });
+        primaryCivicCorpusId = manifest.corpusId;
+      }
+
+      return buildCivicStatusPayload();
+    }
+
+    case "civic-status": {
+      return buildCivicStatusPayload();
+    }
+
+    case "civic-search": {
+      if (!civicCatalog && civicCorpora.size === 0) throw new Error("No Civic Atlas loaded");
+      const q = String(params["q"] ?? "");
+      const limit = Number(params["limit"] ?? 30);
+      const xmlOnly = Boolean(params["xmlOnly"]);
+      const yearMin =
+        params["yearMin"] !== undefined && params["yearMin"] !== ""
+          ? Number(params["yearMin"])
+          : undefined;
+      const yearMax =
+        params["yearMax"] !== undefined && params["yearMax"] !== ""
+          ? Number(params["yearMax"])
+          : undefined;
+      let type = typeof params["type"] === "string" && params["type"] ? params["type"] : undefined;
+
+      // Auto-detect explicit type prefix in query (e.g. `uksi/2024/12`, `asp/2023/1`, `type:ssi`)
+      const typeOp = q.match(/\btype:([a-z]+)\b/i);
+      if (typeOp) type = typeOp[1]!.toLowerCase();
+      const idPrefix = q.trim().match(/^([a-z]{2,6})\//i);
+      if (!type && idPrefix && getCatalogEntryByType(idPrefix[1]!.toLowerCase())) {
+        type = idPrefix[1]!.toLowerCase();
+      }
+      const cleanedQ = q.replace(/\btype:[a-z]+\b/gi, " ").trim();
+
+      if (type) {
+        await ensureCivicCorpusByType(type);
+      } else if (civicCorpora.size === 0 && civicCatalog && civicCatalog.corpora.length > 0) {
+        const defEntry =
+          civicCatalog.corpora.find((c) => c.corpusId === civicCatalog!.defaultCorpusId) ??
+          civicCatalog.corpora[0]!;
+        await ensureCivicCorpusByType(defEntry.type);
+      }
+
+      const targets: MountedCorpus[] = type
+        ? (civicCorpora.get(type) ? [civicCorpora.get(type)!] : [])
+        : [...civicCorpora.values()];
+
+      const t0 = performance.now();
+      const allHits: L0ActSearchHit[] = [];
+      for (const c of targets) {
+        const sub = c.session.searchActs(cleanedQ, {
+          limit,
+          xmlOnly,
+          ...(type ? { type } : {}),
+          ...(yearMin !== undefined && Number.isFinite(yearMin) ? { yearMin } : {}),
+          ...(yearMax !== undefined && Number.isFinite(yearMax) ? { yearMax } : {}),
+        });
+        allHits.push(...sub);
+      }
+      allHits.sort((a, b) => (b.score !== a.score ? b.score - a.score : b.act.year - a.act.year));
+      return {
+        query: q,
+        elapsedMs: Math.round((performance.now() - t0) * 100) / 100,
+        searchedCorpora: targets.map((c) => c.type),
+        hits: allHits.slice(0, limit),
+      };
+    }
+
+    case "civic-fulltext": {
+      if (!civicCatalog && civicCorpora.size === 0) throw new Error("No Civic Atlas loaded");
+      const q = String(params["q"] ?? "").trim();
+      if (!q) return { query: "", elapsedMs: 0, searchedSlices: [], hits: [] };
+      const limit = Number(params["limit"] ?? 25);
+      const reqType = typeof params["type"] === "string" && params["type"] ? params["type"] : undefined;
+      if (reqType) await ensureCivicCorpusByType(reqType);
+      const targets = reqType
+        ? (civicCorpora.get(reqType) ? [civicCorpora.get(reqType)!] : [])
+        : [...civicCorpora.values()];
+      if (targets.length === 0) throw new Error("No Civic Atlas corpus loaded");
+
+      const explicitSlices: string[] = Array.isArray(params["slices"])
+        ? (params["slices"] as string[])
+        : [];
+      const yearNum = typeof params["year"] === "number" ? params["year"] : Number(params["year"]);
+
+      const searchedSlices: string[] = [];
+      const mergedHits: L1SectionSearchHit[] = [];
+      const t0 = performance.now();
+
+      for (const corpus of targets) {
+        let targetSlices: string[] = [];
+        if (explicitSlices.length > 0) {
+          targetSlices = explicitSlices.filter((sid) => corpus.session.getSliceDescriptor(sid) !== null);
+        } else if (Number.isFinite(yearNum) && yearNum > 0) {
+          targetSlices = corpus.session.index.slices
+            .filter((s) => s.years.includes(yearNum))
+            .slice(0, 6)
+            .map((s) => s.sliceId);
+        } else {
+          const l0 = corpus.session.searchActs(q, { xmlOnly: true, limit: 25 });
+          const set = new Set<string>(corpus.session.getLoadedSliceIds().slice(0, 3));
+          for (const h of l0) {
+            if (h.act.sliceId) set.add(h.act.sliceId);
+            if (set.size >= 4) break;
+          }
+          if (set.size === 0) {
+            for (const s of corpus.session.index.slices.slice(0, 3)) set.add(s.sliceId);
+          }
+          targetSlices = [...set];
+        }
+        for (const sid of targetSlices) {
+          await ensureCorpusSliceLoaded(corpus, sid);
+          searchedSlices.push(sid);
+        }
+        if (targetSlices.length > 0) {
+          mergedHits.push(...corpus.session.searchSections(q, { sliceIds: targetSlices, limit }));
+        }
+      }
+
+      mergedHits.sort((a, b) => b.score - a.score);
+      const loadedSlices: string[] = [];
+      for (const c of civicCorpora.values()) loadedSlices.push(...c.session.getLoadedSliceIds());
+      return {
+        query: q,
+        elapsedMs: Math.round((performance.now() - t0) * 100) / 100,
+        searchedSlices,
+        loadedSlices: loadedSlices.sort(),
+        hits: mergedHits.slice(0, limit),
+      };
+    }
+
+    case "civic-act": {
+      const idPath = String(params["id"] ?? "").trim();
+      const corpus = await resolveCorpusForActId(idPath);
+      if (!corpus) throw new Error(`Act "${idPath}" not found`);
+      const entry = corpus.session.getActEntry(idPath);
+      if (!entry) throw new Error(`Act "${idPath}" not found`);
+      if (entry.sliceId) await ensureCorpusSliceLoaded(corpus, entry.sliceId);
+      // Lazy-load external graph CAR when opening an Act so citations & inbound links are live!
+      await ensureCorpusGraphLoaded(corpus).catch(() => {});
+      const bundle = corpus.session.getActBundle(idPath);
+      const graph = corpus.session.getActGraph(idPath);
+      return {
+        entry,
+        yearBaseSpecs: buildCivicActYearSpecs(entry),
+        bundle,
+        graph: {
+          outboundCount: graph.outbound.length,
+          inboundCount: graph.inbound.length,
+          outbound: graph.outbound.slice(0, 120),
+          inbound: graph.inbound.slice(0, 120),
+        },
+        loadedSlices: corpus.session.getLoadedSliceIds(),
+      };
+    }
+
+    case "civic-section": {
+      const uri = String(params["uri"] ?? "").trim();
+      const cid = String(params["cid"] ?? "").trim();
+      if (uri) {
+        const hashIdx = uri.indexOf("#");
+        const actId = hashIdx > 0 ? uri.slice(0, hashIdx) : "";
+        const corpus = await resolveCorpusForActId(actId);
+        if (!corpus) throw new Error(`Section "${uri}" not found`);
+        const entry = corpus.session.getActEntry(actId);
+        if (entry?.sliceId) await ensureCorpusSliceLoaded(corpus, entry.sliceId);
+        const res = corpus.session.getSectionByCanonicalUri(uri);
+        if (!res) throw new Error(`Section "${uri}" not found`);
+        return { sectionBlockCid: res.sectionBlockCid, section: res.section, actIdPath: res.act.idPath };
+      }
+      if (cid) {
+        const sid = typeof params["sliceId"] === "string" ? params["sliceId"] : "";
+        for (const corpus of civicCorpora.values()) {
+          if (sid && corpus.session.getSliceDescriptor(sid)) {
+            await ensureCorpusSliceLoaded(corpus, sid);
+          }
+          const section = corpus.session.getSectionBlock(cid);
+          if (section) return { sectionBlockCid: cid, section };
+        }
+        throw new Error(`Section CID "${cid}" not found`);
+      }
+      throw new Error("uri or cid required");
+    }
+
+    case "civic-receipt": {
+      const uri = String(params["uri"] ?? "").trim();
+      const hashIdx = uri.indexOf("#");
+      const actId = hashIdx > 0 ? uri.slice(0, hashIdx) : "";
+      const corpus = await resolveCorpusForActId(actId);
+      if (!corpus) throw new Error(`Clause "${uri}" not found`);
+      const entry = corpus.session.getActEntry(actId);
+      if (entry?.sliceId) await ensureCorpusSliceLoaded(corpus, entry.sliceId);
+      const receipt = corpus.session.exportSectionReceiptCar(uri);
+      return {
+        filename: `${uri.replace(/[^a-zA-Z0-9_-]+/g, "_")}.receipt.car`,
+        rootSnapshotCid: receipt.rootSnapshotCid,
+        actMintCid: receipt.actMintCid,
+        sectionBlockCid: receipt.sectionBlockCid,
+        bytes: receipt.carBytes,
+      };
+    }
+
+    case "civic-pin-act": {
+      const idPath = String(params["idPath"] ?? "").trim();
+      const corpus = await resolveCorpusForActId(idPath);
+      if (!corpus) throw new Error(`Act "${idPath}" not found`);
+      const entry = corpus.session.getActEntry(idPath);
+      if (!entry?.sliceId || !entry.actMintCid) throw new Error(`Act "${idPath}" has no verifiable mint`);
+      await ensureCorpusSliceLoaded(corpus, entry.sliceId);
+      const actWire = corpus.session.getBlock(entry.actMintCid);
+      const anchorWire = entry.anchorMintCid ? corpus.session.getBlock(entry.anchorMintCid) : null;
+      if (!actWire) throw new Error("Act mint wire missing");
+      const baseLabels = labelsForCivicAct(entry);
+      const baseSpecs = entry.baseCoords.map((pair, idx) => {
+        const [B0, B1] = pair.split(":");
+        return { B0: B0!, B1: B1!, label: baseLabels[idx] ?? `b${idx}` };
+      });
+      await dagStore.rememberBaseLabels(baseSpecs);
+      const mintCids: string[] = [];
+      mintCids.push((await dagStore.putMintWire(actWire)).cid);
+      if (anchorWire) mintCids.push((await dagStore.putMintWire(anchorWire)).cid);
+      await dagStore.commitSnapshot({
+        mintCids,
+        reason: "peer-witness",
+        note: `Pinned civic statute ${entry.idPath} (${entry.title})`,
+      });
+      const lazy = loadLazyBrowserFrame({ activeBases: baseSpecs, timeline: ROOT_TIMELINE });
+      return {
+        pinnedIdPath: entry.idPath,
+        baseSpecs,
+        dag: dagStore.getSummary(),
+        frame: {
+          ...lazy.frame,
+          plan: lazy.plan,
+          portals: lazy.portals,
+          mints: lazy.mints,
+          containers: lazy.containers,
+          totalActiveMints: lazy.totalActiveMints,
+          activeOffset: lazy.activeOffset,
+          hasMoreActiveMints: lazy.hasMoreActiveMints,
+          totalWorkspaceMints: lazy.totalWorkspaceMints,
+          totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
+        },
       };
     }
 
