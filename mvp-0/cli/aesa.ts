@@ -25,7 +25,7 @@ import {
   createAesaApiServer,
 } from "../api/index.ts";
 import { WitnessDagStore } from "../storage/index.ts";
-import { AesaP2pNode, pullCarFromIpfs, pushCarToKubo } from "../transport/index.ts";
+import { pullCarFromIpfs, pushCarToKubo } from "../transport/ipfs-bridge.ts";
 import {
   BlindVaultSyncClient,
   BlindWitnessRelay,
@@ -449,6 +449,7 @@ async function main(): Promise<void> {
       flags["modulus"] !== undefined && flags["residue"] !== undefined
         ? [{ modulus: String(flags["modulus"]), residue: String(flags["residue"]) }]
         : [];
+    const { AesaP2pNode } = await import("../transport/libp2p-node.ts");
     const p2p = new AesaP2pNode(api, {
       listenAddrs,
       bootstrapAddrs,
