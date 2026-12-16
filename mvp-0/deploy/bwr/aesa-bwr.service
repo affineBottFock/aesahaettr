@@ -1,5 +1,5 @@
 [Unit]
-Description=Aesahaettr Blind Witness Relay (HTTP 402 XMR402 Vault Sync)
+Description=Aesahaettr Blind Witness Relay (HTTP 402 XMR402 + L402 Vault Sync)
 After=network-online.target aesa-monero-wallet-rpc.service
 Wants=aesa-monero-wallet-rpc.service
 
@@ -13,9 +13,6 @@ ExecStart=/bin/sh -c 'exec /usr/bin/node --experimental-strip-types cli/aesa.ts 
   --host "${AESA_BWR_HOST}" \
   --port "${AESA_BWR_PORT}" \
   --root "${AESA_BWR_ROOT}" \
-  --monero-rpc "${AESA_MONERO_RPC_URL}" \
-  --monero-account "${AESA_MONERO_ACCOUNT}" \
-  --monero-min-conf "${AESA_MONERO_MIN_CONF}" \
   --cors "${AESA_BWR_CORS}"'
 Restart=always
 RestartSec=5

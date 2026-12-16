@@ -29,10 +29,12 @@ import { pullCarFromIpfs, pushCarToKubo } from "../transport/ipfs-bridge.ts";
 import {
   BlindVaultSyncClient,
   BlindWitnessRelay,
+  createLightningL402Rail,
   createLocalPaymentRails,
   createMoneroXmr402Rail,
   loadOrCreateRelayRootSecret,
   type PaymentRail,
+  type PaymentRailKind,
   type RelayTierId,
 } from "../relay/index.ts";
 import {
@@ -101,8 +103,8 @@ function usage(): string {
     "  aesa announce <http://broker-host:port> [--endpoint URL] [--modulus Q --residue r] [--ttl 3600] [--token SECRET] [--store .aesa-store]",
     "  aesa discover <http://broker-host:port> [--top 5] [--min-sim 0.3] [--modulus Q --residue r] [--auto-sync] [--token SECRET] [--store .aesa-store]",
     "  aesa serve [--port 4180] [--host 127.0.0.1] [--token SECRET] [--cors '*'] [--store .aesa-store] [--alg ed25519|ml-dsa-65]",
-    "  aesa relay [--port 4202] [--host 127.0.0.1] [--root .aesa-relay] [--monero-rpc URL] [--monero-user U --monero-pass P] [--monero-account 0] [--monero-min-conf 1] [--mock-rails] [--admin-token SECRET] [--public-reads] [--allow-plaintext] [--cors '*']",
-    "  aesa buy-pass --relay <url> --vault <id> [--tier pass-100mb] [--poll] [--interval 5000] [--timeout 1800] [--out .aesa-pass]",
+    "  aesa relay [--port 4202] [--host 127.0.0.1] [--root .aesa-relay] [--monero-rpc URL] [--monero-user U --monero-pass P] [--monero-account 0] [--monero-min-conf 1] [--phoenixd-url URL --phoenixd-pass P] [--lnbits-url URL --lnbits-key K] [--mock-rails] [--admin-token SECRET] [--public-reads] [--allow-plaintext] [--cors '*']",
+    "  aesa buy-pass --relay <url> --vault <id> [--rail xmr402|l402] [--tier pass-100mb] [--poll] [--interval 5000] [--timeout 1800] [--out .aesa-pass]",
     "  aesa watch <folderDir> --relay <url> --vault <id> (--auth <header> | --auth-file <path>) (--key-file path | --key B64|HEX | --passphrase P) [--interval 5000] [--once]",
     "  aesa status [--store .aesa-store]",
   ].join("\n");
@@ -236,6 +238,22 @@ async function main(): Promise<void> {
         ? flags["monero-min-conf"]
         : process.env["AESA_MONERO_MIN_CONF"] ?? 1,
     );
+    const phoenixdUrl =
+      typeof flags["phoenixd-url"] === "string"
+        ? flags["phoenixd-url"]
+        : process.env["AESA_PHOENIXD_URL"];
+    const phoenixdPass =
+      typeof flags["phoenixd-pass"] === "string"
+        ? flags["phoenixd-pass"]
+        : process.env["AESA_PHOENIXD_PASS"];
+    const lnbitsUrl =
+      typeof flags["lnbits-url"] === "string"
+        ? flags["lnbits-url"]
+        : process.env["AESA_LNBITS_URL"];
+    const lnbitsKey =
+      typeof flags["lnbits-key"] === "string"
+        ? flags["lnbits-key"]
+        : process.env["AESA_LNBITS_INVOICE_KEY"];
 
     const rootSecret = loadOrCreateRelayRootSecret(rootDir);
     const rails: PaymentRail[] = [];
@@ -257,6 +275,36 @@ async function main(): Promise<void> {
       const height = await live.rpc.getHeight();
       rails.push(live.rail);
       railLabels.push(`xmr402(live rpc v${ver.version}, height=${height}, minConf=${live.minConfirmations})`);
+    }
+
+    if (phoenixdUrl && lnbitsUrl) {
+      throw new Error("Configure only one live Lightning backend at a time (either phoenixd OR lnbits)");
+    }
+
+    if (phoenixdUrl) {
+      if (!phoenixdPass) {
+        throw new Error("phoenixd backend requires --phoenixd-pass or AESA_PHOENIXD_PASS");
+      }
+      const liveLn = createLightningL402Rail({
+        backend: "phoenixd",
+        rootSecret,
+        phoenixd: { url: phoenixdUrl, password: phoenixdPass },
+      });
+      const info = await liveLn.client.getInfo();
+      rails.push(liveLn.rail);
+      railLabels.push(`l402(live ${info.label})`);
+    } else if (lnbitsUrl) {
+      if (!lnbitsKey) {
+        throw new Error("LNbits backend requires --lnbits-key or AESA_LNBITS_INVOICE_KEY");
+      }
+      const liveLn = createLightningL402Rail({
+        backend: "lnbits",
+        rootSecret,
+        lnbits: { url: lnbitsUrl, invoiceKey: lnbitsKey },
+      });
+      const info = await liveLn.client.getInfo();
+      rails.push(liveLn.rail);
+      railLabels.push(`l402(live ${info.label})`);
     }
 
     if (rails.length === 0 || Boolean(flags["mock-rails"])) {
@@ -295,11 +343,16 @@ async function main(): Promise<void> {
       (typeof flags["relay"] === "string" ? flags["relay"] : process.env["AESA_RELAY_URL"])?.replace(/\/+$/, "");
     const vaultId = typeof flags["vault"] === "string" ? flags["vault"] : process.env["AESA_VAULT_ID"];
     const tierId = (typeof flags["tier"] === "string" ? flags["tier"] : "pass-100mb") as RelayTierId;
+    const railFlag = typeof flags["rail"] === "string" ? flags["rail"].toLowerCase() : "xmr402";
+    if (railFlag !== "xmr402" && railFlag !== "l402") {
+      throw new Error(`Unsupported --rail "${railFlag}" (expected xmr402 or l402)`);
+    }
+    const rail: PaymentRailKind = railFlag;
     const poll = Boolean(flags["poll"]);
     const outPath = typeof flags["out"] === "string" ? resolve(flags["out"]) : null;
     const intervalMs = Math.max(
       1000,
-      Number(typeof flags["interval"] === "string" ? flags["interval"] : 5000),
+      Number(typeof flags["interval"] === "string" ? flags["interval"] : rail === "l402" ? 2000 : 5000),
     );
     const timeoutSec = Math.max(
       10,
@@ -308,34 +361,46 @@ async function main(): Promise<void> {
 
     if (!relayUrl || !vaultId) {
       throw new Error(
-        "Usage: aesa buy-pass --relay <url> --vault <id> [--tier pass-10mb|pass-100mb|pass-1gb] [--poll] [--out .aesa-pass]",
+        "Usage: aesa buy-pass --relay <url> --vault <id> [--rail xmr402|l402] [--tier pass-10mb|pass-100mb|pass-1gb] [--poll] [--out .aesa-pass]",
       );
     }
 
     const chalRes = await fetch(`${relayUrl}/relay/challenge`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ vaultId, rail: "xmr402", tierId }),
+      body: JSON.stringify({ vaultId, rail, tierId }),
     });
     if (!chalRes.ok) {
       throw new Error(`Challenge request failed (HTTP ${chalRes.status}): ${await chalRes.text()}`);
     }
     const chal = (await chalRes.json()) as {
+      rail: PaymentRailKind;
       challengeId: string;
       macaroon: string;
-      subaddress: string;
-      amountPiconero: string;
+      tier: { priceSats?: number; label?: string };
+      // XMR402
+      subaddress?: string;
+      amountPiconero?: string;
       amountXmr?: string;
       moneroUri?: string;
+      // L402
+      invoice?: string;
+      paymentHash?: string;
       expiresAt: string;
     };
 
-    console.error(`\n[xmr402] Blind Witness Relay Pass Challenge`);
+    console.error(`\n[${rail}] Blind Witness Relay Pass Challenge`);
     console.error(`  Vault ID    : ${vaultId}`);
     console.error(`  Tier        : ${tierId}`);
-    console.error(`  Amount      : ${chal.amountXmr ?? chal.amountPiconero} XMR (${chal.amountPiconero} piconero)`);
-    console.error(`  Subaddress  : ${chal.subaddress}`);
-    if (chal.moneroUri) console.error(`  Monero URI  : ${chal.moneroUri}`);
+    if (rail === "l402") {
+      console.error(`  Amount      : ${chal.tier?.priceSats ?? "?"} sats`);
+      console.error(`  BOLT11      : ${chal.invoice ?? "(missing)"}`);
+      if (chal.paymentHash) console.error(`  PaymentHash : ${chal.paymentHash}`);
+    } else {
+      console.error(`  Amount      : ${chal.amountXmr ?? chal.amountPiconero} XMR (${chal.amountPiconero} piconero)`);
+      console.error(`  Subaddress  : ${chal.subaddress ?? "(missing)"}`);
+      if (chal.moneroUri) console.error(`  Monero URI  : ${chal.moneroUri}`);
+    }
     console.error(`  Expires At  : ${chal.expiresAt}\n`);
 
     if (!poll) {
@@ -343,7 +408,9 @@ async function main(): Promise<void> {
       return;
     }
 
-    console.error(`[xmr402] Waiting for Monero payment (polling every ${(intervalMs / 1000).toFixed(1)}s)...`);
+    console.error(
+      `[${rail}] Waiting for ${rail === "l402" ? "Lightning" : "Monero"} payment (polling every ${(intervalMs / 1000).toFixed(1)}s)...`,
+    );
     const deadline = Date.now() + timeoutSec * 1000;
     while (Date.now() < deadline) {
       const claimRes = await fetch(`${relayUrl}/relay/claim`, {
@@ -353,12 +420,16 @@ async function main(): Promise<void> {
       });
       const claimJson = (await claimRes.json()) as {
         paid?: boolean;
+        rail?: string;
         authorization?: string;
         token?: string;
         txid?: string;
+        paymentHash?: string;
         confirmations?: number;
         minConfirmations?: number;
         receivedPiconero?: string;
+        receivedSats?: number;
+        requiredSats?: number;
         reason?: string;
         error?: string;
       };
@@ -371,9 +442,9 @@ async function main(): Promise<void> {
           } catch {
             // non-POSIX
           }
-          console.error(`[xmr402] Payment confirmed! Saved Bearer pass (0600) -> ${outPath}`);
+          console.error(`[${rail}] Payment confirmed! Saved Bearer pass (0600) -> ${outPath}`);
         } else {
-          console.error(`[xmr402] Payment confirmed!`);
+          console.error(`[${rail}] Payment confirmed!`);
         }
         console.log(JSON.stringify(claimJson, null, 2));
         return;
@@ -381,12 +452,18 @@ async function main(): Promise<void> {
       if (claimRes.status !== 202) {
         throw new Error(`Claim failed (HTTP ${claimRes.status}): ${claimJson.error ?? claimJson.reason ?? "unknown"}`);
       }
-      console.error(
-        `[xmr402] Pending: ${claimJson.reason ?? "waiting"} (received=${claimJson.receivedPiconero ?? "0"}, conf=${claimJson.confirmations ?? 0}/${claimJson.minConfirmations ?? 1})`,
-      );
+      if (rail === "l402") {
+        console.error(
+          `[l402] Pending: ${claimJson.reason ?? "waiting"} (received=${claimJson.receivedSats ?? 0}/${claimJson.requiredSats ?? "?"} sats)`,
+        );
+      } else {
+        console.error(
+          `[xmr402] Pending: ${claimJson.reason ?? "waiting"} (received=${claimJson.receivedPiconero ?? "0"}, conf=${claimJson.confirmations ?? 0}/${claimJson.minConfirmations ?? 1})`,
+        );
+      }
       await new Promise((r) => setTimeout(r, intervalMs));
     }
-    throw new Error(`Timed out after ${timeoutSec}s waiting for Monero payment confirmation`);
+    throw new Error(`Timed out after ${timeoutSec}s waiting for ${rail === "l402" ? "Lightning" : "Monero"} payment confirmation`);
   }
 
   if (cmd === "watch") {

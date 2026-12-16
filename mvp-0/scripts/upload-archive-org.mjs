@@ -159,9 +159,11 @@ async function putFileWithRetry({
     "Content-Length": String(file.size),
     "Content-Type": file.rel.endsWith(".json")
       ? "application/json; charset=utf-8"
-      : file.rel.endsWith(".car")
-        ? "application/octet-stream"
-        : "text/plain; charset=utf-8",
+      : file.rel.endsWith(".torrent")
+        ? "application/x-bittorrent"
+        : file.rel.endsWith(".car")
+          ? "application/octet-stream"
+          : "text/plain; charset=utf-8",
     "x-archive-auto-make-bucket": "1",
     "x-archive-queue-derive": "0",
     "x-archive-ignore-preexisting-bucket": "1",

@@ -47,8 +47,10 @@ import {
 import { isEncryptedPayload, type SignatureAlgorithm } from "../userland/index.ts";
 import {
   DEFAULT_RELAY_TIERS,
+  L402PaymentRail,
   Xmr402PaymentRail,
   issueRelayBearerPass,
+  peekChallengeTokenRail,
   verifyRelayBearerPass,
   type PaymentChallenge,
   type PaymentRail,
@@ -578,8 +580,8 @@ export class BlindWitnessRelay {
           return;
         }
 
-        // Zero-friction XMR402 subaddress claim endpoint:
-        // Poll with `{ token }` after sending XMR to the challenge's subaddress -> returns `Bearer bwr1.<...>` pass!
+        // Zero-friction payment claim endpoint (supports BOTH XMR402 subaddress polling & L402 Lightning invoice polling):
+        // Poll with `{ token }` after paying -> returns `Bearer bwr1.<...>` pass!
         if (req.method === "POST" && pathname === "/relay/claim") {
           const raw = await readRawBody(req, 64 * 1024);
           const body = raw.length
@@ -590,6 +592,73 @@ export class BlindWitnessRelay {
             sendJson(res, 400, { error: "Missing required `token` field (challenge macaroon)" }, corsHeaders);
             return;
           }
+
+          const tokenRail = peekChallengeTokenRail(this.#rootSecret, token);
+          if (!tokenRail) {
+            sendJson(res, 400, { paid: false, error: "Invalid or forged challenge token" }, corsHeaders);
+            return;
+          }
+
+          if (tokenRail === "l402") {
+            const l402Rail = this.#rails.get("l402");
+            if (!(l402Rail instanceof L402PaymentRail) || !l402Rail.supportsInvoiceClaim) {
+              sendJson(
+                res,
+                501,
+                { error: "L402 invoice polling claims are not enabled on this relay" },
+                corsHeaders,
+              );
+              return;
+            }
+            const claim = await l402Rail.claimByChallengeToken(token);
+            if (!claim.ok) {
+              sendJson(res, 400, { paid: false, error: claim.reason }, corsHeaders);
+              return;
+            }
+            if (!claim.paid) {
+              sendJson(
+                res,
+                202,
+                {
+                  paid: false,
+                  rail: "l402",
+                  vaultId: claim.vaultId,
+                  paymentHash: claim.paymentHash,
+                  requiredSats: claim.requiredSats,
+                  receivedSats: claim.receivedSats,
+                  reason: claim.reason,
+                },
+                corsHeaders,
+              );
+              return;
+            }
+            const applied = this.#applyPaymentGrant(claim.grant);
+            if (!applied.ok) {
+              sendJson(res, 409, { paid: false, error: applied.reason }, corsHeaders);
+              return;
+            }
+            const bearerToken = issueRelayBearerPass(this.#rootSecret, claim.grant);
+            sendJson(
+              res,
+              200,
+              {
+                paid: true,
+                rail: "l402",
+                vaultId: claim.grant.vaultId,
+                grantId: claim.grant.grantId,
+                paymentHash: claim.grant.paymentProofId,
+                ...(claim.receivedSats !== undefined ? { receivedSats: claim.receivedSats } : {}),
+                ...(claim.preimageHex ? { preimage: claim.preimageHex } : {}),
+                quotaBytes: applied.quota.quotaBytes,
+                expiresAt: new Date(applied.quota.expiresAtMs).toISOString(),
+                token: bearerToken,
+                authorization: `Bearer ${bearerToken}`,
+              },
+              corsHeaders,
+            );
+            return;
+          }
+
           const xmrRail = this.#rails.get("xmr402");
           if (!(xmrRail instanceof Xmr402PaymentRail) || !xmrRail.supportsSubaddressClaim) {
             sendJson(
@@ -611,6 +680,7 @@ export class BlindWitnessRelay {
               202,
               {
                 paid: false,
+                rail: "xmr402",
                 vaultId: claim.vaultId,
                 subaddress: claim.subaddress,
                 requiredPiconero: claim.requiredPiconero,

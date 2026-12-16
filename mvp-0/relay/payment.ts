@@ -205,6 +205,14 @@ function signTokenPayload(secret: Uint8Array, payload: MacaroonPayload): string 
   return `${body}.${sig}`;
 }
 
+export function peekChallengeTokenRail(
+  secret: Uint8Array,
+  token: string,
+): PaymentRailKind | null {
+  const payload = verifyTokenPayload(secret, token.trim());
+  return payload ? payload.rail : null;
+}
+
 function verifyTokenPayload(secret: Uint8Array, token: string): MacaroonPayload | null {
   const dot = token.indexOf(".");
   if (dot <= 0 || dot === token.length - 1) return null;
@@ -236,15 +244,52 @@ export type L402InvoiceFactory = (params: {
   readonly tier: RelayTierSpec;
 }) => Promise<{ readonly paymentHashHex: string; readonly bolt11: string }>;
 
+export type L402InvoiceCheckResult = {
+  readonly paid: boolean;
+  readonly receivedSats?: number;
+  readonly preimageHex?: string;
+  readonly reason?: string;
+};
+
+export type L402InvoicePaymentChecker = (params: {
+  readonly paymentHashHex: string;
+  readonly amountSats: number;
+  readonly challengeId: string;
+}) => Promise<L402InvoiceCheckResult>;
+
+export type L402ClaimResult =
+  | {
+      readonly ok: true;
+      readonly paid: true;
+      readonly grant: VerifiedPaymentGrant;
+      readonly receivedSats?: number;
+      readonly preimageHex?: string;
+    }
+  | {
+      readonly ok: true;
+      readonly paid: false;
+      readonly vaultId: string;
+      readonly paymentHash: string;
+      readonly requiredSats: number;
+      readonly receivedSats: number;
+      readonly reason: string;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: string;
+    };
+
 export class L402PaymentRail implements PaymentRail {
   readonly kind = "l402" as const;
   readonly #secret: Uint8Array;
   readonly #createInvoice: L402InvoiceFactory;
+  readonly #checkInvoicePaid: L402InvoicePaymentChecker | undefined;
   readonly #tiers: Readonly<Record<RelayTierId, RelayTierSpec>>;
 
   constructor(opts: {
     readonly rootSecret: Uint8Array;
     readonly createInvoice: L402InvoiceFactory;
+    readonly checkInvoicePaid?: L402InvoicePaymentChecker;
     readonly tiers?: Readonly<Record<RelayTierId, RelayTierSpec>>;
   }) {
     if (opts.rootSecret.length < 16) {
@@ -252,7 +297,71 @@ export class L402PaymentRail implements PaymentRail {
     }
     this.#secret = opts.rootSecret;
     this.#createInvoice = opts.createInvoice;
+    this.#checkInvoicePaid = opts.checkInvoicePaid;
     this.#tiers = opts.tiers ?? DEFAULT_RELAY_TIERS;
+  }
+
+  get supportsInvoiceClaim(): boolean {
+    return this.#checkInvoicePaid !== undefined;
+  }
+
+  /**
+   * Zero-friction Path B payment check: verifies via the Lightning backend whether the
+   * BOLT11 invoice bound to `token` (macaroon) has settled, so any standard Lightning
+   * wallet (Phoenix, Zeus, Blink, Alby, Stacker News) can pay without manually extracting
+   * a preimage!
+   */
+  async claimByChallengeToken(token: string): Promise<L402ClaimResult> {
+    if (!this.#checkInvoicePaid) {
+      return { ok: false, reason: "This L402 rail does not support invoice polling claims" };
+    }
+    const payload = verifyTokenPayload(this.#secret, token.trim());
+    if (!payload || payload.rail !== "l402" || !payload.paymentHash) {
+      return { ok: false, reason: "Invalid or forged L402 challenge macaroon" };
+    }
+    if (Date.now() > payload.expMs) {
+      return { ok: false, reason: "L402 challenge expired" };
+    }
+    const tier = this.#tiers[payload.tierId] ?? {
+      id: payload.tierId,
+      label: payload.tierId,
+      quotaBytes: payload.quotaBytes,
+      ttlSeconds: Math.max(60, Math.floor((payload.expMs - Date.now()) / 1000)),
+      priceSats: 0,
+      pricePiconero: "0",
+    };
+    const status = await this.#checkInvoicePaid({
+      paymentHashHex: payload.paymentHash,
+      amountSats: tier.priceSats,
+      challengeId: payload.cid,
+    });
+    if (!status.paid) {
+      return {
+        ok: true,
+        paid: false,
+        vaultId: payload.vaultId,
+        paymentHash: payload.paymentHash,
+        requiredSats: tier.priceSats,
+        receivedSats: status.receivedSats ?? 0,
+        reason: status.reason ?? "Waiting for Lightning payment",
+      };
+    }
+    return {
+      ok: true,
+      paid: true,
+      ...(status.receivedSats !== undefined ? { receivedSats: status.receivedSats } : {}),
+      ...(status.preimageHex ? { preimageHex: status.preimageHex } : {}),
+      grant: {
+        ok: true,
+        rail: "l402",
+        grantId: `l402:${payload.cid}`,
+        vaultId: payload.vaultId,
+        tier,
+        quotaBytes: payload.quotaBytes,
+        expiresAtMs: payload.expMs,
+        paymentProofId: payload.paymentHash,
+      },
+    };
   }
 
   async createChallenge(params: {
@@ -611,6 +720,8 @@ export function createLocalPaymentRails(rootSecret: Uint8Array = randomBytes(32)
   readonly book: LocalMockSettlementBook;
 } {
   const l402Preimages = new Map<string, string>();
+  const l402Settled = new Map<string, { preimageHex: string; amountSats: number }>();
+  const l402Amounts = new Map<string, number>();
   const xmrReceipts = new Map<string, string>();
   const xmrSubaddressPayments = new Map<string, { txid: string; amountPiconero: string }>();
   let nextSubaddrIdx = 1;
@@ -622,10 +733,18 @@ export function createLocalPaymentRails(rootSecret: Uint8Array = randomBytes(32)
       const preimageHex = preimage.toString("hex");
       const paymentHashHex = createHash("sha256").update(preimage).digest("hex");
       l402Preimages.set(paymentHashHex, preimageHex);
+      l402Amounts.set(paymentHashHex, amountSats);
       return {
         paymentHashHex,
         bolt11: `lnbc${amountSats}n1p0mock${paymentHashHex.slice(0, 24)}`,
       };
+    },
+    checkInvoicePaid: async ({ paymentHashHex }) => {
+      const rec = l402Settled.get(paymentHashHex.toLowerCase());
+      if (!rec) {
+        return { paid: false, receivedSats: 0, reason: "Waiting for Lightning payment" };
+      }
+      return { paid: true, receivedSats: rec.amountSats, preimageHex: rec.preimageHex };
     },
   });
 
@@ -681,8 +800,10 @@ export function createLocalPaymentRails(rootSecret: Uint8Array = randomBytes(32)
     l402Preimages,
     xmrReceipts,
     settleL402(paymentHashHex: string): string {
-      const p = l402Preimages.get(paymentHashHex.toLowerCase());
+      const key = paymentHashHex.toLowerCase();
+      const p = l402Preimages.get(key);
       if (!p) throw new Error(`Unknown local L402 paymentHash ${paymentHashHex}`);
+      l402Settled.set(key, { preimageHex: p, amountSats: l402Amounts.get(key) ?? 0 });
       return p;
     },
     settleXmr(subaddress: string, amountPiconero: string): { readonly txid: string; readonly proof: string } {
