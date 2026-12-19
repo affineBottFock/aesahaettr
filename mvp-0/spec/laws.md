@@ -16,12 +16,12 @@ Integer angle laws forced by the quadratic Mandelbrot set, paired with the arith
 
 8. **Ban on `prev`, hashes, and mandatory owner identity in `core/`.** No `prev` links, no DAG/tree identity, no cryptographic hashes, and no mandatory author/owner tags on `Mint` molecules in `core/`. Sovereignty & cryptographic authorship live strictly in `#userLand` envelopes (`docs/05-identity-and-commitments.md`, `userland/`).
 9. **Eternal arithmetic axis (`#0Timeline`, direct prime ticks).** A tick is a prime integer `p ≥ 2` directly (no ordinal `n = π(p)` lookup or prime sieve on the critical path). Primality is verified locally by a uniform pure-`bigint` law: deterministic 12-base Miller–Rabin (provably exact for `p < 3.317 × 10^24 ≈ 2^81`) combined with the strong Lucas test (**strengthened Baillie–PSW**) for all `p ≥ 2^81`.
-10. **Canonical profinite splitting $\widehat{\mathbb{Z}} \cong \mathbb{Z}_2 \times \widehat{\mathbb{Z}}_{\text{odd}}$:**
-    - **The 2-adic factor $\mathbb{Z}_2$ owns the spatial groove $\Phi_L(p)$ (`PHI_VERSION = 2`, `bitrev-dyadic`):**
+10. **Canonical profinite splitting** ($`\widehat{\mathbb{Z}} \cong \mathbb{Z}_2 \times \widehat{\mathbb{Z}}_{\text{odd}}`$):
+    - **The 2-adic factor** $`\mathbb{Z}_2`$ **owns the spatial groove** $`\Phi_L(p)`$ (`PHI_VERSION = 2`, `bitrev-dyadic`):
       - Genesis tick `p = 2 ↦ cellIndex = 0` (`"0".repeat(L)`).
       - Odd prime `p ≥ 3`: `Φ_L(p) = rev_L((p − 1) >> 1) ∈ {0, …, 2^L − 1}`.
       - Strictly prefix-nested across `L`.
-    - **The odd-profinite factor $\widehat{\mathbb{Z}}_{\text{odd}}$ owns orthogonal temporal lenses (`TimelineBall`):**
+    - **The odd-profinite factor** $`\widehat{\mathbb{Z}}_{\text{odd}}`$ **owns orthogonal temporal lenses (`TimelineBall`):**
       - A temporal branch is a clopen ball `U(r, Q) = { p ∈ P : p ≡ r (mod Q) }` with odd `Q ≥ 1n`, `0 ≤ r < Q`, `gcd(r, Q) = 1` (`ROOT_TIMELINE = U(0, 1)` = `#0Timeline`).
       - **CRT orthogonality:** `gcd(Q, 2^{L+1}) = 1` for every odd `Q`, so spatial grooves and temporal lenses never conflict; AP-jump steps along `p ≡ a (mod Q · 2^{L+1})`.
       - **Forks & Meetings:** distinct residues modulo the same prime `q` are strictly disjoint forks (zero shared ticks); coprime moduli `Q_A, Q_B` intersect infinitely often at `U(r_{AB}, lcm(Q_A, Q_B))` (synchronous meeting channels).
@@ -44,7 +44,7 @@ Integer angle laws forced by the quadratic Mandelbrot set, paired with the arith
 13. **Minimal Bra-Ket Grammar & Layer Split:**
     - **Ket `|p, a⟩`:** objective, identity-free `core/` `Mint` molecule.
     - **Bra `⟨Q, r|` / `⟨H, q|`:** observer lens (`TimelineBall` polarizer / `#camSphere` quaternion frustum anchored at `H`).
-    - **Operators:** Lavaurs tuning $\hat{T}_A$, Prüfer polarizer $\hat{\Pi}_{Q,r}$, hyperbolic rebase $\hat{M}_H^{-1} \in \mathrm{PSL}(2,\mathbb{C})$.
+    - **Operators:** Lavaurs tuning $`\hat{T}_A`$, Prüfer polarizer $`\hat{\Pi}_{Q,r}`$, hyperbolic rebase $`\hat{M}_H^{-1} \in \mathrm{PSL}(2,\mathbb{C})`$.
     - **Groove consistency ≠ cryptographic authorship.** Unforgeable authorship lives strictly in `#userLand` signature envelopes (`userland/envelope.ts`).
 
 ## Explicitly out of v0.4 core

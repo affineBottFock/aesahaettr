@@ -1178,6 +1178,7 @@ export function renderMintList() {
 
 let docOverlayOpen = false;
 let docOverlayRawMode = false;
+let docOverlayMinimized = false;
 let docLastRecomposed = null;
 const docNavHistory = [];
 
@@ -1306,6 +1307,18 @@ export function toggleBaseDocumentOverlay(forceState) {
   }
 }
 
+export function toggleBaseDocumentMinimized(forceState) {
+  const sheet = document.getElementById("docSheet") || document.querySelector("#docOverlay .doc-sheet");
+  const minBtn = document.getElementById("docMinBtn");
+  if (!sheet) return;
+  docOverlayMinimized = typeof forceState === "boolean" ? forceState : !docOverlayMinimized;
+  sheet.classList.toggle("is-minimized", docOverlayMinimized);
+  if (minBtn) {
+    minBtn.textContent = docOverlayMinimized ? "▸" : "▾";
+    minBtn.title = docOverlayMinimized ? "Expand Reader" : "Minimize to title bar";
+  }
+}
+
 export function toggleBaseDocumentRawMode() {
   docOverlayRawMode = !docOverlayRawMode;
   const rawBtn = document.getElementById("docRawToggleBtn");
@@ -1388,7 +1401,9 @@ export function renderBaseDocumentOverlay() {
     return;
   }
 
+  const prevScroll = bodyEl.scrollTop;
   bodyEl.innerHTML = renderRecomposedDocumentHtml(recomposed);
+  bodyEl.scrollTop = prevScroll;
 
   // Highlight currently selected star inside the reader
   if (state.selectedMintId) {
@@ -1402,9 +1417,11 @@ export function renderBaseDocumentOverlay() {
       if (ev.target.closest("a, button")) return;
       const mid = el.getAttribute("data-doc-mint-id");
       if (!mid) return;
+      const prevScroll = bodyEl.scrollTop;
       selectMint(mid);
-      bodyEl.querySelectorAll(".active-star").forEach((n) => n.classList.remove("active-star"));
-      el.classList.add("active-star");
+      bodyEl.scrollTop = prevScroll;
+      const freshRow = bodyEl.querySelector(`[data-doc-mint-id="${CSS.escape(mid)}"]`);
+      if (freshRow) freshRow.classList.add("active-star");
     });
   });
 

@@ -628,32 +628,44 @@
       </div>
       <div class="civic-hud-workspace">
         <nav class="civic-hud-box civic-outline-rail" id="civicBoxNav">
-          <div class="civic-box-head">
+          <div class="civic-box-head" title="Drag to move · double-click to shade">
             <span>Outline</span>
-            <button type="button" class="civic-box-min" data-hide-box="nav">–</button>
+            <div class="civic-box-head-btns">
+              <button type="button" class="civic-box-min" data-shade-box="nav" title="Minimize to title bar">▾</button>
+              <button type="button" class="civic-box-min" data-hide-box="nav" title="Hide Outline">✕</button>
+            </div>
           </div>
           <input type="text" id="civicOutlineFilter" class="civic-outline-filter" placeholder="Filter sections (§, title)…" />
           <div class="civic-outline-list" id="civicOutlineList"></div>
         </nav>
         <section class="civic-hud-box civic-reader-body-wrap" id="civicBoxDoc">
-          <div class="civic-box-head">
-            <span>Statute Clauses</span>
-            <button type="button" class="civic-box-min" data-hide-box="doc">–</button>
+          <div class="civic-box-head" title="Drag to move · double-click to shade">
+            <span class="civic-box-title-wrap"><span>Statute Clauses</span><span class="civic-load-pill" id="civicDocLoadPill"></span></span>
+            <div class="civic-box-head-btns">
+              <button type="button" class="civic-box-min" data-shade-box="doc" title="Minimize to title bar">▾</button>
+              <button type="button" class="civic-box-min" data-hide-box="doc" title="Hide Document">✕</button>
+            </div>
           </div>
           <div class="civic-reader-body" id="civicReaderBody"></div>
         </section>
         <div class="civic-hud-right-stack">
           <aside class="civic-hud-box civic-prov-card" id="civicBoxCrypto">
-            <div class="civic-box-head">
+            <div class="civic-box-head" title="Drag to move · double-click to shade">
               <span>Cryptographic Provenance</span>
-              <button type="button" class="civic-box-min" data-hide-box="crypto">–</button>
+              <div class="civic-box-head-btns">
+                <button type="button" class="civic-box-min" data-shade-box="crypto" title="Minimize to title bar">▾</button>
+                <button type="button" class="civic-box-min" data-hide-box="crypto" title="Hide Provenance">✕</button>
+              </div>
             </div>
             <div class="civic-prov-kv" id="civicProvKv"></div>
           </aside>
           <aside class="civic-hud-box civic-prov-card civic-graph-card" id="civicBoxEdges">
-            <div class="civic-box-head">
+            <div class="civic-box-head" title="Drag to move · double-click to shade">
               <span>Worldlines &amp; Citations</span>
-              <button type="button" class="civic-box-min" data-hide-box="edges">–</button>
+              <div class="civic-box-head-btns">
+                <button type="button" class="civic-box-min" data-shade-box="edges" title="Minimize to title bar">▾</button>
+                <button type="button" class="civic-box-min" data-hide-box="edges" title="Hide Edges">✕</button>
+              </div>
             </div>
             <div class="civic-graph-scroll" id="civicGraphBox"></div>
           </aside>
@@ -676,8 +688,8 @@
 
     <!-- Base Document Reader Overlay (recomposed from ascending prime p molecules) -->
     <div class="doc-overlay" id="docOverlay" aria-hidden="true">
-      <div class="doc-sheet">
-        <div class="doc-head">
+      <div class="doc-sheet" id="docSheet">
+        <div class="doc-head" id="docHead" title="Drag to move · double-click to minimize to title bar">
           <div class="doc-head-title">
             <button class="btn small" id="docBackBtn" type="button" style="display:none;" title="Return to previous / parent base">← Back</button>
             <span id="docTitle">Root M</span>
@@ -687,6 +699,7 @@
             <button class="btn small" id="docRawToggleBtn" type="button" title="Toggle rendered Markdown vs raw recomposed text">Raw</button>
             <button class="btn small" id="docCopyBtn" type="button" title="Copy recomposed text to clipboard">Copy</button>
             <button class="btn small emerald" id="docDownloadBtn" type="button" title="Download recomposed document (.md / .txt)">Download</button>
+            <button class="btn small" id="docMinBtn" type="button" title="Minimize to title bar">▾</button>
             <button class="btn small" id="docCloseBtn" type="button" title="Close Reader (D / Esc)">✕</button>
           </div>
         </div>

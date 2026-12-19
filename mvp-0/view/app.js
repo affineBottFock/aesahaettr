@@ -79,6 +79,7 @@ import {
   stepFramePage,
   stopLoadingLoop,
   switchWorkspace,
+  toggleBaseDocumentMinimized,
   toggleBaseDocumentOverlay,
   toggleBaseDocumentRawMode,
   toggleBlackSky,
@@ -598,24 +599,50 @@ const hudDocBtn = document.getElementById("hudDocBtn");
 if (hudDocBtn) hudDocBtn.addEventListener("click", () => toggleBaseDocumentOverlay());
 const docCloseBtn = document.getElementById("docCloseBtn");
 if (docCloseBtn) docCloseBtn.addEventListener("click", () => toggleBaseDocumentOverlay(false));
+const docMinBtn = document.getElementById("docMinBtn");
+if (docMinBtn) docMinBtn.addEventListener("click", () => toggleBaseDocumentMinimized());
 const docRawToggleBtn = document.getElementById("docRawToggleBtn");
 if (docRawToggleBtn) docRawToggleBtn.addEventListener("click", () => toggleBaseDocumentRawMode());
 const docCopyBtn = document.getElementById("docCopyBtn");
 if (docCopyBtn) docCopyBtn.addEventListener("click", () => copyRecomposedBaseDocument());
 const docDownloadBtn = document.getElementById("docDownloadBtn");
 if (docDownloadBtn) docDownloadBtn.addEventListener("click", () => downloadRecomposedBaseDocument());
-const docOverlayEl = document.getElementById("docOverlay");
-if (docOverlayEl) {
-  docOverlayEl.addEventListener("click", (e) => {
-    if (e.target === docOverlayEl) toggleBaseDocumentOverlay(false);
-  });
-  // Capture wheel scroll strictly inside the Reader overlay so the 3D/2D canvas behind never zooms/flies!
-  docOverlayEl.addEventListener("wheel", (e) => {
+const docSheetEl = document.getElementById("docSheet") || document.querySelector("#docOverlay .doc-sheet");
+const docHeadEl = document.getElementById("docHead") || document.querySelector("#docOverlay .doc-head");
+if (docSheetEl) {
+  // Capture wheel scroll ONLY inside the floating sheet so #camSphere stays live & zoomable beside it!
+  docSheetEl.addEventListener("wheel", (e) => {
     e.stopPropagation();
-    if (!e.target.closest(".doc-sheet")) {
-      e.preventDefault();
-    }
-  }, { passive: false });
+  }, { passive: true });
+}
+if (docSheetEl && docHeadEl) {
+  let docTx = 0, docTy = 0, docDragging = false, dsx = 0, dsy = 0, baseTx = 0, baseTy = 0;
+  docHeadEl.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || e.target.closest("button, input, select, a")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    docDragging = true;
+    dsx = e.clientX;
+    dsy = e.clientY;
+    baseTx = docTx;
+    baseTy = docTy;
+    docSheetEl.classList.add("is-dragging");
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!docDragging) return;
+    docTx = baseTx + (e.clientX - dsx);
+    docTy = baseTy + (e.clientY - dsy);
+    docSheetEl.style.transform = `translate3d(${Math.round(docTx)}px, ${Math.round(docTy)}px, 0)`;
+  });
+  window.addEventListener("mouseup", () => {
+    if (!docDragging) return;
+    docDragging = false;
+    docSheetEl.classList.remove("is-dragging");
+  });
+  docHeadEl.addEventListener("dblclick", (e) => {
+    if (e.target.closest("button, input, select, a")) return;
+    toggleBaseDocumentMinimized();
+  });
 }
 const docBackBtn = document.getElementById("docBackBtn");
 if (docBackBtn) {

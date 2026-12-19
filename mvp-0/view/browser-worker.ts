@@ -125,11 +125,9 @@ async function mountSingleManifest(
   if (!res.ok) throw new Error(`Failed to fetch atlas manifest (${res.status}) from ${normalizedUrl}`);
   const manifest = (await res.json()) as CivicAtlasHttpManifest;
   const baseUrl = normalizedUrl.slice(0, normalizedUrl.lastIndexOf("/") + 1);
-  const indexUrl = `${baseUrl}${manifest.indexCarFilename}`;
-  const idxRes = await fetch(indexUrl);
-  if (!idxRes.ok) throw new Error(`Failed to fetch atlas index CAR (${idxRes.status}) from ${indexUrl}`);
-  const indexBytes = new Uint8Array(await idxRes.arrayBuffer());
-  const session = await CivicAtlasSession.fromIndexCarBytes(indexBytes, { verifyHashes: true });
+      const indexUrl = `${baseUrl}${manifest.indexCarFilename}`;
+      const indexBytes = await fetchBytesWithProgress(indexUrl, `${manifest.corpusId} index`);
+      const session = await CivicAtlasSession.fromIndexCarBytes(indexBytes, { verifyHashes: true });
   const typeCode =
     expectedType ??
     session.index.acts[0]?.type ??
@@ -161,15 +159,66 @@ async function ensureCivicCorpusByType(typeCode: string): Promise<MountedCorpus 
   return inflight;
 }
 
+function emitCivicProgress(detail: {
+  phase: "download" | "verify" | "done" | "error";
+  label: string;
+  loaded?: number;
+  total?: number;
+}): void {
+  try {
+    workerSelf.postMessage({ type: "civic-progress", ...detail });
+  } catch {
+    // Non-fatal
+  }
+}
+
+async function fetchBytesWithProgress(url: string, label: string): Promise<Uint8Array> {
+  emitCivicProgress({ phase: "download", label, loaded: 0, total: 0 });
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to fetch ${label} (${res.status}) from ${url}`);
+  const totalHeader = Number(res.headers.get("content-length") || 0);
+  const total = Number.isFinite(totalHeader) && totalHeader > 0 ? totalHeader : 0;
+
+  if (!res.body || typeof res.body.getReader !== "function") {
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    emitCivicProgress({ phase: "verify", label, loaded: bytes.byteLength, total: bytes.byteLength });
+    return bytes;
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let loaded = 0;
+  let lastEmit = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      loaded += value.byteLength;
+      const now = performance.now();
+      if (now - lastEmit >= 120) {
+        lastEmit = now;
+        emitCivicProgress({ phase: "download", label, loaded, total });
+      }
+    }
+  }
+  const out = new Uint8Array(loaded);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.byteLength;
+  }
+  emitCivicProgress({ phase: "verify", label, loaded, total: total || loaded });
+  return out;
+}
+
 async function ensureCorpusGraphLoaded(corpus: MountedCorpus): Promise<void> {
   if (corpus.session.isGraphLoaded()) return;
   if (!corpus.manifest.graphCarFilename) return;
   if (!corpus.graphPromise) {
     const graphUrl = `${corpus.baseUrl}${corpus.manifest.graphCarFilename}`;
     corpus.graphPromise = (async () => {
-      const res = await fetch(graphUrl);
-      if (!res.ok) throw new Error(`Failed to fetch graph CAR (${res.status}) from ${graphUrl}`);
-      const bytes = new Uint8Array(await res.arrayBuffer());
+      const bytes = await fetchBytesWithProgress(graphUrl, `${corpus.corpusId} citation graph`);
       await corpus.session.loadGraphCarBytes(bytes, { verifyHashes: true });
     })().catch((err) => {
       delete corpus.graphPromise;
@@ -184,9 +233,7 @@ async function ensureCorpusSliceLoaded(corpus: MountedCorpus, sliceId: string): 
   const desc = corpus.session.getSliceDescriptor(sliceId);
   if (!desc) throw new Error(`Unknown civic slice "${sliceId}" in ${corpus.corpusId}`);
   const url = `${corpus.baseUrl.replace(/\/+$/, "")}/${desc.filename.replace(/^\/+/, "")}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Failed to fetch slice CAR (${res.status}) from ${url}`);
-  const bytes = new Uint8Array(await res.arrayBuffer());
+  const bytes = await fetchBytesWithProgress(url, `shard ${sliceId}`);
   await corpus.session.loadSliceCarBytes(sliceId, bytes, { verifyHashes: true });
 }
 

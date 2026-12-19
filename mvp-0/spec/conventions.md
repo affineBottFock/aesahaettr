@@ -47,12 +47,12 @@ Chosen once for the network; stored as a **version** on every standalone record 
 
 - **Tick `p`:** prime integer `p ≥ 2n`, encoded as canonical unsigned LEB128 `varUint`. Rejected at create/deserialize/verify if `!isPrimeBigInt(p)`.
 - **Observer section `δ`:** absent (`δ ≡ 0` identically).
-- **Binding `Φ` (v2, `bitrev-dyadic`, $\mathbb{Z}_2$ factor):**
+- **Binding `Φ`** (v2, `bitrev-dyadic`, $`\mathbb{Z}_2`$ factor):
   - `p = 2`: `cellIndex = 0n` (Genesis tick, prefix `"0".repeat(L)`).
   - Odd prime `p ≥ 3`: `cellIndex = rev_L((p − 1) >> 1) ∈ [0, 2^L − 1]`.
   - **Cell width schedule `L(p)` (protocol-pinned, 0 wire bytes):**
     `defaultCellBits(p) = clamp(bitLength(p) >> 2, 4, 12)`.
-- **Prüfer `TimelineBall` wire encoding ($\widehat{\mathbb{Z}}_{\text{odd}}$ factor):**
+- **Prüfer `TimelineBall` wire encoding** ($`\widehat{\mathbb{Z}}_{\text{odd}}`$ factor):
   - `ROOT_TIMELINE` (`Q = 1, r = 0`): single byte `varUint(1n)` (`0x01`), residue omitted.
   - Non-root `U(r, Q)` (odd `Q ≥ 3n`, `0 < r < Q`, `gcd(r, Q) = 1`): `varUint(Q)`, `varUint(r)`.
 - **Standalone Mint wire form (`RECORD_VERSION = 4`, identity-free):**

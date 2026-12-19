@@ -13,7 +13,7 @@
 
 Decentralized spatial and archival systems routinely couple three concerns that do not belong together: (1) *where* a piece of data sits (often represented by fragile floating-point coordinates or arbitrary server-assigned IDs), (2) *when* an event occurred (typically enforced by a global total-ordering blockchain or trusted wall clock), and (3) *who* authored it (baked into every wire record).
 
-We present **Æsahættr**, a strictly layered architecture that separates **mathematical immutability (Layer 0)** from **derived geometric visualization** and **historical social immutability (Layer 1)**. Layer 0 (`core/`, v0.4) is a zero-dependency, pure arbitrary-precision integer (`bigint`) specification that maps arbitrary finite byte strings and nested containers onto exact combinatorial addresses of the quadratic Mandelbrot set $M$ via Lavaurs characteristic root-ray pairs and associative tuning. Time is anchored directly to the prime numbers $\mathbb{P}$ without `prev` hash-chains or global ordinals; the canonical profinite splitting $\widehat{\mathbb{Z}} \cong \mathbb{Z}_2 \times \widehat{\mathbb{Z}}_{\text{odd}}$ couples each prime $p$ to a deterministic spatial groove cell $\Phi_L(p)$ in $\mathbb{Z}_2$ while reserving $\widehat{\mathbb{Z}}_{\text{odd}}$ for orthogonal **Prüfer temporal lenses** $U(r, Q)$ that provide disjoint forks, hierarchical time dilation, and Chinese Remainder Theorem (CRT) meeting channels. Standalone `v4` molecules $\lvert p, a\rangle$ carry zero owner identity and zero timeline tags on wire.
+We present **Æsahættr**, a strictly layered architecture that separates **mathematical immutability (Layer 0)** from **derived geometric visualization** and **historical social immutability (Layer 1)**. Layer 0 (`core/`, v0.4) is a zero-dependency, pure arbitrary-precision integer (`bigint`) specification that maps arbitrary finite byte strings and nested containers onto exact combinatorial addresses of the quadratic Mandelbrot set $M$ via Lavaurs characteristic root-ray pairs and associative tuning. Time is anchored directly to the prime numbers $\mathbb{P}$ without `prev` hash-chains or global ordinals; the canonical profinite splitting $`\widehat{\mathbb{Z}} \cong \mathbb{Z}_2 \times \widehat{\mathbb{Z}}_{\text{odd}}`$ couples each prime $p$ to a deterministic spatial groove cell $`\Phi_L(p)`$ in $`\mathbb{Z}_2`$ while reserving $`\widehat{\mathbb{Z}}_{\text{odd}}`$ for orthogonal **Prüfer temporal lenses** $U(r, Q)$ that provide disjoint forks, hierarchical time dilation, and Chinese Remainder Theorem (CRT) meeting channels. Standalone `v4` molecules $\lvert p, a\rangle$ carry zero owner identity and zero timeline tags on wire.
 
 Above this frozen core, we construct: (i) a derived geometric engine (`numerics/`) with rigorous directed-rounding interval-arithmetic Krawczyk certification and an interactive first-person celestial viewer (`#camSphere`) driven by the exact group isomorphism $\mathrm{Isom}^+(\mathbb{H}^3) \cong \mathrm{PSL}(2,\mathbb{C}) \cong \mathrm{SO}^+(3,1)$ paired with `FrameStack` soft-rebasing for unbounded fractal depth; (ii) a Layer-1 content-addressed IPLD Witness DAG (`storage/` & `userland/`) supporting cost-of-observation causal pinning, cryptographically provable offline equivocation detection without global consensus, post-quantum observer envelopes (`ML-DSA-44`, `ML-DSA-65`, `SLH-DSA`), compact 32-bin DFT wave headers for $O(1)$ gossip similarity, standard IPLD CAR v1 archives, Kubo/IPFS gateway bridging, a live libp2p mesh, a multi-tenant Blind Witness Relay (`relay/`), and 36-byte deterministic media indirection pointers; and (iii) a formally checked Bend 2 verifier compiled to a zero-import WebAssembly module (`aesa-verifier.wasm`), running inside a zero-server static browser universe (`site/`) with `$0` WebRTC + Nostr P2P swarm sync, ascending-prime Base Document recomposition, and a self-hosting mathematical quine (`site/aesa-core.car`) that stores and recovers the frozen Layer-0 `core/` kernel verbatim from a single Mandelbrot portal. We evaluate the complete TypeScript reference implementation (`mvp-0`), verified by a mechanically enforced purity boundary (`13` core files, zero external/numeric imports) and `35` automated test suites (`160` passing tests).
 
@@ -67,7 +67,7 @@ The profinite integers split canonically into two algebraically orthogonal rings
 
 $$\widehat{\mathbb{Z}} \;=\; \varprojlim_n \mathbb{Z}/n\mathbb{Z} \;\cong\; \underbrace{\mathbb{Z}_2}_{\text{spatial groove }\Phi_L(p)} \;\times\; \underbrace{\prod_{q \ge 3\text{ odd prime}} \mathbb{Z}_q}_{\text{Prüfer temporal topology }\widehat{\mathbb{Z}}_{\text{odd}}}$$
 
-1. **Spatial Groove $\Phi_L(p)$ in $\mathbb{Z}_2$ (`PHI_VERSION = 2`, `bitrev-dyadic`):**
+1. **Spatial Groove** $`\Phi_L(p)`$ in $`\mathbb{Z}_2`$ (`PHI_VERSION = 2`, `bitrev-dyadic`):
 
 $$\Phi_L(2) = 0, \qquad \Phi_L(p) = \mathrm{rev}_L\!\left(\frac{p - 1}{2}\right) \in \{0, \dots, 2^L - 1\} \quad (p \ge 3)$$
 
@@ -77,16 +77,16 @@ $$L(p) = \mathrm{clamp}\!\left(\left\lfloor \frac{\mathrm{bitLength}(p)}{4} \rig
 
    Pinning $L(p)$ eliminates sender-controlled lightcone inflation: an adversary cannot claim a looser cell width on wire to forge groove consistency.
 
-2. **Prüfer Temporal Lenses in $\widehat{\mathbb{Z}}_{\text{odd}}$ (`core/time/prufer.ts`):**
+2. **Prüfer Temporal Lenses** in $`\widehat{\mathbb{Z}}_{\text{odd}}`$ (`core/time/prufer.ts`):
    A temporal branch is a clopen ball:
 
 $$U(r, Q) = \{ p \in \mathbb{P} : p \equiv r \pmod Q \}, \qquad Q \ge 1 \text{ odd},\; \gcd(r, Q) = 1$$
 
    with `ROOT_TIMELINE` $= U(0, 1)$. This topology yields four algebraic properties with zero protocol special-casing:
-   - **CRT space–time orthogonality:** Because $\gcd(Q, 2^{L+1}) = 1$ for every odd $Q$, any temporal lens $U(r, Q)$ and spatial groove cell $\Phi_L(p)$ combine into a unique arithmetic progression modulo $Q \cdot 2^{L+1}$, guaranteeing infinitely many valid primes by Dirichlet's theorem (`findEraNear`).
-   - **Disjoint forks:** Distinct residues $r_1 \not\equiv r_2 \pmod q$ modulo the same odd prime $q$ share zero primes.
-   - **Synchronous meeting channels:** Coprime lenses $U(r_A, Q_A)$ and $U(r_B, Q_B)$ intersect infinitely often at $U(r_{AB}, \mathrm{lcm}(Q_A, Q_B))$.
-   - **Hierarchical dilation:** Divisibility $Q_1 \mid Q_2$ nests sub-timelines and naturally dilates tick density by $1/\varphi(Q)$ (checked against the Bombieri–Vinogradov equidistribution regime $Q \cdot 2^{L+1} \le \sqrt{p}$).
+   - **CRT space–time orthogonality:** Because $\gcd(Q, 2^{L+1}) = 1$ for every odd $Q$, any temporal lens $U(r, Q)$ and spatial groove cell $`\Phi_L(p)`$ combine into a unique arithmetic progression modulo $Q \cdot 2^{L+1}$, guaranteeing infinitely many valid primes by Dirichlet's theorem (`findEraNear`).
+   - **Disjoint forks:** Distinct residues $`r_1 \not\equiv r_2 \pmod q`$ modulo the same odd prime $q$ share zero primes.
+   - **Synchronous meeting channels:** Coprime lenses $`U(r_A, Q_A)`$ and $`U(r_B, Q_B)`$ intersect infinitely often at $`U(r_{AB}, \mathrm{lcm}(Q_A, Q_B))`$.
+   - **Hierarchical dilation:** Divisibility $`Q_1 \mid Q_2`$ nests sub-timelines and naturally dilates tick density by $1/\varphi(Q)$ (checked against the Bombieri–Vinogradov equidistribution regime $Q \cdot 2^{L+1} \le \sqrt{p}$).
 
 ### 2.4 Wire Format (`RECORD_VERSION = 4`) and Local Anti-Spoofing
 
@@ -106,10 +106,10 @@ Every create, deserialize, and verify call enforces five local invariants withou
 
 To make the Layer-0 / `#userLand` boundary explicit in both prose and code, Æsahættr adopts a four-symbol Bra-Ket notation mapped 1-to-1 to concrete types:
 
-- **Ket $\lvert p, a\rangle$:** Objective, identity-free `core/` `Mint`.
-- **Bra $\langle Q, r\rvert$ or $\langle H, q\rvert$:** Subjective observer lens (`TimelineBall` polarizer or `#camSphere` frustum anchored at container $H$).
-- **Operators $\hat{T}_A, \hat{\Pi}_{Q,r}, \hat{M}_H^{-1}$:** Lavaurs tuning, Prüfer projection ($\hat{\Pi}^2 = \hat{\Pi}$), and hyperbolic rebase.
-- **Bracket $\langle \text{lens} \mid \text{state}\rangle$:** Subjective evaluation or viewport projection:
+- **Ket** $`\lvert p, a\rangle`$: Objective, identity-free `core/` `Mint`.
+- **Bra** $`\langle Q, r\rvert`$ or $`\langle H, q\rvert`$: Subjective observer lens (`TimelineBall` polarizer or `#camSphere` frustum anchored at container $H$).
+- **Operators** $`\hat{T}_A, \hat{\Pi}_{Q,r}, \hat{M}_H^{-1}`$: Lavaurs tuning, Prüfer projection ($\hat{\Pi}^2 = \hat{\Pi}$), and hyperbolic rebase.
+- **Bracket** $`\langle \text{lens} \mid \text{state}\rangle`$: Subjective evaluation or viewport projection:
 
 $$\text{pixel} \;=\; \underbrace{\langle H, q \mid}_{\text{\#camSphere frustum}} \;\underbrace{\hat{M}_H^{-1}}_{\text{soft-rebase}} \;\underbrace{\hat{\Pi}_{Q,r}}_{\text{Prüfer polarizer}} \;\underbrace{\lvert p, a\rangle}_{\text{raw core/ Mint}}$$
 

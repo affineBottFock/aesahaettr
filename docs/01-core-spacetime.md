@@ -27,7 +27,7 @@ $$\hat{T}_A \lvert w\rangle = \lvert A \cdot w\rangle$$
 
 ## 2. Time & Coupling: Canonical Profinite Splitting
 
-Rather than using `prev` hash-pointers or a global block height, Æsahættr uses the **prime numbers $\mathbb{P}$ directly** as an eternal, observer-independent arithmetic axis (`#0Timeline`), verified locally in pure `bigint` via deterministic 12-base Miller–Rabin (exact for $p < 3.317 \times 10^{24}$) combined with a strong Lucas test (**strengthened Baillie–PSW**).
+Rather than using `prev` hash-pointers or a global block height, Æsahættr uses the **prime numbers** $\mathbb{P}$ **directly** as an eternal, observer-independent arithmetic axis (`#0Timeline`), verified locally in pure `bigint` via deterministic 12-base Miller–Rabin (exact for $p < 3.317 \times 10^{24}$) combined with a strong Lucas test (**strengthened Baillie–PSW**).
 
 The profinite integers split canonically into two algebraically orthogonal factors:
 
@@ -36,7 +36,7 @@ $$\widehat{\mathbb{Z}} \;\cong\; \underbrace{\mathbb{Z}_2}_{\text{spatial groove
 ### 2.1 The 2-Adic Spatial Groove (`PHI_VERSION = 2`, `bitrev-dyadic`)
 Every prime $p \ge 2$ opens a deterministic dyadic spatial cell of width $2^{-L}$ on $S^1$:
 - Genesis tick: $p = 2 \mapsto \Phi_L(2) = 0$.
-- Odd prime $p \ge 3$: $\Phi_L(p) = \mathrm{rev}_L\!\left(\frac{p - 1}{2}\right) \in \{0, \dots, 2^L - 1\}$.
+- Odd prime $p \ge 3$: $`\Phi_L(p) = \mathrm{rev}_L\!\left(\frac{p - 1}{2}\right) \in \{0, \dots, 2^L - 1\}`$.
 - **Protocol-pinned width (0 wire bytes):** $L(p) = \mathrm{clamp}(\lfloor \mathrm{bitLength}(p) / 4 \rfloor,\; 4,\; 12)$. Because $L(p)$ is derived strictly from $p$ rather than sent by the mint author, senders cannot spoof or inflate their lightcone cell.
 
 ### 2.2 The Odd-Profinite Prüfer Temporal Topology (`core/time/prufer.ts`)
@@ -45,9 +45,9 @@ A temporal lens is a clopen ball:
 $$U(r, Q) = \{p \in \mathbb{P} : p \equiv r \pmod Q\}, \qquad Q \ge 1 \text{ odd},\; \gcd(r, Q) = 1$$
 
 - **Root `#0Timeline`:** $U(0, 1)$ (all primes).
-- **Strictly disjoint forks:** Distinct residues $r_1 \not\equiv r_2 \pmod q$ for the same odd prime $q$ share **zero** primes.
-- **Synchronous meeting channels:** Coprime lenses $U(r_A, Q_A)$ and $U(r_B, Q_B)$ intersect infinitely often (by CRT + Dirichlet) at $U(r_{AB}, \mathrm{lcm}(Q_A, Q_B))$.
-- **Hierarchy & natural dilation:** Divisibility $Q_1 \mid Q_2$ nests timelines hierarchically and dilates local tick density by $1/\varphi(Q)$.
+- **Strictly disjoint forks:** Distinct residues $`r_1 \not\equiv r_2 \pmod q`$ for the same odd prime $q$ share **zero** primes.
+- **Synchronous meeting channels:** Coprime lenses $`U(r_A, Q_A)`$ and $`U(r_B, Q_B)`$ intersect infinitely often (by CRT + Dirichlet) at $`U(r_{AB}, \mathrm{lcm}(Q_A, Q_B))`$.
+- **Hierarchy & natural dilation:** Divisibility $`Q_1 \mid Q_2`$ nests timelines hierarchically and dilates local tick density by $1/\varphi(Q)$.
 - **CRT space–time orthogonality:** Because $\gcd(Q, 2^{L+1}) = 1$ for every odd $Q$, any temporal lens $U(r, Q)$ and any spatial groove cell $\Phi_L(p)$ combine into a unique arithmetic progression modulo $Q \cdot 2^{L+1}$ (`findEraNear`).
 
 ---

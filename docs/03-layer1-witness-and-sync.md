@@ -48,7 +48,7 @@ Authorship, cutting policy, and payload confidentiality are strictly optional an
 ## 3. Particle / Wave Duality: Compact DFT Wave Headers (`storage/spectrum.ts`)
 
 - **Particle (lossless):** Exact `v4` wire molecules stored as `raw` IPLD blocks.
-- **Wave (lossy, $O(1)$ gossip fingerprint):** `computeSpectralDigest(mints)` bins each molecule's model angle in $[0, 1)$ into a 32-bin circular histogram and computes its normalized DFT power spectrum (`harmonics`), nesting-depth profile, and empty-visit fraction.
+- **Wave (lossy,** $O(1)$ **gossip fingerprint):** `computeSpectralDigest(mints)` bins each molecule's model angle in $[0, 1)$ into a 32-bin circular histogram and computes its normalized DFT power spectrum (`harmonics`), nesting-depth profile, and empty-visit fraction.
 - Two peers compare wave headers via cosine similarity (`spectralSimilarity`) in $O(1)$ before deciding whether to pull full DAG bundles.
 
 ---

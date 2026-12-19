@@ -88,7 +88,7 @@ npm run --silent aesa -- cut --file /tmp/aesa-circle/SHA256SUMS \
   --base 01:10:releases --store /tmp/aesa-circle/verifier-b
 ```
 
-### Step 2 — CRT Meeting Channel $\langle 15, 7\rvert = \langle 3, 1\rvert \cap \langle 5, 2\rvert$
+### Step 2 — CRT Meeting Channel ⟨15, 7| = ⟨3, 1| ∩ ⟨5, 2|
 Any prime $p \equiv 7 \pmod{15}$ satisfies **both** $p \equiv 1 \pmod 3$ and $p \equiv 2 \pmod 5$ simultaneously. Minting a corroborated checksum pointer on $\langle 15, 7\rvert$ makes it visible through Verifier A's lens, Verifier B's lens, and their strict CRT intersection — with zero extra bytes on wire:
 
 ```bash

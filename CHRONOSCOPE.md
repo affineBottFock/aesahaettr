@@ -47,7 +47,7 @@ In ~1.5 seconds against the committed 92 KB offline fixture (`mvp-0/fixtures/chr
 
 ### Full UK Atlas Measurements (Requires Separate Local Corpus)
 
-The demo above runs offline from a fresh checkout using the bundled fixture. The measurements below were recorded against a separate local full UK legislation atlas (`../data/uk/atlas`, `uk-ukpga` + `uk-uksi`, not included in this repository):
+The demo above runs offline from a fresh checkout using the bundled fixture. The measurements below were recorded against a separate local full UK legislation atlas (`../data/uk/atlas`, `uk-ukpga` + `uk-uksi`, not included in this repository; full published archive and WebSeed `.torrent` hosted at [Internet Archive (`aesa-uk-law-atlas-v1`)](https://archive.org/details/aesa-uk-law-atlas-v1)):
 
 - **Role A (`ukpga-1998`)**: `1,368` queries → `97` mutual uncited pairs → `82` with enacted versions → `13` shared deltas → `6` shared F-note targets → `13` non-executing inquiries (`6.7 s`).
 - **Role B**: resolves Scotland §57 ↔ NI §24 across 3 slices (`ukpga-1998`, `ukpga-2018`, `uksi-2011-p01`) into **2,720,531 B** (23 unique blocks) vs **5,305,811 B** (49 blocks) naive (**48.7% saved**); delta transfer **1,669,029 B** (**68.5% saved**).
@@ -107,11 +107,11 @@ Syntax examples below require the indicated inputs. For the bundled offline fixt
 
 ### Branch-Local Recursive Time Without a Global Clock
 
-Orthogonal algebraic branching already lives in `core/time/prufer.ts` ($\hat{\mathbb{Z}} \cong \mathbb{Z}_2 \times \hat{\mathbb{Z}}_{\text{odd}}$), paired with Layer-1 causal DAG links (`prevCIDs` / `supersedesConclusionCid`) and domain timestamps kept strictly as content:
+Orthogonal algebraic branching already lives in `core/time/prufer.ts` ($`\hat{\mathbb{Z}} \cong \mathbb{Z}_2 \times \hat{\mathbb{Z}}_{\text{odd}}`$), paired with Layer-1 causal DAG links (`prevCIDs` / `supersedesConclusionCid`) and domain timestamps kept strictly as content:
 
 | Need | Mechanism | Layer |
 | --- | --- | --- |
-| Disambiguate parallel observer lineages without a central clock | Prüfer `TimelineBall` $U(r, Q)$ in $\hat{\mathbb{Z}}_{\text{odd}}$ (`core/time/prufer.ts`) | Layer-0 (frozen) |
+| Disambiguate parallel observer lineages without a central clock | Prüfer `TimelineBall` $`U(r, Q)`$ in $`\hat{\mathbb{Z}}_{\text{odd}}`$ (`core/time/prufer.ts`) | Layer-0 (frozen) |
 | Record observer-local succession & cross-branch causal joins | `WitnessSnapshot.prevCIDs` + `ObserverConclusionV1.supersedesConclusionCid` | Layer-1 |
 | Replay an earlier view deterministically | Pin `sliceRoots` + `inquiryCid` + `packageCid` / `artifactCid` + `recipeId` | Layer-1 |
 | Represent legal effective dates, enactment dates, fetch timestamps | Content metadata fields (`variant`, `fetchedAt`, `observedAt`, `effectiveDate`) | Domain content (never `core/`) |

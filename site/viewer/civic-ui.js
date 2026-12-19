@@ -40,6 +40,13 @@ const civicState = {
   activeSectionUri: null,
   sectionCache: new Map(), // sectionBlockCid -> section
   hudVisible: { nav: true, doc: true, crypto: true, edges: true },
+  hudShaded: { nav: false, doc: false, crypto: false, edges: false },
+  navPreLoadShaded: null, // tracks whether Nav was shaded before auto-minimizing during fetch
+  loadingActId: null,
+  loadingSeq: 0,
+  loadingStartedAt: 0,
+  loadingTickTimer: null,
+  loadingLastDetail: null,
   syncSkyOnRead: (() => {
     try {
       const saved = localStorage.getItem("aesa:civicSyncSky");
@@ -53,6 +60,56 @@ const civicState = {
   historyStack: [], // { actIdPath, sectionUri }
   outlineFilter: "",
 };
+
+function fmtProgressBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+function makeFloatingBoxDraggable(boxEl, handleEl, onDoubleClick) {
+  if (!boxEl || !handleEl) return;
+  let tx = 0;
+  let ty = 0;
+  let dragging = false;
+  let startX = 0;
+  let startY = 0;
+  let baseTx = 0;
+  let baseTy = 0;
+
+  handleEl.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || e.target.closest("button, input, select, a")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragging = true;
+    startX = e.clientX;
+    startY = e.clientY;
+    baseTx = tx;
+    baseTy = ty;
+    boxEl.classList.add("is-dragging");
+  });
+
+  window.addEventListener("mousemove", (e) => {
+    if (!dragging) return;
+    tx = baseTx + (e.clientX - startX);
+    ty = baseTy + (e.clientY - startY);
+    boxEl.style.transform = `translate3d(${Math.round(tx)}px, ${Math.round(ty)}px, 0)`;
+  });
+
+  window.addEventListener("mouseup", () => {
+    if (!dragging) return;
+    dragging = false;
+    boxEl.classList.remove("is-dragging");
+  });
+
+  if (typeof onDoubleClick === "function") {
+    handleEl.addEventListener("dblclick", (e) => {
+      if (e.target.closest("button, input, select, a")) return;
+      onDoubleClick();
+    });
+  }
+}
 
 function escHtml(s) {
   return String(s ?? "")
@@ -275,7 +332,116 @@ function setReaderOpen(open) {
   }
 }
 
+function stopCivicLoadingIndicator() {
+  if (civicState.loadingTickTimer) {
+    clearInterval(civicState.loadingTickTimer);
+    civicState.loadingTickTimer = null;
+  }
+  civicState.loadingActId = null;
+  civicState.loadingLastDetail = null;
+  const pill = document.getElementById("civicDocLoadPill");
+  if (pill) {
+    pill.classList.remove("active", "is-error");
+    pill.innerHTML = "";
+  }
+}
+
+function updateCivicLoadingDisplay(errorMsg = null) {
+  const idPath = civicState.loadingActId;
+  const bodyEl = document.getElementById("civicReaderBody");
+  const pill = document.getElementById("civicDocLoadPill");
+  const elapsedSec = civicState.loadingStartedAt
+    ? ((performance.now() - civicState.loadingStartedAt) / 1000).toFixed(1)
+    : "0.0";
+
+  if (errorMsg) {
+    if (pill) {
+      pill.classList.add("active", "is-error");
+      pill.textContent = "✗ Failed";
+    }
+    if (bodyEl) {
+      bodyEl.innerHTML = `<div class="civic-loading-card is-error">
+        <strong>Could not load ${escHtml(idPath || "statute")}</strong>
+        <div class="civic-loading-sub">${escHtml(errorMsg)}</div>
+        <button type="button" class="btn small primary" id="civicRetryLoadBtn">Retry</button>
+      </div>`;
+      document.getElementById("civicRetryLoadBtn")?.addEventListener("click", () => {
+        if (idPath) openCivicAct(idPath, null, false);
+      });
+    }
+    return;
+  }
+
+  if (!idPath) return;
+  const d = civicState.loadingLastDetail;
+  let stageText = `Fetching shard & verifying IPLD blocks for ${idPath}…`;
+  let pct = null;
+  let subText = `Elapsed ${elapsedSec}s · drag title bar or click ▾ to explore while loading`;
+  if (d) {
+    if (d.phase === "download") {
+      if (d.total > 0 && d.loaded > 0) {
+        pct = Math.max(4, Math.min(99, Math.round((d.loaded / d.total) * 100)));
+        stageText = `Downloading ${d.label} (${pct}%)…`;
+        subText = `${fmtProgressBytes(d.loaded)} / ${fmtProgressBytes(d.total)} · ${elapsedSec}s · minimize (▾) to roam sky`;
+      } else if (d.loaded > 0) {
+        stageText = `Downloading ${d.label} (${fmtProgressBytes(d.loaded)})…`;
+        subText = `Streaming CAR v1 shard · ${elapsedSec}s`;
+      } else {
+        stageText = `Connecting to archive for ${d.label}…`;
+      }
+    } else if (d.phase === "verify") {
+      pct = 100;
+      stageText = `Verifying SHA-256 / CIDv1 hashes for ${d.label}…`;
+      subText = `${fmtProgressBytes(d.loaded)} received · ${elapsedSec}s`;
+    }
+  }
+
+  if (pill) {
+    pill.classList.add("active");
+    pill.classList.remove("is-error");
+    pill.innerHTML = `<span class="civic-spinner"></span><span>${escHtml(pct !== null ? `${pct}% · ${elapsedSec}s` : `${elapsedSec}s`)}</span>`;
+  }
+  if (bodyEl) {
+    const barStyle = pct !== null ? `style="width:${pct}%"` : "";
+    const barClass = pct !== null ? "civic-loading-bar-fill" : "civic-loading-bar-fill indeterminate";
+    bodyEl.innerHTML = `<div class="civic-loading-card">
+      <span class="civic-spinner lg"></span>
+      <div><strong>${escHtml(stageText)}</strong></div>
+      <div class="civic-loading-bar"><div class="${barClass}" ${barStyle}></div></div>
+      <div class="civic-loading-sub">${escHtml(subText)}</div>
+    </div>`;
+  }
+}
+
+function clearStaleReaderPanelsForLoad(idPath) {
+  // Immediately clear stale headlines/provenance/graph from any previously visited Act
+  // and shade Outline until the new payload arrives.
+  const titleEl = document.getElementById("civicActTitle");
+  const metaEl = document.getElementById("civicActMeta");
+  const listEl = document.getElementById("civicOutlineList");
+  const provEl = document.getElementById("civicProvKv");
+  const graphEl = document.getElementById("civicGraphBox");
+  const filterInp = document.getElementById("civicOutlineFilter");
+  const pinBtn = document.getElementById("civicPinSkyBtn");
+
+  civicState.outlineFilter = "";
+  if (filterInp) filterInp.value = "";
+  if (titleEl) titleEl.textContent = `Loading ${idPath}…`;
+  if (metaEl) metaEl.textContent = "Fetching & verifying IPLD shard…";
+  if (pinBtn) pinBtn.disabled = true;
+  if (listEl) listEl.innerHTML = "";
+  if (provEl) provEl.innerHTML = `<div class="civic-muted">Loading provenance…</div>`;
+  if (graphEl) graphEl.innerHTML = `<div class="civic-muted">Loading citation graph…</div>`;
+
+  if (civicState.navPreLoadShaded === null) {
+    civicState.navPreLoadShaded = Boolean(civicState.hudShaded.nav);
+  }
+  civicState.hudShaded.nav = true;
+  syncHudBoxVisibility();
+}
+
 export async function openCivicAct(idPath, targetSectionUri = null, pushHistory = true) {
+  const seq = ++civicState.loadingSeq;
   try {
     if (pushHistory && civicState.currentAct?.entry?.idPath && civicState.currentAct.entry.idPath !== idPath) {
       civicState.historyStack.push({
@@ -284,10 +450,24 @@ export async function openCivicAct(idPath, targetSectionUri = null, pushHistory 
       });
     }
     setReaderOpen(true);
-    const bodyEl = document.getElementById("civicReaderBody");
-    if (bodyEl) bodyEl.innerHTML = `<div class="civic-empty">Verifying shard & loading ${escHtml(idPath)}…</div>`;
+    civicState.hudVisible.doc = true;
+    clearStaleReaderPanelsForLoad(idPath);
+
+    civicState.loadingActId = idPath;
+    civicState.loadingStartedAt = performance.now();
+    civicState.loadingLastDetail = null;
+    if (civicState.loadingTickTimer) clearInterval(civicState.loadingTickTimer);
+    civicState.loadingTickTimer = setInterval(() => {
+      if (civicState.loadingSeq === seq && civicState.loadingActId === idPath) {
+        updateCivicLoadingDisplay();
+      }
+    }, 350);
+    updateCivicLoadingDisplay();
 
     const data = await backend.civicAct(idPath);
+    if (civicState.loadingSeq !== seq) return; // superseded by a newer click
+
+    stopCivicLoadingIndicator();
     civicState.currentAct = data;
     civicState.outlineFilter = "";
     const filterInp = document.getElementById("civicOutlineFilter");
@@ -295,6 +475,12 @@ export async function openCivicAct(idPath, targetSectionUri = null, pushHistory 
 
     const firstUri = targetSectionUri || data.bundle?.sections?.[0]?.canonicalUri || null;
     civicState.activeSectionUri = firstUri;
+
+    // Restore Outline shade state once new clauses arrive (keep shaded if PDF-only with no clauses)
+    const hasClauses = Boolean(data.bundle?.sections?.length);
+    civicState.hudShaded.nav = hasClauses ? Boolean(civicState.navPreLoadShaded) : true;
+    civicState.navPreLoadShaded = null;
+    syncHudBoxVisibility();
 
     renderReaderHeader();
     renderReaderOutline();
@@ -305,6 +491,7 @@ export async function openCivicAct(idPath, targetSectionUri = null, pushHistory 
       syncSkyToActBeingRead(data.entry.idPath, data.yearBaseSpecs);
     }
 
+    const bodyEl = document.getElementById("civicReaderBody");
     if (firstUri && data.bundle) {
       await loadAndRenderSectionWindow(firstUri);
     } else if (bodyEl) {
@@ -314,7 +501,14 @@ export async function openCivicAct(idPath, targetSectionUri = null, pushHistory 
       </div>`;
     }
   } catch (err) {
-    showToast(`Civic reader error: ${err.message || err}`, 4500);
+    if (civicState.loadingSeq !== seq) return;
+    const msg = err?.message || String(err);
+    if (civicState.loadingTickTimer) {
+      clearInterval(civicState.loadingTickTimer);
+      civicState.loadingTickTimer = null;
+    }
+    updateCivicLoadingDisplay(msg);
+    showToast(`Civic reader error: ${msg}`, 4500);
   }
 }
 
@@ -624,7 +818,17 @@ function syncHudBoxVisibility() {
   ];
   for (const [key, boxId, btnId] of map) {
     const visible = Boolean(civicState.hudVisible[key]);
-    document.getElementById(boxId)?.classList.toggle("is-hidden", !visible);
+    const shaded = Boolean(civicState.hudShaded[key]);
+    const boxEl = document.getElementById(boxId);
+    if (boxEl) {
+      boxEl.classList.toggle("is-hidden", !visible);
+      boxEl.classList.toggle("is-shaded", shaded);
+      const shadeBtn = boxEl.querySelector(`[data-shade-box="${key}"]`);
+      if (shadeBtn) {
+        shadeBtn.textContent = shaded ? "▸" : "▾";
+        shadeBtn.title = shaded ? "Expand panel" : "Minimize to title bar";
+      }
+    }
     document.getElementById(btnId)?.classList.toggle("active", visible);
   }
   const syncBtn = document.getElementById("civicSyncSkyBtn");
@@ -632,6 +836,12 @@ function syncHudBoxVisibility() {
     syncBtn.classList.toggle("active", civicState.syncSkyOnRead);
     syncBtn.textContent = civicState.syncSkyOnRead ? "◎ Sync Sky" : "○ Sync Off";
   }
+}
+
+function toggleHudBoxShade(key, forceVal = null) {
+  civicState.hudShaded[key] = forceVal === null ? !civicState.hudShaded[key] : Boolean(forceVal);
+  if (key === "nav") civicState.navPreLoadShaded = null;
+  syncHudBoxVisibility();
 }
 
 function toggleSyncSkyOnRead() {
@@ -958,6 +1168,27 @@ export function initCivicAtlasUi() {
       const key = btn.getAttribute("data-hide-box");
       if (key) toggleHudBox(key, false);
     });
+  });
+  document.querySelectorAll("[data-shade-box]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.getAttribute("data-shade-box");
+      if (key) toggleHudBoxShade(key);
+    });
+  });
+  for (const [key, boxId] of [
+    ["nav", "civicBoxNav"],
+    ["doc", "civicBoxDoc"],
+    ["crypto", "civicBoxCrypto"],
+    ["edges", "civicBoxEdges"],
+  ]) {
+    const boxEl = document.getElementById(boxId);
+    const headEl = boxEl?.querySelector(".civic-box-head");
+    makeFloatingBoxDraggable(boxEl, headEl, () => toggleHudBoxShade(key));
+  }
+  window.addEventListener("aesa:civic-progress", (ev) => {
+    if (!civicState.loadingActId) return;
+    civicState.loadingLastDetail = ev?.detail || null;
+    updateCivicLoadingDisplay();
   });
   syncHudBoxVisibility();
 

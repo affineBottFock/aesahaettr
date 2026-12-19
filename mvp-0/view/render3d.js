@@ -253,8 +253,9 @@ export function draw3DOverlay() {
           : hypBoost({ x: st.bx, y: st.by, z: st.bz }, anchor);
       const p = project3D(vec);
       if (!p) continue;
-      if (!isSky && p.depth < -0.55) continue;
-      const baseAlpha = isSky ? 0.44 : Math.max(0.08, Math.min(0.75, (p.depth + 0.7) * 0.55));
+      // In Bulk Ball H³ / Hopf S³, keep the entire transparent ball visible (no artificial
+      // opaque backface clipping sphere hiding far-side stars or child portals).
+      const baseAlpha = isSky ? 0.44 : Math.max(0.10, Math.min(0.75, (p.depth + 1.05) * 0.42));
       if (loadingWave) {
         const phase = (st.cr * 2.4 + st.ci * 1.9 + st.it * 0.14) - waveNow * 2.2;
         const ripple = 0.5 + 0.5 * Math.sin(phase);
@@ -343,7 +344,6 @@ export function draw3DOverlay() {
         : hypBoost(complexToLocalBall(pt.localCenter.re, pt.localCenter.im, 0.72), anchor);
       const p = project3D(vec);
       if (!p) continue;
-      if (!isSky && p.depth < -0.35) continue;
       const align = isSky ? Math.max(0, vec.z) : 0;
       const distToCenter = Math.hypot(p.sx - cx0, p.sy - cy0);
       projectedPortals.push({ pt, vec, p, align, distToCenter });
@@ -353,13 +353,18 @@ export function draw3DOverlay() {
       }
     }
 
-    // Draw background portals first, focused dilating portal last (on top)
-    projectedPortals.sort((a, b) => (a.pt.key === focusPortalKey ? 1 : 0) - (b.pt.key === focusPortalKey ? 1 : 0));
+    // Draw far-to-near in 3D ball mode (back-hemisphere portals behind front ones),
+    // and focused dilating portal last (on top) in sky mode.
+    projectedPortals.sort((a, b) => {
+      if (isSky) return (a.pt.key === focusPortalKey ? 1 : 0) - (b.pt.key === focusPortalKey ? 1 : 0);
+      return a.p.depth - b.p.depth;
+    });
 
     for (const { pt, p, align, distToCenter } of projectedPortals) {
       const isFocus = isSky && pt.key === focusPortalKey;
       const centerProx = Math.max(0, 1 - distToCenter / (Math.min(w, h) * 0.30));
       const baseRadius = pt.populated ? 11 : 6.5;
+      const depthFade = isSky ? 1 : Math.max(0.38, Math.min(1, 0.72 + p.depth * 0.38));
       let rPx;
       if (isSky) {
         // Only dilate on FORWARD flight (`signedFlightRho > 0`), NEVER when pulling back!
@@ -386,6 +391,7 @@ export function draw3DOverlay() {
       });
 
       oCtx.save();
+      if (!isSky && depthFade < 0.99) oCtx.globalAlpha = depthFade;
       // Transparent Window Interior: render 1-depth-ahead child portals/stars live *inside* the dilated portal lens!
       const preview = Array.isArray(pt.previewChildren) ? pt.previewChildren : [];
       if (pt.populated && rPx >= 11) {
@@ -710,7 +716,6 @@ export function draw3DOverlay() {
     if (
       showLabels &&
       (activeHere || isPinned) &&
-      (isSky || p.depth > -0.25) &&
       (isPinned || labelQueue.length < maxLabelCandidates)
     ) {
       const distCenter = Math.hypot(p.sx - cx, p.sy - cy);

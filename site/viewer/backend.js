@@ -28,7 +28,12 @@ function getWorker() {
     workerInstance = new Worker(url, { type: "module" });
     workerInstance.addEventListener("message", (ev) => {
       const msg = ev.data;
-      if (!msg || typeof msg.id !== "number") return;
+      if (!msg) return;
+      if (msg.type === "civic-progress") {
+        window.dispatchEvent(new CustomEvent("aesa:civic-progress", { detail: msg }));
+        return;
+      }
+      if (typeof msg.id !== "number") return;
       const entry = pending.get(msg.id);
       if (!entry) return;
       pending.delete(msg.id);
