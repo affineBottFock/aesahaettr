@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "corpusId": "uk-uksi",
+  "jurisdiction": "uk",
+  "generatedAt": "2026-12-18T00:00:00Z",
+  "indexCarFilename": "uk-uksi-index.car",
+  "indexCarSha256": "95cc478ad831d65fb2dfcc7f0848dd0f397266240814addbb8df649c02aae43c",
+  "indexCarBytes": 2775,
+  "rootSnapshotCid": "baguqeera2xrylgxmc6ud2n67r6up35ekw4db2yqialqlixn3oszn5qirkwdq",
+  "indexBlockCid": "baguqeeraelvbrjpdleewcmhobz32qitjj3klx53rj4dsrf7bv2ax7t6yadka",
+  "graphBlockCid": "baguqeerayjsdyxkx2vd2fvrnbv6xfigi3uzgim6hvnvonipes7pchmtcewzq",
+  "searchL0Cid": "baguqeeraxz3l2pcmxzxduir7ivssx2wdem5tgnkismgszqj4ot6wxyp33caq",
+  "totals": {
+    "acts": 1,
+    "xmlActs": 1,
+    "pdfOnlyActs": 0,
+    "sections": 3,
+    "citationEdges": 0,
+    "slices": 1,
+    "totalRawXmlBytes": 1580,
+    "totalSliceCarBytes": 5927
+  }
+}

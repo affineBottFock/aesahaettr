@@ -11,10 +11,8 @@
  *   3. Instant L1 BM25 Full-Text Search across hydrated slice CARs (with exact snippets + section citations).
  *   4. Bidirectional Citation & Amendment Graph Traversal (`getActGraph(idPath)` -> outbound + inbound edges).
  *   5. Surgical Offline Proof Receipt Export (`exportSectionReceiptCar()`):
- *        Exports a tiny (~3-15 KiB) self-contained, standard IPLD CAR v1 containing ONLY:
- *          [SliceSnapshot -> ActMint -> ActBundle -> SectionBlock(s)]
- *        so any human or Week 2 agent can hand over an irrefutable, WASM-verifiable receipt for
- *        a single statutory clause without sending gigabytes!
+ *        Slice snapshot → Act pointer mint → revised bundle → [enacted bundle] → section.
+ *        Size depends on the Act bundles; no slice search index or other Acts are needed.
  */
 
 import { bytesFromWord } from "../core/codec/index.ts";
@@ -31,6 +29,13 @@ import {
   parseCidV1At,
 } from "../storage/cid-codec.ts";
 import { decodeMediaLeafPointer } from "../storage/media-pointer.ts";
+import {
+  compareSectionObservationsRaw,
+  observeSectionFromLookup,
+  type RawSectionComparison,
+  type SectionObservation,
+} from "./compare.ts";
+import { resolveActVersion, resolveSection, type CivicVariant } from "./versions.ts";
 import {
   CIVIC_BLOCK_TYPES,
   type CivicActBundleBlock,
@@ -469,12 +474,19 @@ export class CivicAtlasSession {
     return this.blocks.get(cid) ?? null;
   }
 
-  getActBundle(idPath: string): CivicActBundleBlock | null {
-    const entry = this.actById.get(idPath);
-    if (!entry?.bundleCid) return null;
-    const raw = this.blocks.get(entry.bundleCid);
-    if (!raw) return null;
-    return JSON.parse(new TextDecoder().decode(raw)) as CivicActBundleBlock;
+  getActVersion(idPath: string, variant: CivicVariant = "revised") {
+    const act = this.actById.get(idPath);
+    if (!act?.bundleCid || !act.sliceId || !this.isSliceLoaded(act.sliceId)) return null;
+    const resolved = resolveActVersion((cid) => this.getBlock(cid), idPath, act.bundleCid, variant);
+    return resolved && { act, ...resolved };
+  }
+
+  getActBundle(idPath: string, variant: CivicVariant = "revised"): CivicActBundleBlock | null {
+    return this.getActVersion(idPath, variant)?.bundle ?? null;
+  }
+
+  hasSearchIndex(sliceId: string): boolean {
+    return this.sliceL1Index.has(sliceId);
   }
 
   getSectionBlock(sectionBlockCid: string): CivicSectionBlock | null {
@@ -486,25 +498,139 @@ export class CivicAtlasSession {
   /**
    * Resolve a canonical clause URI (`ukpga/2024/22#section-48`) directly to its verified section block.
    */
-  getSectionByCanonicalUri(canonicalUri: string): {
-    readonly act: CivicActIndexEntry;
-    readonly bundle: CivicActBundleBlock;
-    readonly section: CivicSectionBlock;
-    readonly sectionBlockCid: string;
-  } | null {
+  getSectionByCanonicalUri(canonicalUri: string, variant: CivicVariant = "revised") {
     const hashIdx = canonicalUri.indexOf("#");
     if (hashIdx <= 0) return null;
-    const actIdPath = canonicalUri.slice(0, hashIdx);
-    const localId = canonicalUri.slice(hashIdx + 1);
+    const version = this.getActVersion(canonicalUri.slice(0, hashIdx), variant);
+    if (!version) return null;
+    const result = resolveSection((cid) => this.getBlock(cid), version.bundle, canonicalUri);
+    return result && { ...version, ...result };
+  }
+
+  /**
+   * Observe one section variant honestly: never returns an empty diff or silent deletion
+   * when an Act, slice, variant bundle, or section block is unavailable or withheld.
+   */
+  observeSection(
+    canonicalUri: string,
+    variant: CivicVariant = "revised",
+    opts: { readonly withheld?: boolean } = {},
+  ): { readonly observation: SectionObservation; readonly bundle: CivicActBundleBlock | null } {
+    const hashIdx = canonicalUri.indexOf("#");
+    const actIdPath = hashIdx > 0 ? canonicalUri.slice(0, hashIdx) : canonicalUri;
+    const corpusId = this.index.corpusId;
     const act = this.actById.get(actIdPath);
-    if (!act) return null;
-    const bundle = this.getActBundle(actIdPath);
-    if (!bundle) return null;
-    const ref = bundle.sections.find((s) => s.localId === localId || s.canonicalUri === canonicalUri);
-    if (!ref) return null;
-    const section = this.getSectionBlock(ref.sectionBlockCid);
-    if (!section) return null;
-    return { act, bundle, section, sectionBlockCid: ref.sectionBlockCid };
+    if (!act) {
+      return {
+        observation: {
+          status: "missing",
+          variant,
+          canonicalUri,
+          actIdPath,
+          corpusId,
+          rootSnapshotCid: null,
+          bundleCid: null,
+          expectedSectionBlockCid: null,
+          reason: opts.withheld ? "withheld" : "act_not_found",
+          detail: opts.withheld
+            ? `The ${variant} observation for ${canonicalUri} was explicitly withheld by caller scope.`
+            : `No Act ${actIdPath} in ${corpusId}.`,
+        },
+        bundle: null,
+      };
+    }
+    if (!act.sliceId || !act.bundleCid) {
+      return {
+        observation: {
+          status: "missing",
+          variant,
+          canonicalUri,
+          actIdPath,
+          corpusId,
+          rootSnapshotCid: null,
+          bundleCid: null,
+          expectedSectionBlockCid: null,
+          reason: opts.withheld ? "withheld" : "act_not_xml",
+          detail: opts.withheld
+            ? `The ${variant} observation for ${canonicalUri} was explicitly withheld by caller scope.`
+            : `Act ${actIdPath} has no XML bundle in ${corpusId}.`,
+        },
+        bundle: null,
+      };
+    }
+    const sliceDesc = this.sliceById.get(act.sliceId);
+    const rootSnapshotCid = sliceDesc?.rootSnapshotCid ?? null;
+    if (opts.withheld) {
+      return {
+        observation: {
+          status: "missing",
+          variant,
+          canonicalUri,
+          actIdPath,
+          corpusId,
+          rootSnapshotCid,
+          bundleCid: null,
+          expectedSectionBlockCid: null,
+          reason: "withheld",
+          detail: `The ${variant} observation for ${canonicalUri} was explicitly withheld by caller scope.`,
+        },
+        bundle: null,
+      };
+    }
+    if (!this.isSliceLoaded(act.sliceId)) {
+      return {
+        observation: {
+          status: "missing",
+          variant,
+          canonicalUri,
+          actIdPath,
+          corpusId,
+          rootSnapshotCid,
+          bundleCid: variant === "revised" ? act.bundleCid : null,
+          expectedSectionBlockCid: null,
+          reason: "slice_not_loaded",
+          detail: `Slice ${act.sliceId} is not loaded in this session.`,
+        },
+        bundle: null,
+      };
+    }
+    return observeSectionFromLookup({
+      lookup: (cid) => this.getBlock(cid),
+      revisedBundleCid: act.bundleCid,
+      canonicalUri,
+      variant,
+      corpusId,
+      rootSnapshotCid,
+    });
+  }
+
+  /**
+   * Compare two variants of a canonical clause (default: `enacted` -> `revised`, single hop).
+   * Preserves raw projections and emits explicit missing-input questions when either side is absent.
+   */
+  compareSectionVersions(
+    canonicalUri: string,
+    opts: {
+      readonly from?: CivicVariant;
+      readonly to?: CivicVariant;
+      readonly withholdFrom?: boolean;
+      readonly withholdTo?: boolean;
+    } = {},
+  ): RawSectionComparison {
+    const fromVariant = opts.from ?? "enacted";
+    const toVariant = opts.to ?? "revised";
+    const fromObs = this.observeSection(canonicalUri, fromVariant, {
+      withheld: opts.withholdFrom === true,
+    });
+    const toObs = this.observeSection(canonicalUri, toVariant, {
+      withheld: opts.withholdTo === true,
+    });
+    return compareSectionObservationsRaw({
+      from: fromObs.observation,
+      to: toObs.observation,
+      fromBundle: fromObs.bundle,
+      toBundle: toObs.bundle,
+    });
   }
 
   /**
@@ -662,13 +788,12 @@ export class CivicAtlasSession {
   }
 
   /**
-   * Export a tiny, self-contained, offline-verifiable IPLD CAR v1 proof receipt for a single
-   * statutory clause (`canonicalUri`, e.g. `ukpga/2024/22#section-48`):
-   *   Includes: `[SliceSnapshot, ActPointerMint, ActAnchorMint, ActBundle, SectionBlock]`
-   *   Verifies Layer-0 groove + 36-byte AESA pointer link before emitting!
+   * Export one clause, retaining the revised bundle as the bridge to an enacted sibling.
+   * The expected root for independent verification is the slice, not the atlas index.
    */
-  exportSectionReceiptCar(canonicalUri: string): {
+  exportSectionReceiptCar(canonicalUri: string, variant: CivicVariant = "revised"): {
     readonly canonicalUri: string;
+    readonly variant: CivicVariant;
     readonly rootSnapshotCid: string;
     readonly actMintCid: string;
     readonly bundleCid: string;
@@ -676,7 +801,7 @@ export class CivicAtlasSession {
     readonly blockCount: number;
     readonly carBytes: Uint8Array;
   } {
-    const resolved = this.getSectionByCanonicalUri(canonicalUri);
+    const resolved = this.getSectionByCanonicalUri(canonicalUri, variant);
     if (!resolved) {
       throw new Error(`Clause "${canonicalUri}" is not loaded in this session`);
     }
@@ -700,11 +825,9 @@ export class CivicAtlasSession {
     if (!verifyMintGroove(mint, { timeline: ROOT_TIMELINE }).consistent) {
       throw new Error(`Layer-0 groove verification failed for ${act.actMintCid}`);
     }
-    if (mint.place.kind !== "center") {
-      const ptr = decodeMediaLeafPointer(bytesFromWord(mint.place.modelWord));
-      if (ptr?.manifestCid !== act.bundleCid) {
-        throw new Error(`AESA pointer mismatch for ${act.idPath}`);
-      }
+    if (mint.place.kind === "center" ||
+        decodeMediaLeafPointer(bytesFromWord(mint.place.modelWord))?.manifestCid !== act.bundleCid) {
+      throw new Error(`AESA pointer mismatch for ${act.idPath}`);
     }
 
     const receiptBlocks: Array<{ cid: string; bytes: Uint8Array }> = [
@@ -713,6 +836,9 @@ export class CivicAtlasSession {
       { cid: act.bundleCid, bytes: bundleBytes },
       { cid: sectionBlockCid, bytes: secBytes },
     ];
+    if (variant === "enacted") {
+      receiptBlocks.push({ cid: resolved.bundleCid, bytes: this.blocks.get(resolved.bundleCid)! });
+    }
     if (act.anchorMintCid) {
       const anchorBytes = this.blocks.get(act.anchorMintCid);
       if (anchorBytes) receiptBlocks.push({ cid: act.anchorMintCid, bytes: anchorBytes });
@@ -721,9 +847,10 @@ export class CivicAtlasSession {
     const carBytes = encodeCarV1Minimal([sliceDesc.rootSnapshotCid], receiptBlocks);
     return {
       canonicalUri,
+      variant,
       rootSnapshotCid: sliceDesc.rootSnapshotCid,
       actMintCid: act.actMintCid,
-      bundleCid: act.bundleCid,
+      bundleCid: resolved.bundleCid,
       sectionBlockCid,
       blockCount: receiptBlocks.length,
       carBytes,

@@ -8,6 +8,14 @@ The interactive explorer (`#camSphere`, Bulk Ball $H^3$, 2D plane, Hopf $S^3$) i
 
 ---
 
+## First flight
+
+- **Start:** Open [`aesahaettr.com`](https://aesahaettr.com) (or run `npm run view` from `mvp-0/`). The static site opens in minimal **Black Sky** with the mint input already focused — type something and press **Enter** to place it in the sky. Everything minted stays local in your browser's IndexedDB.
+- **Move & read:** Drag to look around, scroll to zoom, press **`Shift+Enter`** (or click a portal) to enter a nested container, and **`Alt+Enter`** (or **`↑ Ascend`** in the HUD) to step back out. Press **`D`** to read the active base as a document, **`B`** to toggle Black Sky, and **`Æ`** (or **`H`** / **`?`**) for controls and standalone tools.
+- **Local vs. network:** Minting, reading, `.car` drop, and WASM verification are 100% local and offline. Clicking **`⚖ Law Atlas`** fetches legislation shards on demand; opening `?room=<slug>` or clicking **Join Swarm** connects browser-to-browser via WebRTC and public Nostr signaling relays.
+
+---
+
 ## 1. Implemented capabilities
 
 - **Dual-runtime backend (`view/backend.js`, `view/browser-worker.ts`, `view/browser-store.ts`):** Transparently routes the exact same `#camSphere` UI to either the local Node HTTP server or an in-browser ES-module Web Worker bundling Layer-0 `core/` v0.4, `numerics/`, `CutProfile` v1, CAR v1, and an IndexedDB-backed IPLD Witness DAG (with a pure-TS FIPS 180-4 SHA-256 fallback in `storage/cid-codec.ts` when `crypto.subtle` is absent on non-secure origins). Supports drag-and-drop `.car` import/export (including auto-labeling self-describing quine manifests), persists custom base labels across reloads, supports local sky reset, and resolves `#m=<wireHex>` shareable star permalinks.
@@ -20,7 +28,7 @@ The interactive explorer (`#camSphere`, Bulk Ball $H^3$, 2D plane, Hopf $S^3$) i
 - **Collision-free Named Base Allocation & 2D/3D Portals (`view/scene.ts`, `view/render2d.js`, `view/render3d.js`):** Typing a new `BaseLabel` deterministically allocates a distinct, unoccupied primitive Mandelbrot minibrot (periods 3–7) so separate named bases never overwrite or merge into each other. Clickable child container portals render with mint-count badges and labels in both 3D `#camSphere` and 2D Plane views.
 - **Lazy frame loading (`view/frame-loader.ts` + `view/landing-cache.ts`):** Boot fetches only the active container frame via `/v1/frame` instead of decoding the entire workspace. Ray-landed `f64` geometry is persisted in a disposable sidecar cache (`landing-cache.v1.json` on Node, in-memory map in the browser worker) keyed by `(mintCid, frameKey, numericsVersion)` so cold reloads skip redundant Newton landing.
 - **In-browser zero-import WASM verifier (`view/wasm-client.js` + `site/verify.html`):** Loads freestanding `aesa-verifier.wasm` (`WebAssembly.Module.imports(mod).length === 0`, zero libc/WASI) directly in the browser to independently re-verify the selected molecule or every molecule in the active frame against the formally checked Bend 2 kernel, alongside a standalone tamper-lab & 1,024-molecule batch benchmark at `aesahaettr.com/verify.html`.
-- **Full `CutProfile` v1 picker & keyboard flight controls:** Press **`/`** to focus the omnibar (`Esc` to exit) with `aesa-cut-v1-default` (token), `grapheme`, `grapheme-branching`, `explode`, `line`, `atom`, and media CID ingest with zero silent truncation. Press **`Shift+Enter`** to descend into the focused child portal / base, **`Alt+Enter`** to ascend to the parent base, **`W`** to toggle viewport-scoped worldlines with off-screen destination edge badges (`← / → "label" (p=...)`), **`Space`** to lock onto the crosshair target, **`M`** for Dev Inspector / Minimalist mode, **`B`** for Black Sky, and **`H`** for the static landing overlay.
+- **Full `CutProfile` v1 picker & keyboard flight controls:** Press **`/`** to focus the omnibar (`Esc` to exit) with `aesa-cut-v1-default` (token), `grapheme`, `grapheme-branching`, `explode`, `line`, `atom`, and media CID ingest with zero silent truncation. Press **`Shift+Enter`** to descend into the focused child portal / base, **`Alt+Enter`** to ascend to the parent base, **`W`** to toggle viewport-scoped worldlines with off-screen destination edge badges (`← / → "label" (p=...)`), **`Space`** to lock onto the crosshair target, **`M`** for Dev Inspector / Minimalist mode, **`B`** for Black Sky, and **`H`** (or **`?`** / **`Æ`**) for the compact HUD info, spinoffs, and keybindings popover.
 - **Dense-frame pagination & screen-space LOD:** Frames stream across bounded cursor pages (`Load more` / auto-page) with a `5px` screen-space cell culling pass to keep dense constellations responsive.
 - **Inspector diagnostics:** Displays local/flat bit budgets (`Word Bits`), click-to-copy lossless v4 `Wire` hex, Prüfer timeline/groove verdict, and independent browser WASM verification status without bloating scene payloads with decimal rational expansions.
 - **In-UI Peer Sync & Spectral Broker Discover:** Resources → Peer Sync panel triggers direct `/v1/sync/pull`, CORS-enabled `.car` archive pull, OR remote Spectral Broker discovery (`/api/dag/broker-discover`, auto-syncing resonant peers) with optional Bearer token, displaying spectral cosine similarity, delta blocks pulled, and any cryptographic equivocation alerts.
@@ -50,6 +58,5 @@ Descendants are never removed from the store when the observer ascends: re-enter
 
 - Full-text cross-workspace search, multi-select bulk editing, and cross-depth simultaneous rendering of every nested leaf from Root.
 - Dedicated live libp2p topology graph visualization inside `#camSphere` (headless `aesa mesh` and `/v1/p2p/status` cover libp2p mesh management in this release).
-- **Next viewer milestone:** Optional private Blind Witness Relay encrypted vault sync inside `#camSphere` and expanded WebRTC relay/TURN diagnostics.
 
 The Layer-0 claim (geometry as identity), Prüfer timelines, and Layer-1 witness protocol do not depend on completing those `#userLand` items.

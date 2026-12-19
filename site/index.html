@@ -10,194 +10,131 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./viewer/styles.css" />
   <style>
-    /* Homepage Hero Overlay above the live #camSphere sky */
-    .hero-overlay {
-      position: fixed;
-      inset: 0;
-      z-index: 40;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: clamp(1.5rem, 4vw, 3rem);
-      padding: clamp(1.5rem, 5vw, 3.5rem);
-      pointer-events: auto;
-      cursor: pointer;
-      background: linear-gradient(
-        105deg,
-        rgba(4, 6, 10, 0.88) 0%,
-        rgba(4, 6, 10, 0.62) 48%,
-        rgba(4, 6, 10, 0.44) 100%
-      );
-      transition: opacity 280ms ease, visibility 280ms ease;
-    }
-    .hero-overlay.hidden {
-      opacity: 0;
-      visibility: hidden;
-      pointer-events: none;
-    }
-    .hero-inner {
-      max-width: 40rem;
-      pointer-events: auto;
-      cursor: default;
-      font-family: "IBM Plex Mono", ui-monospace, monospace;
-    }
-    .hero-kbd-panel {
-      flex: 0 1 23rem;
-      max-width: 24rem;
-      pointer-events: auto;
-      cursor: default;
-      font-family: "IBM Plex Mono", ui-monospace, monospace;
-      background: rgba(7, 11, 20, 0.78);
-      border: 1px solid rgba(142, 163, 195, 0.22);
-      border-radius: 6px;
-      padding: 1rem 1.15rem;
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      color: #c8d6ec;
-    }
-    .hero-kbd-title {
-      font-size: 0.68rem;
-      letter-spacing: 0.09em;
-      text-transform: uppercase;
-      color: #5ee0a8;
-      margin: 0 0 0.7rem;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      border-bottom: 1px solid rgba(216, 220, 224, 0.12);
-      padding-bottom: 0.45rem;
-    }
-    .hero-kbd-grid {
-      display: grid;
-      grid-template-columns: auto 1fr;
-      gap: 0.42rem 0.85rem;
-      align-items: baseline;
-      font-size: 0.72rem;
-      line-height: 1.45;
-    }
-    .hero-kbd-keys {
-      white-space: nowrap;
-      color: #e6eefc;
-    }
-    .hero-kbd-grid kbd {
-      background: rgba(15, 23, 42, 0.92);
-      border: 1px solid rgba(148, 163, 184, 0.34);
-      border-radius: 3px;
-      padding: 0.08rem 0.34rem;
-      font-family: inherit;
-      font-size: 0.67rem;
-      color: #e6eefc;
-    }
-    .hero-kbd-desc {
-      color: #9cb0ce;
-    }
-    .hero-kbd-foot {
-      margin-top: 0.75rem;
-      padding-top: 0.55rem;
-      border-top: 1px solid rgba(216, 220, 224, 0.12);
-      font-size: 0.66rem;
-      color: #7c91b2;
-    }
-    @media (max-width: 920px) {
-      .hero-overlay {
-        flex-direction: column;
-        justify-content: center;
-        align-items: flex-start;
-        overflow-y: auto;
-      }
-      .hero-kbd-panel {
-        width: 100%;
-        max-width: 40rem;
-      }
-    }
-    .hero-brand {
-      font-size: clamp(2.4rem, 7.5vw, 3.6rem);
-      font-weight: 500;
-      line-height: 1.05;
-      letter-spacing: 0.02em;
-      margin: 0 0 0.85rem;
-      color: #e6eefc;
-    }
-    .hero-brand span { color: #5ee0a8; }
-    .hero-lede {
-      font-size: 0.88rem;
-      line-height: 1.62;
-      color: #9cb0ce;
-      max-width: 34rem;
-      margin: 0 0 1.5rem;
-    }
-    .hero-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.65rem 1.05rem;
-      margin-bottom: 2rem;
-      align-items: center;
-    }
-    .hero-btn {
-      font-family: "IBM Plex Mono", ui-monospace, monospace;
-      color: #04060a;
-      background: #5ee0a8;
-      border: 1px solid transparent;
-      text-decoration: none;
-      padding: 0.58rem 0.98rem;
-      font-size: 0.78rem;
-      font-weight: 500;
-      cursor: pointer;
-      transition: filter 140ms ease, transform 120ms ease;
-    }
-    .hero-btn:hover { filter: brightness(1.09); }
-    .hero-btn.secondary {
-      background: rgba(13, 19, 32, 0.85);
-      color: #e6eefc;
-      border: 1px solid rgba(94, 224, 168, 0.42);
-    }
-    .hero-link {
-      font-family: "IBM Plex Mono", ui-monospace, monospace;
-      color: #d8dce0;
-      text-decoration: none;
-      border-bottom: 1px solid rgba(216, 220, 224, 0.22);
-      padding-bottom: 0.08rem;
-      font-size: 0.78rem;
-    }
-    .hero-link:hover { color: #d9a55a; border-bottom-color: #d9a55a; }
-    .hero-meta {
-      border-top: 1px solid rgba(216, 220, 224, 0.16);
-      padding-top: 1rem;
-      font-size: 0.69rem;
-      color: #8ea3c3;
-      line-height: 1.7;
-      margin: 0;
-    }
-    .hero-meta code {
-      color: #e6eefc;
-      font-family: inherit;
-      font-size: inherit;
-    }
-    .hero-live-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      font-family: "IBM Plex Mono", ui-monospace, monospace;
-      font-size: 0.69rem;
-      color: #5ee0a8;
-      background: rgba(16, 185, 129, 0.12);
-      border: 1px solid rgba(94, 224, 168, 0.35);
-      padding: 0.24rem 0.62rem;
-      border-radius: 999px;
-      margin-bottom: 1rem;
-    }
-    .hero-live-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: #5ee0a8;
-      box-shadow: 0 0 8px #5ee0a8;
-    }
-    .hero-reopen-btn {
+    /* Compact HUD Info Popover (toggled via Æ button or H / ?) */
+    .hud-brand-btn {
       font-family: "IBM Plex Mono", ui-monospace, monospace;
       border-color: rgba(94, 224, 168, 0.45) !important;
       color: #5ee0a8 !important;
     }
+    .info-popover {
+      position: fixed;
+      top: 48px;
+      left: 14px;
+      z-index: 40;
+      width: min(360px, calc(100vw - 28px));
+      max-height: calc(100vh - 68px);
+      overflow-y: auto;
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      background: rgba(7, 11, 20, 0.92);
+      border: 1px solid rgba(142, 163, 195, 0.28);
+      border-radius: 8px;
+      padding: 0.95rem 1.05rem;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
+      color: #c8d6ec;
+      transition: opacity 150ms ease, transform 150ms ease, visibility 150ms ease;
+    }
+    .info-popover.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transform: translateY(-4px);
+    }
+    .info-pop-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      margin-bottom: 0.55rem;
+      padding-bottom: 0.5rem;
+      border-bottom: 1px solid rgba(216, 220, 224, 0.14);
+    }
+    .info-pop-brand {
+      font-size: 1rem;
+      font-weight: 500;
+      color: #e6eefc;
+      letter-spacing: 0.02em;
+    }
+    .info-pop-brand span { color: #5ee0a8; }
+    .info-pop-close {
+      background: transparent;
+      border: 1px solid rgba(142, 163, 195, 0.28);
+      color: #9cb0ce;
+      border-radius: 4px;
+      padding: 0.12rem 0.42rem;
+      font-family: inherit;
+      font-size: 0.72rem;
+      cursor: pointer;
+    }
+    .info-pop-close:hover { color: #e6eefc; border-color: rgba(94, 224, 168, 0.45); }
+    .info-pop-lede {
+      font-size: 0.73rem;
+      line-height: 1.55;
+      color: #9cb0ce;
+      margin: 0 0 0.75rem;
+    }
+    .info-pop-section {
+      font-size: 0.64rem;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: #5ee0a8;
+      margin: 0.7rem 0 0.4rem;
+    }
+    .info-pop-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem 0.65rem;
+      font-size: 0.73rem;
+    }
+    .info-pop-links a {
+      color: #d8e4f6;
+      text-decoration: none;
+      border-bottom: 1px solid rgba(216, 220, 224, 0.24);
+      padding-bottom: 1px;
+    }
+    .info-pop-links a:hover { color: #5ee0a8; border-bottom-color: #5ee0a8; }
+    .info-pop-spinoffs {
+      display: grid;
+      gap: 0.35rem;
+      font-size: 0.7rem;
+      line-height: 1.45;
+      color: #9cb0ce;
+    }
+    .info-pop-spinoffs a {
+      color: #e6eefc;
+      text-decoration: none;
+      border-bottom: 1px solid rgba(94, 224, 168, 0.32);
+    }
+    .info-pop-spinoffs a:hover { color: #5ee0a8; }
+    .info-kbd-grid {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 0.3rem 0.75rem;
+      align-items: baseline;
+      font-size: 0.69rem;
+      line-height: 1.42;
+    }
+    .info-kbd-keys { white-space: nowrap; color: #e6eefc; }
+    .info-kbd-grid kbd {
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(148, 163, 184, 0.34);
+      border-radius: 3px;
+      padding: 0.05rem 0.3rem;
+      font-family: inherit;
+      font-size: 0.64rem;
+      color: #e6eefc;
+    }
+    .info-kbd-desc { color: #9cb0ce; }
+    .info-pop-foot {
+      margin-top: 0.75rem;
+      padding-top: 0.55rem;
+      border-top: 1px solid rgba(216, 220, 224, 0.14);
+      font-size: 0.64rem;
+      color: #7c91b2;
+      line-height: 1.55;
+    }
+    .info-pop-foot code { color: #c8d6ec; font-family: inherit; }
   </style>
 </head>
 <body>
@@ -628,7 +565,7 @@
     <canvas id="overlayCanvas"></canvas>
 
     <div class="hud-top">
-      <button class="btn small hero-reopen-btn" id="hudHeroBtn" title="Toggle Æsahættr Title Overlay (H)">Æ About</button>
+      <button class="btn small hud-brand-btn" id="hudInfoBtn" title="About Æsahættr, links, spinoffs &amp; controls (H)">Æ</button>
       <button class="btn small" id="hudCivicBtn" title="Search UK Civic Legislation Atlas (Ctrl/Cmd+K)">⚖ Law Atlas</button>
       <button class="btn small" id="hudSwarmBtn" title="Join/Leave $0 Serverless WebRTC + Nostr P2P Swarm">⚡ Swarm: Off</button>
       <button class="btn small" id="hudDocBtn" title="Recompose active base's |p, a⟩ molecules in ascending prime order (D)">📄 Read Base</button>
@@ -778,7 +715,7 @@
         type="text"
         id="omniPayloadInput"
         class="omni-payload"
-        placeholder="press / to focus · mint |p, a⟩ into your sky (Enter to send · Esc to dismiss)…"
+        placeholder="type something. press enter. (Esc to dismiss)…"
       />
     </div>
 
@@ -799,152 +736,109 @@
   </main>
 </div>
 
-<!-- Toggleable Hero Typography Overlay (hides into the live #camSphere on click, Enter, Esc, or #m= link) -->
-<div class="hero-overlay" id="heroOverlay">
-  <div class="hero-inner">
-    <div class="hero-live-pill">
-      <span class="hero-live-dot"></span>
-      <span>LIVE IN-BROWSER #camSphere · ZERO SERVER · WASM + INDEXEDDB</span>
-    </div>
-    <h1 class="hero-brand">Æsah<span>æ</span>ttr</h1>
-    <p class="hero-lede">
-      The Subtle Knife — a pure-integer combinatorial spacetime for content-addressed places,
-      profinite prime timelines, and consensus-free mutual witnessing.
-      The sky behind this text is live: drag to look around, press <code>/</code> to mint your own <code>|p, a⟩</code> molecule, or verify every wire byte client-side in zero-import WebAssembly.
-    </p>
-    <div class="hero-actions">
-      <button class="hero-btn" id="enterSkyBtn">Enter the Universe ↵</button>
-      <a class="hero-btn secondary" href="./verify.html" target="_blank" rel="noopener noreferrer">Open Verifier ↗</a>
-      <a class="hero-link" href="https://github.com/affineBottFock/aesahaettr" target="_blank" rel="noopener noreferrer">GitHub</a>
-      <a class="hero-link" href="https://github.com/affineBottFock/aesahaettr/blob/main/PAPER.md" target="_blank" rel="noopener noreferrer">Paper</a>
-      <a class="hero-link" href="https://github.com/affineBottFock/aesahaettr/blob/main/docs/00-genesis.md" target="_blank" rel="noopener noreferrer">Genesis</a>
-    </div>
-    <p class="meta hero-meta">
-      Layer&nbsp;0 is identity-free mathematics (<code>core/</code> v0.4 · Bend 2 <code>ALL PROOFS CHECK</code> · zero-import <code>aesa-verifier.wasm</code>).<br />
-      Local Witness DAG persists in your browser's IndexedDB &amp; exports standard IPLD <code>.car</code> files.<br />
-      Authorship attestation: <code>identity/</code> · verify with <code>node mvp-0/scripts/seal-identity.mjs --verify</code><br />
-      ABF · MIT License · reference implementation, not a token product
-    </p>
+<!-- Compact HUD Info & Spinoffs Popover (opened on demand via Æ button or H / ?) -->
+<aside class="info-popover hidden" id="infoPopover" aria-label="About Æsahættr, spinoffs and controls">
+  <div class="info-pop-head">
+    <div class="info-pop-brand">Æsah<span>æ</span>ttr</div>
+    <button type="button" class="info-pop-close" id="infoPopCloseBtn" title="Close (Esc)">✕</button>
+  </div>
+  <p class="info-pop-lede">
+    The Mandelbrot set as a deterministic pure-integer map for data. Everything runs locally in your browser (WebAssembly + IndexedDB · zero server).
+  </p>
+
+  <div class="info-pop-section">Project</div>
+  <div class="info-pop-links">
+    <a href="https://github.com/affineBottFock/aesahaettr" target="_blank" rel="noopener noreferrer">GitHub</a>
+    <a href="https://github.com/affineBottFock/aesahaettr/blob/main/PAPER.md" target="_blank" rel="noopener noreferrer">Paper</a>
+    <a href="https://github.com/affineBottFock/aesahaettr/blob/main/docs/00-genesis.md" target="_blank" rel="noopener noreferrer">Genesis</a>
+    <a href="https://github.com/affineBottFock/aesahaettr/blob/main/docs/06-viewer-status.md" target="_blank" rel="noopener noreferrer">Viewer Guide</a>
   </div>
 
-  <aside class="hero-kbd-panel" aria-label="Controls and Keybindings">
-    <div class="hero-kbd-title">
-      <span>Flight Controls</span>
-      <span><kbd>H</kbd> toggle</span>
-    </div>
-    <div class="hero-kbd-grid">
-      <span class="hero-kbd-keys"><kbd>Enter</kbd> / <kbd>Esc</kbd></span>
-      <span class="hero-kbd-desc">Dismiss overlay &amp; fly</span>
+  <div class="info-pop-section">Tools &amp; Spinoffs</div>
+  <div class="info-pop-spinoffs">
+    <div><a href="./verify.html" target="_blank" rel="noopener noreferrer">WASM Checker (verify.html) ↗</a> — freestanding zero-import Bend 2 wire verifier</div>
+    <div><a href="https://github.com/affineBottFock/aesahaettr/blob/main/CHRONOSCOPE.md" target="_blank" rel="noopener noreferrer">Chronoscope ↗</a> — offline evidence replay &amp; selective re-evaluation</div>
+    <div><a href="https://github.com/affineBottFock/aesahaettr/blob/main/docs/04-api-and-cli.md" target="_blank" rel="noopener noreferrer">Blind Witness Relay (BWR) ↗</a> — ciphertext-only CAR relay &amp; <code>aesa watch</code></div>
+  </div>
 
-      <span class="hero-kbd-keys"><kbd>Drag</kbd> / <kbd>←↑↓→</kbd></span>
-      <span class="hero-kbd-desc">Look around <code>#camSphere</code></span>
+  <div class="info-pop-section">Controls</div>
+  <div class="info-kbd-grid">
+    <span class="info-kbd-keys"><kbd>/</kbd></span><span class="info-kbd-desc">Focus input to mint text</span>
+    <span class="info-kbd-keys"><kbd>Drag</kbd> / <kbd>←↑↓→</kbd></span><span class="info-kbd-desc">Look around <code>#camSphere</code></span>
+    <span class="info-kbd-keys"><kbd>Wheel</kbd></span><span class="info-kbd-desc">Hyperbolic zoom inside base</span>
+    <span class="info-kbd-keys"><kbd>Shift</kbd>+<kbd>Enter</kbd></span><span class="info-kbd-desc">Enter focused portal / base</span>
+    <span class="info-kbd-keys"><kbd>Alt</kbd>+<kbd>Enter</kbd></span><span class="info-kbd-desc">Ascend to parent base</span>
+    <span class="info-kbd-keys"><kbd>D</kbd> · <kbd>W</kbd></span><span class="info-kbd-desc">Read base · Worldlines</span>
+    <span class="info-kbd-keys"><kbd>B</kbd> · <kbd>M</kbd> · <kbd>H</kbd></span><span class="info-kbd-desc">Black Sky · Inspector · Info</span>
+    <span class="info-kbd-keys"><kbd>Dbl-Click</kbd></span><span class="info-kbd-desc">Fly smoothly to any star</span>
+  </div>
 
-      <span class="hero-kbd-keys"><kbd>Wheel</kbd></span>
-      <span class="hero-kbd-desc">Hyperbolic zoom inside base</span>
-
-      <span class="hero-kbd-keys"><kbd>Shift</kbd>+<kbd>Enter</kbd></span>
-      <span class="hero-kbd-desc">Enter focused portal / base</span>
-
-      <span class="hero-kbd-keys"><kbd>Alt</kbd>+<kbd>Enter</kbd></span>
-      <span class="hero-kbd-desc">Ascend to parent base</span>
-
-      <span class="hero-kbd-keys"><kbd>Space</kbd></span>
-      <span class="hero-kbd-desc">Hold to lock crosshair target</span>
-
-      <span class="hero-kbd-keys"><kbd>/</kbd></span>
-      <span class="hero-kbd-desc">Focus omnibar to mint text</span>
-
-      <span class="hero-kbd-keys"><kbd>W</kbd></span>
-      <span class="hero-kbd-desc">Toggle worldlines &amp; edge labels</span>
-
-      <span class="hero-kbd-keys"><kbd>B</kbd> · <kbd>M</kbd></span>
-      <span class="hero-kbd-desc">Black Sky · Dev Inspector</span>
-
-      <span class="hero-kbd-keys"><kbd>Dbl-Click</kbd></span>
-      <span class="hero-kbd-desc">Fly smoothly to any star</span>
-    </div>
-    <div class="hero-kbd-foot">
-      Click anywhere outside these cards or press <strong>Enter</strong> / <strong>Esc</strong> to close.
-    </div>
-  </aside>
-</div>
+  <div class="info-pop-foot">
+    <code>core/</code> v0.4 · zero-import <code>aesa-verifier.wasm</code> · MIT License<br />
+    Authorship: <code>identity/</code> · <code>node mvp-0/scripts/seal-identity.mjs --verify</code>
+  </div>
+</aside>
 
 <script>
   window.__AESA_CONFIG__ = {
     mode: "worker",
-    workerUrl: "./aesa-worker.js?v=20261216",
-    swarmUrl: "./aesa-swarm.js?v=20261216",
+    workerUrl: "./aesa-worker.js?v=20261219",
+    swarmUrl: "./aesa-swarm.js?v=20261219",
     wasmUrl: "./aesa-verifier.wasm",
     genesisUrl: "./aesa-core.car",
     defaultAtlasUrl: "https://cors.archive.org/cors/aesa-uk-law-atlas-v1/atlas-catalog.json",
     startMinimal: true,
-    startBlackSky: false,
+    startBlackSky: true,
+    autoFocusOmni: true,
   };
 </script>
 <script type="module">
   import "./viewer/app.js";
 
-  const hero = document.getElementById("heroOverlay");
-  const enterBtn = document.getElementById("enterSkyBtn");
-  const hudHeroBtn = document.getElementById("hudHeroBtn");
+  const popover = document.getElementById("infoPopover");
+  const hudInfoBtn = document.getElementById("hudInfoBtn");
+  const closeBtn = document.getElementById("infoPopCloseBtn");
 
-  function setHeroVisible(visible) {
-    if (!hero) return;
-    hero.classList.toggle("hidden", !visible);
+  function setInfoVisible(visible) {
+    if (!popover) return;
+    popover.classList.toggle("hidden", !visible);
+    hudInfoBtn?.classList.toggle("active-toggle", visible);
     if (!visible) {
       document.getElementById("stage")?.focus();
     }
   }
 
-  // If opened with a direct `#m=<wireHex>` star link OR `?room=<slug>` / `#room=<slug>` room link,
-  // jump straight into the live sky!
-  function syncHeroWithHash() {
-    const hasStarHash = Boolean(window.location.hash && window.location.hash.startsWith("#m="));
-    const hasRoomHash = Boolean(window.location.hash && /(?:^|[#&])room=/.test(window.location.hash));
-    const hasRoomQuery = new URLSearchParams(window.location.search).has("room");
-    if (hasStarHash || hasRoomHash || hasRoomQuery) {
-      setHeroVisible(false);
-    }
-  }
-  syncHeroWithHash();
-  window.addEventListener("hashchange", syncHeroWithHash);
-
-  enterBtn?.addEventListener("click", () => {
-    setHeroVisible(false);
+  hudInfoBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setInfoVisible(popover?.classList.contains("hidden"));
   });
 
-  // Clicking empty backdrop area of the overlay closes it
-  hero?.addEventListener("click", (e) => {
-    if (e.target === hero) {
-      setHeroVisible(false);
-    }
-  });
+  closeBtn?.addEventListener("click", () => setInfoVisible(false));
 
-  hudHeroBtn?.addEventListener("click", () => {
-    setHeroVisible(hero?.classList.contains("hidden"));
+  document.addEventListener("click", (e) => {
+    if (!popover || popover.classList.contains("hidden")) return;
+    if (!popover.contains(e.target) && e.target !== hudInfoBtn) {
+      setInfoVisible(false);
+    }
   });
 
   window.addEventListener("keydown", (e) => {
     const tag = document.activeElement?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-    const isVisible = hero && !hero.classList.contains("hidden");
+    const isVisible = popover && !popover.classList.contains("hidden");
     const noMod = !e.ctrlKey && !e.altKey && !e.metaKey;
 
     if (isVisible) {
-      if (
-        (e.key === "Enter" && noMod && !e.shiftKey) ||
-        e.key === "Escape" ||
-        (noMod && (e.key === "h" || e.key === "H"))
-      ) {
+      if (e.key === "Escape" || (noMod && (e.key === "h" || e.key === "H" || e.key === "?"))) {
         e.preventDefault();
-        setHeroVisible(false);
+        setInfoVisible(false);
       }
       return;
     }
 
-    if (noMod && (e.key === "h" || e.key === "H")) {
+    if (noMod && (e.key === "h" || e.key === "H" || e.key === "?")) {
       e.preventDefault();
-      setHeroVisible(true);
+      setInfoVisible(true);
     }
   });
 </script>

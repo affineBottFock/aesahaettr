@@ -154,6 +154,7 @@ dom.stage.addEventListener("mousedown", (e) => {
   if (
     e.target.closest(".omni-bar") ||
     e.target.closest(".hud-top") ||
+    e.target.closest(".info-popover") ||
     e.target.closest(".minimap-box") ||
     e.target.closest(".doc-overlay") ||
     e.target.closest(".civic-palette-overlay") ||
@@ -325,6 +326,7 @@ dom.stage.addEventListener("click", (e) => {
   if (
     e.target.closest(".omni-bar") ||
     e.target.closest(".hud-top") ||
+    e.target.closest(".info-popover") ||
     e.target.closest(".minimap-box") ||
     e.target.closest(".doc-overlay") ||
     e.target.closest(".civic-palette-overlay") ||
@@ -358,6 +360,7 @@ dom.stage.addEventListener("dblclick", (e) => {
   if (
     e.target.closest(".omni-bar") ||
     e.target.closest(".hud-top") ||
+    e.target.closest(".info-popover") ||
     e.target.closest(".minimap-box") ||
     e.target.closest(".doc-overlay") ||
     e.target.closest(".civic-palette-overlay") ||
@@ -473,10 +476,10 @@ window.addEventListener("keydown", (e) => {
   const tag = (e.target && e.target.tagName) || "";
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
-  // When the static homepage hero overlay or Civic Atlas is open, don't hijack typing/hotkeys.
-  const heroOverlay = document.getElementById("heroOverlay");
-  const heroVisible = Boolean(heroOverlay && !heroOverlay.classList.contains("hidden"));
-  if (heroVisible || isCivicOverlayOpen()) return;
+  // When the HUD info popover or Civic Atlas is open, don't hijack typing/hotkeys.
+  const infoPopover = document.getElementById("infoPopover");
+  const infoVisible = Boolean(infoPopover && !infoPopover.classList.contains("hidden"));
+  if (infoVisible || isCivicOverlayOpen()) return;
 
   const noMod = !e.ctrlKey && !e.altKey && !e.metaKey;
   if (noMod && e.key === "Escape" && isBaseDocumentOverlayOpen()) {
@@ -1178,7 +1181,7 @@ async function init() {
   const telChk = document.getElementById("chkTelemetry");
   if (hudEl && telChk) hudEl.style.display = telChk.checked ? "block" : "none";
 
-  // Optional static site config (e.g. homepage launches directly into Minimalist #camSphere)
+  // Optional static site config (e.g. homepage launches directly into Minimalist Black Sky)
   const siteCfg = (typeof window !== "undefined" && window.__AESA_CONFIG__) || {};
   if (siteCfg.startMinimal) {
     toggleMinimalMode(true);
@@ -1207,6 +1210,11 @@ async function init() {
   }
   await handleStarHashLink();
   resize();
+
+  if (siteCfg.autoFocusOmni && !isCivicOverlayOpen()) {
+    const payEl = document.getElementById("omniPayloadInput");
+    if (payEl) payEl.focus({ preventScroll: true });
+  }
 }
 
 init();

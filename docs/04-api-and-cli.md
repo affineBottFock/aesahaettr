@@ -85,6 +85,40 @@ npm run aesa -- watch <folderDir> --relay <url> --vault <id> --auth <L402|XMR402
 
 Exit codes: `0` on success, `1` on verification/command error, `2` if `import` or `sync` detects cryptographic equivocation.
 
+### Walkthrough: Encrypted Mint, `0x84` Stream, and Two-Node Delta Sync
+
+Run from `mvp-0/`. Each walkthrough uses an isolated temp directory (`mktemp -d`) so runs never collide.
+
+```bash
+DEMO_DIR=$(mktemp -d)
+
+# Generate a 256-bit #userLand vault key file (0600 permissions)
+npm run aesa -- keygen --out "$DEMO_DIR/aesa.key"
+
+# Terminal 1: start Node A with Bearer auth (prints listening URL on 127.0.0.1:4181)
+npm run aesa -- serve --port 4181 --token demo-secret --store "$DEMO_DIR/node-a"
+
+# Terminal 2: start Node B with post-quantum ML-DSA-65 witness signatures (127.0.0.1:4182)
+npm run aesa -- serve --port 4182 --store "$DEMO_DIR/node-b" --alg ml-dsa-65
+
+# Terminal 3: cut & mint encrypted tokens on Node A inside period-2 copy on Prüfer lens ⟨3, 1|
+npm run aesa -- cut "hello private spacetime" --profile aesa-cut-v1-default \
+  --key-file "$DEMO_DIR/aesa.key" --modulus 3 --residue 1 --base 01:10:P2 \
+  --store "$DEMO_DIR/node-a"
+
+# Incremental ?since= delta-pull + media replication from Node A into Node B
+# Expected output: JSON summary with imported snapshot/mint counts and exit code 0
+npm run aesa -- sync http://127.0.0.1:4181 --token demo-secret --store "$DEMO_DIR/node-b"
+
+# Query & decrypt on Node B through the ⟨3, 1| Prüfer polarizer (add --wire for raw v4 wireHex)
+# Expected output: the decrypted tokens "hello", "private", "spacetime"
+npm run aesa -- query --modulus 3 --residue 1 --key-file "$DEMO_DIR/aesa.key" \
+  --store "$DEMO_DIR/node-b"
+
+# Clean up when finished (stop Terminals 1 & 2 first)
+rm -rf "$DEMO_DIR"
+```
+
 ---
 
 ## 3. Blind Witness Relay (BWR) & Encrypted Folder Sync (`relay/`)
@@ -116,6 +150,34 @@ Multi-tenant blind relay gateway (`relay/gateway.ts`, `relay/payment.ts`, `relay
 
 ### Encrypted Folder Sync (`aesa watch`)
 `BlindVaultSyncClient` (`relay/sync.ts`) syncs any local folder (e.g., an Obsidian vault or notes tree) bidirectionally across machines through a relay. Every file's relative path, mtime, SHA-256, deletion tombstone, and content bytes are sealed client-side inside `AENC` (`AES-256-GCM`, `aad = vaultId`) before minting and pushing CAR v1 deltas — the relay never sees filenames, directory trees, or plaintext.
+
+#### Walkthrough: Local Blind Witness Relay + Two-Folder Sync
+
+Run from `mvp-0/`. `--admin-token` bypasses HTTP `402` payment challenges for local testing; plaintext pushes are still rejected with HTTP `422` unless `--allow-plaintext` is passed.
+
+```bash
+BWR_DIR=$(mktemp -d)
+mkdir -p "$BWR_DIR/vault-a" "$BWR_DIR/vault-b"
+
+# Terminal 1: start a local Blind Witness Relay (prints listening URL on 127.0.0.1:4202)
+npm run aesa -- relay --port 4202 --root "$BWR_DIR/relay" --admin-token devsecret
+
+# Terminal 2: generate a vault key and push Folder A -> Relay
+# Expected output: pushes encrypted CAR delta and prints relayHeadCid + quota usage
+npm run aesa -- keygen --out "$BWR_DIR/vault.key"
+echo "hello blind witness" > "$BWR_DIR/vault-a/note.md"
+npm run aesa -- watch "$BWR_DIR/vault-a" --relay http://127.0.0.1:4202 \
+  --vault myvault01 --auth "Bearer devsecret" --key-file "$BWR_DIR/vault.key" --once
+
+# Pull & decrypt Folder B <- Relay (same shell or Terminal 3)
+# Expected output: pulls CAR delta, writes note.md, and cat prints "hello blind witness"
+npm run aesa -- watch "$BWR_DIR/vault-b" --relay http://127.0.0.1:4202 \
+  --vault myvault01 --auth "Bearer devsecret" --key-file "$BWR_DIR/vault.key" --once
+cat "$BWR_DIR/vault-b/note.md"
+
+# Clean up when finished (stop Terminal 1 first)
+rm -rf "$BWR_DIR"
+```
 
 ---
 

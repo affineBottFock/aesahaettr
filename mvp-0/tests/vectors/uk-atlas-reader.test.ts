@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +14,17 @@ import {
   getCanonicalUkTypeStep,
 } from "../../civic/atlas-emitter.ts";
 import { CivicAtlasSession, decodeCarV1BrowserSafe } from "../../civic/atlas-reader.ts";
+import { verifySectionReceiptCar } from "../../civic/receipt.ts";
+import { encodeCarV1 } from "../../storage/car.ts";
+
+const cli = fileURLToPath(new URL("../../scripts/query-uk.mjs", import.meta.url));
+
+function query(atlas: string, args: string[], status = 0) {
+  const result = spawnSync(process.execPath, [cli, ...args, "--atlas", atlas, "--json"], { encoding: "utf8" });
+  expect(result.status, result.stderr || result.stdout).toBe(status);
+  if (status !== 0) expect(result.stdout).toBe("");
+  return JSON.parse(status === 0 ? result.stdout : result.stderr);
+}
 
 function makeXml(year: number, num: number, title: string, body: string, cites = "ukpga/1998/42"): string {
   return `<?xml version="1.0" encoding="utf-8"?>
@@ -37,9 +50,19 @@ function makeXml(year: number, num: number, title: string, body: string, cites =
 }
 
 describe("civic/atlas-reader headless query, graph & surgical receipt CAR", () => {
-  it("boots from index CAR, searches L0 + L1 BM25, traverses inbound/outbound graph, and exports verified surgical receipt CAR", async () => {
-    const tmp = mkdtempSync(join(tmpdir(), "aesa-uk-reader-"));
-    try {
+  describe("single-corpus observations", () => {
+    const fixture = it.extend<{ atlas: { tmp: string; outDir: string; session: CivicAtlasSession } }>({
+      atlas: async ({}, use) => {
+        const tmp = mkdtempSync(join(tmpdir(), "aesa-uk-reader-"));
+        try {
+          await use(await emitFixture(tmp));
+        } finally {
+          rmSync(tmp, { recursive: true, force: true });
+        }
+      },
+    });
+
+    async function emitFixture(tmp: string) {
       const inDir = join(tmp, "in");
       const outDir = join(tmp, "atlas");
       mkdirSync(join(inDir, "raw", "ukpga", "2024"), { recursive: true });
@@ -54,6 +77,11 @@ describe("civic/atlas-reader headless query, graph & surgical receipt CAR", () =
         "utf8",
       );
 
+      const xmlEnacted = Buffer.from(
+        makeXml(2024, 99, "Civic Audit Transparency Act 2024", "Every council must publish a report.")
+          .replace('Value="revised"', 'Value="final"'),
+      );
+      writeFileSync(join(inDir, "raw/ukpga/2024/enacted.xml.gz"), gzipSync(xmlEnacted));
       writeFileSync(join(inDir, "raw/ukpga/1998/ukpga_1998_42.xml.gz"), gzipSync(xml98));
       writeFileSync(join(inDir, "raw/ukpga/2024/ukpga_2024_99.xml.gz"), gzipSync(xml24));
 
@@ -79,6 +107,17 @@ describe("civic/atlas-reader headless query, graph & surgical receipt CAR", () =
             etag: null,
             feedUpdated: "2024-01-01T00:00:00Z",
             fetchedAt: "2026-12-13T23:00:00Z",
+          }),
+          JSON.stringify({
+            idPath: "ukpga/2024/99",
+            slug: "ukpga_2024_99", type: "ukpga", year: 2024, number: "99",
+            title: "Civic Audit Transparency Act 2024", variant: "enacted", status: "ok",
+            sourceUrl: "https://www.legislation.gov.uk/ukpga/2024/99/enacted/data.xml",
+            localRelPath: "raw/ukpga/2024/enacted.xml.gz",
+            rawXmlSha256: createHash("sha256").update(xmlEnacted).digest("hex"),
+            rawXmlBytes: xmlEnacted.byteLength, storedBytes: 100, httpStatus: 200,
+            lastModified: null, etag: null, feedUpdated: "2024-06-01T00:00:00Z",
+            fetchedAt: "2026-12-12T23:00:00Z",
           }),
           JSON.stringify({
             idPath: "ukpga/2024/99",
@@ -114,6 +153,11 @@ describe("civic/atlas-reader headless query, graph & surgical receipt CAR", () =
         new Uint8Array(readFileSync(emitted.indexCarPath)),
       );
 
+      return { tmp, outDir, session };
+    }
+
+    fixture("searches L0 and resolves embedded and external Act references", ({ atlas }) => {
+      const { session, outDir } = atlas;
       // L0 search + year range operator
       const l0 = session.searchActs("transparency year:2020..2026");
       expect(l0).toHaveLength(1);
@@ -124,8 +168,16 @@ describe("civic/atlas-reader headless query, graph & surgical receipt CAR", () =
       expect(graph98.inbound).toHaveLength(1);
       expect(graph98.inbound[0]!.sourceIdPath).toBe("ukpga/2024/99");
       expect(graph98.outbound[0]!.targetIdPath).toBe("ukpga/1688/2");
+      expect(query(outDir, ["graph", "ukpga/1998/42"])).toMatchObject({
+        ...graph98, coverage: { graph: "embedded", corpusId: session.index.corpusId },
+      });
+      // A cited external Act is a valid reverse lookup even without a local Act entry.
+      expect(query(outDir, ["graph", "ukpga/1688/2"]).inbound).toHaveLength(1);
+      expect(query(outDir, ["graph", "ukpga/9999/1"], 1).error.code).toBe("not_found");
 
-      // Load 2024 slice & run L1 BM25 search
+    });
+
+    async function load2024(session: CivicAtlasSession, outDir: string) {
       const slice24 = session.getSliceDescriptor("ukpga-2024")!;
       await session.loadSliceCarBytes(
         "ukpga-2024",
@@ -133,6 +185,12 @@ describe("civic/atlas-reader headless query, graph & surgical receipt CAR", () =
         { verifyHashes: true, verifyGrooves: true },
       );
 
+      return slice24;
+    }
+
+    fixture("resolves both variants and verifies receipt inclusion without the atlas", async ({ atlas }) => {
+      const { session, outDir, tmp } = atlas;
+      const slice24 = await load2024(session, outDir);
       const l1 = session.searchSections("cryptographic audit receipts");
       expect(l1).toHaveLength(1);
       expect(l1[0]!.doc.canonicalUri).toBe("ukpga/2024/99#section-1");
@@ -145,9 +203,73 @@ describe("civic/atlas-reader headless query, graph & surgical receipt CAR", () =
       const decodedReceipt = await decodeCarV1BrowserSafe(receipt.carBytes, { verifyHashes: true });
       expect(decodedReceipt.roots).toEqual([receipt.rootSnapshotCid]);
       expect(decodedReceipt.blocks).toHaveLength(5);
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-    }
+      const uri = receipt.canonicalUri;
+      const rootSnapshotCid = slice24.rootSnapshotCid;
+      const expected = { canonicalUri: uri, rootSnapshotCid, variant: "revised" } as const;
+      expect(verifySectionReceiptCar(receipt.carBytes, expected).section.markdown).toContain("cryptographic");
+      const enacted = session.getSectionByCanonicalUri(uri, "enacted")!;
+      expect(enacted.bundleCid).toBe(session.getActBundle("ukpga/2024/99")!.enactedBundleCid);
+      expect(enacted.section.markdown).toContain("publish a report");
+      expect(enacted.sectionBlockCid).not.toBe(receipt.sectionBlockCid);
+      expect(query(outDir, ["section", uri, "--variant", "enacted"])).toMatchObject({
+        variant: "enacted", rootSnapshotCid, bundleCid: enacted.bundleCid,
+        bundle: { provenance: { fetchedAt: "2026-12-12T23:00:00Z" } },
+      });
+      expect(query(outDir, ["section", "ukpga/1998/42#section-1", "--variant", "enacted"], 1).error.code)
+        .toBe("version_unavailable");
+      expect(query(outDir, ["section", "ukpga/2024/99#section-9", "--variant", "enacted"], 1).error.code)
+        .toBe("not_found");
+
+      const file = join(tmp, "enacted.car");
+      const exported = query(outDir, ["receipt", uri, "--variant", "enacted", "--out", file]);
+      expect(exported.blockCount).toBe(6);
+      const verify = ["verify", file, uri, "--root", rootSnapshotCid, "--variant", "enacted"];
+      expect(query(join(tmp, "no-atlas"), verify)).toMatchObject({
+        inclusionVerified: true, sectionBlockCid: enacted.sectionBlockCid, bundleCid: enacted.bundleCid,
+      });
+      expect(query(outDir, ["verify", file, uri], 1).error.code).toBe("invalid_argument");
+    });
+
+    fixture("rejects wrong roots, wrong subjects, missing links, substitution and changed bytes", async ({ atlas }) => {
+      const { session, outDir } = atlas;
+      const { rootSnapshotCid } = await load2024(session, outDir);
+      const canonicalUri = "ukpga/2024/99#section-1";
+      const expected = { canonicalUri, rootSnapshotCid, variant: "revised" } as const;
+      const receipt = session.exportSectionReceiptCar(canonicalUri);
+      const decodedReceipt = await decodeCarV1BrowserSafe(receipt.carBytes);
+      const enacted = session.getSectionByCanonicalUri(canonicalUri, "enacted")!;
+      expect(() => verifySectionReceiptCar(receipt.carBytes, { ...expected, rootSnapshotCid: session.rootSnapshotCid }))
+        .toThrow(/root mismatch/);
+      expect(() => verifySectionReceiptCar(receipt.carBytes, { ...expected, canonicalUri: "ukpga/2024/99#section-2" }))
+        .toThrow(/No revised section/);
+      const withoutMint = decodedReceipt.blocks.filter((b) => b.cid !== receipt.actMintCid);
+      expect(() => verifySectionReceiptCar(encodeCarV1([rootSnapshotCid], withoutMint), expected)).toThrow(/pointer/);
+      const swapped = decodedReceipt.blocks.map((b) => b.cid === receipt.sectionBlockCid
+        ? { cid: enacted.sectionBlockCid, bytes: session.getBlock(enacted.sectionBlockCid)! } : b);
+      expect(() => verifySectionReceiptCar(encodeCarV1([rootSnapshotCid], swapped), expected)).toThrow(/Missing linked/);
+      const modified = receipt.carBytes.slice();
+      modified[modified.length - 1] = modified[modified.length - 1]! ^ 1;
+      expect(() => verifySectionReceiptCar(modified, expected)).toThrow(/integrity/);
+
+    });
+
+    fixture("reports search coverage and never widens an explicit scope", async ({ atlas }) => {
+      const { session, outDir } = atlas;
+      const slice24 = await load2024(session, outDir);
+      const receipt = session.exportSectionReceiptCar("ukpga/2024/99#section-1");
+      expect(query(outDir, ["search", "transparency"])).toMatchObject({
+        coverage: { surface: "L0", indexedActs: 2 }, hits: [{ act: { idPath: "ukpga/2024/99" } }],
+      });
+      expect(query(outDir, ["fulltext", "cryptographic", "--year", "1998"])).toMatchObject({
+        coverage: { surface: "L1", searchedSlices: ["ukpga-1998"], allSlicesSearched: false }, hits: [],
+      });
+      expect(query(outDir, ["fulltext", "cryptographic", "--year", "1901"], 1).error.code).toBe("no_coverage");
+      expect(query(outDir, ["fulltext", "cryptographic", "--year", "1998x"], 1).error.code).toBe("invalid_argument");
+      expect(query(outDir, ["fulltext", "cryptographic", "--slices", "ukpga-2024,ukpga-2024"]).hits).toHaveLength(1);
+      // A surgical receipt has the right root but does not contain the L1 search block.
+      writeFileSync(join(outDir, slice24.filename), receipt.carBytes);
+      expect(query(outDir, ["fulltext", "cryptographic", "--year", "2024"], 1).error.code).toBe("index_unavailable");
+    });
   });
 
   it("supports splitGraphCar lazy graph hydration, maxSliceActs sub-sharding, and federated multi-type catalogs with collision-free type coords", async () => {
@@ -263,7 +385,19 @@ describe("civic/atlas-reader headless query, graph & surgical receipt CAR", () =
         { verifyHashes: true },
       );
       expect(session.isGraphLoaded()).toBe(true);
-      expect(session.getActGraph("uksi/2024/1").inbound.length).toBeGreaterThanOrEqual(2);
+      const graph = session.getActGraph("uksi/2024/1");
+      expect(graph.inbound.length).toBeGreaterThanOrEqual(2);
+      const dir = join(outDir, "uksi");
+      const args = ["graph", "uksi/2024/1"];
+      expect(query(dir, args)).toMatchObject({
+        ...graph, coverage: { graph: "external", graphBlockCid: session.index.graphBlockCid },
+      });
+      // A valid but unrelated CAR must not be mistaken for an empty graph.
+      writeFileSync(uksiRes.graphCarPath!, readFileSync(uksiRes.indexCarPath));
+      expect(query(dir, args, 1).error.code).toBe("invalid_graph");
+      rmSync(uksiRes.graphCarPath!);
+      expect(query(dir, args, 1).error.code).toBe("graph_unavailable");
+      expect(query(dir, ["stats"]).corpusId).toBe("uk-uksi");
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

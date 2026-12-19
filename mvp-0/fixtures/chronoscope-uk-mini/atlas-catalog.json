@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-18T00:00:00Z",
+  "corpora": [
+    {
+      "type": "ukpga",
+      "corpusId": "uk-ukpga",
+      "manifestPath": "ukpga/atlas-manifest.json"
+    },
+    {
+      "type": "uksi",
+      "corpusId": "uk-uksi",
+      "manifestPath": "uksi/atlas-manifest.json"
+    }
+  ]
+}
