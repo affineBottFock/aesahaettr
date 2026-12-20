@@ -6,6 +6,8 @@ The Scotland Act 1998 (§57) and the Northern Ireland Act 1998 (§24) share a pu
 
 Chronoscope lets one reader send another the question, the passages and the steps needed to check a comparison. The second reader can reproduce the discrepancy without downloading the full atlas. They can also see where the evidence runs out.
 
+**[Open the interactive demo](https://aesahaettr.com/chronoscope.html)** or open [`site/chronoscope.html`](./site/chronoscope.html) locally. The first case uses a fictional gate invoice to show which conclusions depend on which records. Select **UK legislation** to replay the example below, inspect the eight passages and download the evidence. Unchecking a reading changes the evidence available to the phrase comparison, not the contents of the archive.
+
 ## 1. Replay the example offline
 
 From a fresh checkout, run this at the repository root with Bash and Node.js 24 or newer. The fixture is included. No package installation, network connection or AI service is needed.

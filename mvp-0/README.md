@@ -91,7 +91,8 @@ npm run aesa -- --help                  # headless CLI (mint, cut, verify, certi
 ```bash
 npm run mint:self                       # writes ../site/aesa-core.car (all 13 frozen core/ files + SHA-256 round-trip check)
 npm run build:wasm                      # rebuilds bend/wasm/aesa-verifier.wasm from Bend 2 (requires bend, clang, wasm-ld)
-npm run build:site                      # builds zero-server static #camSphere bundle into ../site/
+npm run build:chronoscope               # rebuild only ../site/chronoscope.html, including the offline UK example
+npm run build:site                      # build the viewer and Chronoscope; also regenerates ../site/genesis.car
 ```
 
 ## Embedding in an App

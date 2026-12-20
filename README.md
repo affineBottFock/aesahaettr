@@ -54,7 +54,9 @@ An address lets us find the same bytes. It doesn’t tell us who saw them, what 
 
 Æsahættr lets each observer keep a history of the records they choose to preserve. They can share a snapshot so someone else can check the evidence, even if the two disagree about what it means. **Chronoscope** follows the next question: *if the evidence changes, which conclusions should I revisit?*
 
-Try two examples offline from the repository root with Bash and Node.js 24 or newer. No package install or account required.
+**[Try Chronoscope in your browser](https://aesahaettr.com/chronoscope.html).** Remove a quote from a fictional invoice dispute, then check a real wording change in UK legislation. Both examples run locally. You can also open [`site/chronoscope.html`](./site/chronoscope.html) from a checkout without an internet connection.
+
+For the command-line examples, run this from the repository root with Bash and Node.js 24 or newer. No package install or account required.
 
 ```bash
 bash mvp-0/scripts/demo-chronoscope-offline.sh

@@ -26,7 +26,8 @@ import { mintAndLandPlace } from "../view/scene.ts";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const mvpRoot = resolve(__dirname, "..");
 const repoRoot = resolve(mvpRoot, "..");
-const siteDir = join(repoRoot, "site");
+// Allow an isolated build without replacing a previously published genesis CAR.
+const siteDir = process.env.AESA_SITE_OUT ? resolve(process.env.AESA_SITE_OUT) : join(repoRoot, "site");
 const siteViewerDir = join(siteDir, "viewer");
 
 mkdirSync(siteDir, { recursive: true });
@@ -176,3 +177,5 @@ try {
 } finally {
   rmSync(tmpStoreDir, { recursive: true, force: true });
 }
+
+await import('./build-chronoscope.mjs');

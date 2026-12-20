@@ -1,6 +1,6 @@
 # 00-genesis  — A Theological Story
 
-> *Before the integer laws, profinite topologies, and the $\mathrm{SL}(2,\mathbb{C})$ Lorentz sky camera, the intuition behind Æsahættr began as a short cosmology. It is preserved here in its original voice — followed by how each image crystallized into the formal architecture.*
+> *Before the integer laws, profinite topologies, and the SL(2, ℂ) Lorentz sky camera, the intuition behind Æsahættr began as a short cosmology. It is preserved here in its original voice — followed by how each image crystallized into the formal architecture.*
 
 ---
 

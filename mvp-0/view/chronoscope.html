@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">
+<title>Chronoscope · What can you prove?</title>
+<style>
+*{box-sizing:border-box}body{--ink:#142f32;--dim:#48605f;--line:#c5ceca;--green:#12614e;--paper:#f7f5ee;background:var(--paper);color:var(--ink);font:17px/1.5 system-ui,sans-serif;margin:0}main{max-width:960px;margin:auto;padding:0 clamp(16px,4vw,44px) 32px}header,footer,.row,nav,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,footer,.row{justify-content:space-between}header{padding:22px 0;border-bottom:1px solid var(--line)}header strong{font: bold 24px Georgia,serif;letter-spacing:-.8px}header strong span{color:var(--green);margin-right:10px}footer{margin-top:36px;border-top:1px solid var(--line);padding-top:16px}small,footer,.muted{color:var(--dim);font-size:.86rem}.label,header small,.badge{font: bold .73rem/1.5 ui-monospace,monospace;letter-spacing:.09em;text-transform:uppercase}.label{color:var(--green)}h1,h2,h3,p{margin:0}p+p{margin-top:10px}h1,h2{font-family:Georgia,serif;font-weight:400;line-height:1.09;letter-spacing:-.045em}h1{font-size:clamp(2.1rem,5.4vw,3.6rem);margin:9px 0 14px}h2{font-size:1.65rem;margin:28px 0 10px}h3{font-size:1rem}button,summary,a{cursor:pointer;touch-action:manipulation}button,summary{font:600 .94rem/1.3 system-ui,sans-serif;color:inherit;min-height:46px}button{background:transparent;border:1px solid #93a5a0;padding:11px 15px;border-radius:7px}button:disabled{cursor:default;opacity:.52}button:enabled:hover{background:#e1e9e2}button:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #b64a12;outline-offset:3px}button.primary,nav button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}button.primary:hover,nav button[aria-pressed=true]:hover{background:#245451}nav{margin:20px 0 28px;gap:6px}nav button{border-color:transparent;flex:1;min-width:0}nav button:not([aria-pressed=true]){background:#e6e8df}.intro{position:relative;padding-right:22%}.intro svg{position:absolute;right:0;top:10%;width:19%;color:#356c5a}.intro p{max-width:55ch}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:20px 0 16px}article,.answer,.box{border:1px solid var(--line);border-radius:12px;padding:18px;background:#fffefa;overflow-wrap:anywhere}article{display:flex;flex-direction:column;gap:8px;border-top:4px solid #82ae98}article .value{font:1.7rem Georgia,serif;letter-spacing:-.04em}article button{margin-top:auto}article.off{border:1px dashed #96764c;background:transparent}article.off .value{font-size:1.2rem;color:#82411d}.answer{background:#143d39;color:#fffcf2;border:none;margin:14px 0 16px}.answer .badge{color:#a4e8c7}.answer[data-status=incomplete]{background:#674121}.answer[data-status=contradicted]{background:#76352b}.answer:not([data-status=verified]) .badge{color:#ffddaa}.answer strong{display:block;font:1.5rem/1.25 Georgia,serif;margin:4px 0 12px}.answer p{font-size:.94rem;border-top:1px solid #ffffff45;padding-top:10px}.tools{gap:8px;margin:14px 0}.tools button{flex:auto}.note{border-left:3px solid #ac6c30;padding-left:14px;margin:20px 0}.box{margin:16px 0}details{border-top:1px solid var(--line);padding:6px 0}summary{padding:13px 0}details p,details li{font-size:.94rem;margin:8px 0}details details{margin:8px 0}ol{padding-left:22px}code,pre{font: .8rem/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}pre{max-height:20rem;overflow:auto;background:#ebece3;padding:14px;border-radius:6px}a{color:var(--green)}#event{min-height:2.7em}.badge{letter-spacing:.055em}label{display:flex;align-items:center;gap:10px;min-height:46px;font-size:1rem;cursor:pointer}input{height:20px;width:20px;accent-color:var(--green)}[hidden]{display:none!important}
+@media(max-width:660px){.intro{padding:0}.intro svg{display:none}.grid{grid-template-columns:1fr;gap:7px;margin:15px 0}.grid article{display:grid;grid-template-columns:1fr auto;align-items:center;gap:1px 6px;padding:10px 12px;border-top-width:1px}.grid button{grid-column:2;grid-row:1/4;margin:auto 0;padding:9px}.grid article .value{font-size:1.25rem}.grid article small{font-size:.8rem}header{padding:14px 0}header strong{font-size:21px}nav{margin:12px 0 18px}nav button{padding:9px 4px;font-size:.86rem}.answer{padding:14px}.answer strong{font-size:1.3rem}.tools button{font-size:.88rem;padding:9px}body{font-size:16px}}
+</style>
+</head>
+<body><main>
+<header><strong><span>Æ</span>Chronoscope</strong><small>Offline edition</small></header>
+<noscript>Download this file and open it in a browser with JavaScript enabled to try the examples.</noscript>
+<nav aria-label="Choose a case"><button id="storyTab" aria-pressed="true" aria-controls="story">01 · The gate</button><button id="lawTab" aria-pressed="false" aria-controls="law">02 · UK legislation</button></nav>
+<section id="story">
+<div class="intro"><span class="label">A fictional case · 60 seconds</span>
+<h1>Where did the extra €60 come from?</h1>
+<p>You ordered a gate. The bill is higher than the quote. Try removing the quote below. Which facts can you still check?</p>
+<svg viewBox="0 0 160 140" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 126H157M12 126V38h10v88m116 0V38h10v88M22 50Q80 -18 138 50v64H22zM22 58Q80 -9 138 58M22 105H138M79 22v92m5 0V22M33 47v66M44 39v74M55 32v81M66 28v85M127 47v66M116 39v74M105 32v81M94 28v85M22 66h116M12 33h10m116 0h10"/><circle cx="17" cy="27" r="4"/><circle cx="143" cy="27" r="4"/></svg></div>
+<div class="grid">
+<article id="quote"><h3>Quote · Q17</h3><span class="value"></span><small></small><button data-action="quote" class="primary">Remove quote</button></article>
+<article id="invoice"><h3>Invoice · I42</h3><span class="value"></span><small></small><button data-action="invoice">Remove bill</button></article>
+<article id="ticket"><h3>Delivery · D08</h3><span class="value"></span><small></small><button data-action="ticket">Remove ticket</button></article>
+</div>
+<div aria-live="polite" aria-atomic="true"><div class="answer" id="answer"><span class="badge"></span><strong></strong><p></p></div><p class="muted" id="event">If controls don’t respond, download the file and open it in a browser, not a cloud preview.</p></div>
+<p class="note"><b>“You agreed to express delivery.”</b> Maybe. The signed change order is missing. A difference in price doesn’t tell you who agreed to it.</p>
+<h2>What if another copy turns up?</h2><p id="copyHint">A second copy has the same quote number but lists €60 for delivery. Does the latest arrival win?</p>
+<div class="tools"><button data-action="conflict">Show second quote</button><button data-action="weather">Add weather report</button><button data-action="repeat">Repeat quote check</button></div>
+<details id="history"><summary>Review history</summary><ol id="revisions"></ol></details>
+<details><summary>Inspect the records and save a copy</summary><p>This example compares fixed fields, not free-form contracts. The archive contains only selected documents and their index. The separate history retains earlier observations and revisions, including references to removed files. Reloading starts a fresh session.</p><div id="records"></div><div class="tools"><button id="saveCase">Save records (.car)</button><button id="saveLog">Save history (.json)</button></div></details>
+<div class="tools"><button id="reset">Start over</button><button id="next" class="primary">Try real legislation →</button></div>
+</section>
+<section id="law" hidden>
+<span class="label">UK legislation · Bundled excerpts</span><h1>Two Acts, one missing step.</h1><p>Two 1998 Acts say “Community law”. A later amendment tells readers to omit “or with EU law”. Where did the new wording come from?</p>
+<div class="box" role="status" id="report">Checking the evidence on this device…</div>
+<div id="verified" hidden>
+<p class="note" id="gap"></p>
+<h2>Can you still show a change?</h2><p>Did “Community law” disappear from at least one section? Hide a reading from each pair. The full archive above stays intact.</p>
+<div class="box" id="choices"></div><div class="answer" id="loss" aria-live="polite"></div>
+<details><summary>Read the eight source passages</summary><div id="passages"></div></details>
+<details><summary>Download evidence for independent replay</summary><p>Save all four files. Another reader can replay them with the open-source CLI. The supplied roots identify this example; choose your own trusted roots for independent use.</p><div id="downloads" class="tools"></div><pre>node scripts/resolve-inquiry.mjs replay --car evidence.car --recipe recipe.json --roots pinned-roots.json --inquiry inquiry.json</pre></details>
+</div>
+<div class="tools"><button id="check" class="primary">Check the archive again</button><button id="back">Back to the gate</button></div>
+<p class="muted">The checks compare bytes, links and wording against the bundled reference points. They do not establish publisher identity, legal effect or the law in force today.</p>
+</section>
+<footer><span>Æsahættr · Runs on this device</span><span>No uploads or account</span></footer>
+<details><summary>Credits and license</summary><p>UK excerpts: contains public sector information licensed under the Open Government Licence v3.0. Source: legislation.gov.uk. The gate example is fictional.</p><pre><!-- LICENSE --></pre></details>
+</main><!-- BUNDLE --></body></html>

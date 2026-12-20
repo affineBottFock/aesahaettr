@@ -35,6 +35,7 @@
     "aesa": "node --experimental-strip-types cli/aesa.ts",
     "build:wasm": "node scripts/build-wasm.mjs",
     "build:site": "node --experimental-strip-types scripts/build-site.mjs",
+    "build:chronoscope": "node scripts/build-chronoscope.mjs",
     "mint:self": "node --experimental-strip-types scripts/mint-self.mjs",
     "fetch:uk": "node --experimental-strip-types scripts/fetch-uk.mjs",
     "emit:uk": "node --experimental-strip-types scripts/emit-uk-atlas.mjs",
