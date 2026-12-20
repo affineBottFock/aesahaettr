@@ -28,6 +28,8 @@
     "check:boundary": "node scripts/check-boundary.mjs",
     "probe": "node --experimental-strip-types scripts/phi-probe.mjs && node scripts/render-overview-svg.mjs",
     "bench": "node --experimental-strip-types scripts/bench.ts",
+    "bench:replay": "node scripts/bench-replay.mjs",
+    "verify:substrate": "node scripts/verify-substrate.mjs",
     "view": "node --experimental-strip-types view/server.ts",
     "api": "node --experimental-strip-types api/server.ts",
     "aesa": "node --experimental-strip-types cli/aesa.ts",

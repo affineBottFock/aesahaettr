@@ -389,7 +389,12 @@ describe("civic/atlas-reader headless query, graph & surgical receipt CAR", () =
       expect(graph.inbound.length).toBeGreaterThanOrEqual(2);
       const dir = join(outDir, "uksi");
       const args = ["graph", "uksi/2024/1"];
-      expect(query(dir, args)).toMatchObject({
+      const coldGraph = query(dir, args);
+      // Both paths use getActGraph(). Pin the two non-self citations from the fixture independently.
+      expect(coldGraph.inbound.map((edge: { sourceIdPath: string }) => edge.sourceIdPath).sort()).toEqual([
+        "uksi/2024/2", "uksi/2024/3",
+      ]);
+      expect(coldGraph).toMatchObject({
         ...graph, coverage: { graph: "external", graphBlockCid: session.index.graphBlockCid },
       });
       // A valid but unrelated CAR must not be mistaken for an empty graph.

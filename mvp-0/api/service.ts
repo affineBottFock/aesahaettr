@@ -254,6 +254,8 @@ export type ImportBundleResult = {
   readonly importedMediaBlocks: number;
   readonly headCid: string | null;
   readonly witnessSnapshotCid: string | null;
+  readonly missingMintCids: readonly string[];
+  readonly missingPrevCids: readonly string[];
   readonly equivocations: readonly EquivocationProof[];
 };
 
@@ -1340,7 +1342,12 @@ export class AesaNodeApi {
    */
   importBundle(
     bundle: DagBundleV1,
-    opts: { readonly pinAsWitness?: boolean; readonly note?: string; readonly workspace?: string } = {},
+    opts: {
+      readonly pinAsWitness?: boolean;
+      readonly allowDanglingPin?: boolean;
+      readonly note?: string;
+      readonly workspace?: string;
+    } = {},
   ): ImportBundleResult {
     if (!bundle || bundle.format !== "aesa-dag-bundle-v1" || bundle.version !== 1) {
       throw new Error("Unsupported bundle format (expected aesa-dag-bundle-v1)");
@@ -1350,6 +1357,8 @@ export class AesaNodeApi {
     let importedSnapshots = 0;
     let importedMediaBlocks = 0;
     let witnessSnapshotCid: string | null = null;
+    const missingMintSet = new Set<string>();
+    const missingPrevSet = new Set<string>();
 
     this.store.withIndexBatch(() => {
       // 1. Import & verify all raw v4 mint blocks first
@@ -1382,19 +1391,19 @@ export class AesaNodeApi {
       }
 
       // 3. Import & verify all snapshot blocks (CID + witness signature)
-      const snapEntries: Array<{ cid: string; bytes: Uint8Array }> = [];
+      const snapEntries: Array<{ cid: string; bytes: Uint8Array; parsed: Record<string, unknown> }> = [];
       for (const [cid, b64] of Object.entries(bundle.snapshots)) {
         const raw = new Uint8Array(Buffer.from(b64, "base64"));
         const actualCid = computeCidV1(raw, CODEC_DAG_JSON);
         if (actualCid !== cid) {
           throw new Error(`Snapshot block CID mismatch: expected ${cid}, got ${actualCid}`);
         }
-        const parsed = JSON.parse(new TextDecoder().decode(raw));
-        const sig = verifyWitnessSnapshotSignature(parsed);
+        const parsed = JSON.parse(new TextDecoder().decode(raw)) as Record<string, unknown>;
+        const sig = verifyWitnessSnapshotSignature(parsed as never);
         if (sig.signed && !sig.valid) {
           throw new Error(`Invalid witness signature on imported snapshot ${cid}`);
         }
-        snapEntries.push({ cid, bytes: raw });
+        snapEntries.push({ cid, bytes: raw, parsed });
       }
 
       // Write snapshots into blockstore and register them in DAG index via absorb/put
@@ -1406,8 +1415,29 @@ export class AesaNodeApi {
         this.registerSnapshotInIndex(entry.cid);
       }
 
+      // Check completeness of imported snapshots against local store
+      for (const entry of snapEntries) {
+        const mintCIDs = Array.isArray(entry.parsed["mintCIDs"])
+          ? (entry.parsed["mintCIDs"] as readonly unknown[])
+          : [];
+        for (const mCid of mintCIDs) {
+          if (typeof mCid === "string" && !this.store.hasBlock(mCid)) {
+            missingMintSet.add(mCid);
+          }
+        }
+        const prevCIDs = Array.isArray(entry.parsed["prevCIDs"])
+          ? (entry.parsed["prevCIDs"] as readonly unknown[])
+          : [];
+        for (const pCid of prevCIDs) {
+          if (typeof pCid === "string" && !this.store.hasBlock(pCid)) {
+            missingPrevSet.add(pCid);
+          }
+        }
+      }
+
       const pinAsWitness = opts.pinAsWitness !== false;
-      if (pinAsWitness && bundle.headCid && this.store.hasBlock(bundle.headCid)) {
+      const canPin = opts.allowDanglingPin === true || missingMintSet.size === 0;
+      if (pinAsWitness && canPin && bundle.headCid && this.store.hasBlock(bundle.headCid)) {
         const localHead = this.store.getHeadCid(opts.workspace);
         const alreadyAncestor =
           localHead !== null && this.store.collectAncestorSnapshotCids(localHead).has(bundle.headCid);
@@ -1430,6 +1460,8 @@ export class AesaNodeApi {
       importedMediaBlocks,
       headCid: bundle.headCid,
       witnessSnapshotCid,
+      missingMintCids: Array.from(missingMintSet).sort(),
+      missingPrevCids: Array.from(missingPrevSet).sort(),
       equivocations: this.store.detectEquivocation({ acrossWorkspaces: true }),
     };
   }
@@ -1593,6 +1625,8 @@ export class AesaNodeApi {
         importedMediaBlocks: 0,
         headCid: peerHeadCid,
         witnessSnapshotCid: null,
+        missingMintCids: [],
+        missingPrevCids: [],
         equivocations: this.store.detectEquivocation({ acrossWorkspaces: true }),
         peerUrl: base,
         peerHeadCid,

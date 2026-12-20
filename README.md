@@ -65,12 +65,16 @@ bash mvp-0/scripts/demo-chronoscope-offline.sh
 
 [Inspect the evidence and the limits of the check](./CHRONOSCOPE.md) · [Browse the live UK Law Atlas](https://aesahaettr.com) via **Law Atlas** inside the viewer. The live atlas fetches data; the demo uses bundled excerpts.
 
+**Check the implementation.** From `mvp-0/`, run `npm ci` followed by `npm run --silent verify:substrate`. The [conformance guide](./docs/08-conformance.md) explains the finite experiments, raw benchmark samples and what a passing run cannot establish.
+
+**Have a question that needs a reproducible answer?** [Commission a small Chronoscope pilot or sponsor public work](./FUNDING.md). You can run the checks yourself without paying or signing up.
+
 ## Tools & Spinoffs
 
 Built on the same frozen core (`core/` v0.4) and Layer-1 CAR witness format — usable on their own:
 
 - **Zero-import WASM Verifier** ([`verify.html`](https://aesahaettr.com/verify.html) · [`site/verify.html`](./site/verify.html)) — standalone browser and Node checker compiled from formally checked Bend 2 modules (`aesa-verifier.wasm`, 32 KiB Brotli, zero libc/WASI).
-- **Chronoscope** ([`CHRONOSCOPE.md`](./CHRONOSCOPE.md)) — offline evidence packaging, cross-shard inquiry replay, and observer-owned selective re-evaluation across arbitrary corpora.
+- **Chronoscope** ([`CHRONOSCOPE.md`](./CHRONOSCOPE.md)) — offline evidence packaging, cross-shard inquiry replay, and observer-owned selective re-evaluation for the supported legislative and repository examples.
 - **Blind Witness Relay (BWR)** ([`docs/04-api-and-cli.md`](./docs/04-api-and-cli.md#3-blind-witness-relay-bwr--encrypted-folder-sync-relay)) — ciphertext-only CAR v1 relay with zero-KYC HTTP `402` rails (`L402`/`XMR402`) and two-way encrypted folder sync (`aesa watch`).
 
 ## Explore further

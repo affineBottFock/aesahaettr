@@ -39,7 +39,10 @@ import { bytesFromWord } from "../core/codec/index.ts";
 import { deserializeMint } from "../core/record/index.ts";
 import {
   CAR_V1_CONTENT_TYPE,
+  CODEC_DAG_JSON,
+  CODEC_RAW,
   WitnessDagStore,
+  computeCidV1,
   decodeCarV1,
   decodeMediaLeafPointer,
   isEmptyVisitMint,
@@ -181,24 +184,34 @@ export function assertBlindMintWire(wire: Uint8Array, cidHint = ""): void {
   }
 }
 
+function isMediaManifestObject(obj: unknown): obj is { readonly chunks: readonly unknown[] } {
+  if (!obj || typeof obj !== "object") return false;
+  const rec = obj as Record<string, unknown>;
+  const isCurrent = rec["type"] === "aesa-media-manifest" && rec["version"] === 1;
+  const isLegacy = rec["schema"] === "aesa-media-manifest-v1";
+  return (isCurrent || isLegacy) && Array.isArray(rec["chunks"]);
+}
+
 /** Inspect all raw blocks inside a CAR v1 archive for blind-mode compliance before persisting. */
 export function assertBlindCarV1(carBytes: Uint8Array): void {
   const decoded = decodeCarV1(carBytes);
-  const mediaManifestChunkCids = new Set<string>();
+  const mediaFirstChunkCids = new Set<string>();
+  const mediaLaterChunkCids = new Set<string>();
   const rawBlocks = new Map<string, Uint8Array>();
 
   for (const blk of decoded.blocks) {
-    if (blk.codec === 0x55) {
+    if (blk.codec === CODEC_RAW) {
       rawBlocks.set(blk.cid, blk.bytes);
-    } else if (blk.codec === 0x0129) {
+    } else if (blk.codec === CODEC_DAG_JSON) {
       // dag-json block: check if it is a MediaManifest so we can verify its raw chunks are AENC
       try {
-        const obj = JSON.parse(new TextDecoder().decode(blk.bytes)) as Record<string, unknown>;
-        if (obj && obj["schema"] === "aesa-media-manifest-v1" && Array.isArray(obj["chunks"])) {
-          // Verify that the manifest itself flags encrypted ciphertext or first chunk starts with AENC
-          const firstChunk = obj["chunks"][0];
-          if (typeof firstChunk === "string") {
-            mediaManifestChunkCids.add(firstChunk);
+        const obj = JSON.parse(new TextDecoder().decode(blk.bytes)) as unknown;
+        if (isMediaManifestObject(obj)) {
+          for (let i = 0; i < obj.chunks.length; i++) {
+            const cCid = obj.chunks[i];
+            if (typeof cCid !== "string") continue;
+            if (i === 0) mediaFirstChunkCids.add(cCid);
+            else mediaLaterChunkCids.add(cCid);
           }
         }
       } catch {
@@ -208,7 +221,7 @@ export function assertBlindCarV1(carBytes: Uint8Array): void {
   }
 
   for (const [cid, bytes] of rawBlocks.entries()) {
-    if (mediaManifestChunkCids.has(cid)) {
+    if (mediaFirstChunkCids.has(cid)) {
       if (!isEncryptedPayload(bytes)) {
         throw new Error(
           `Blind relay policy rejected unencrypted media chunk (${cid}): encrypt media client-side with AENC before pushing`,
@@ -216,9 +229,20 @@ export function assertBlindCarV1(carBytes: Uint8Array): void {
       }
       continue;
     }
+    if (mediaLaterChunkCids.has(cid)) {
+      // Continuation chunk of an AENC stream whose first chunk was verified above (or already on relay)
+      continue;
+    }
     // Check if this raw block is a v4 mint (starts with magic 0x04)
     if (bytes.length > 0 && bytes[0] === 0x04) {
       assertBlindMintWire(bytes, cid);
+      continue;
+    }
+    // Any other standalone raw block (unreferenced chunk or opaque blob) must carry the AENC header
+    if (bytes.length > 0 && !isEncryptedPayload(bytes)) {
+      throw new Error(
+        `Blind relay policy rejected unencrypted raw block (${cid}): encrypt client-side with AENC before pushing`,
+      );
     }
   }
 }
@@ -920,6 +944,45 @@ export class BlindWitnessRelay {
               for (const [cid, b64] of Object.entries(body.mints ?? {})) {
                 assertBlindMintWire(new Uint8Array(Buffer.from(b64, "base64")), cid);
               }
+              const mediaFirstChunkCids = new Set<string>();
+              const mediaLaterChunkCids = new Set<string>();
+              const rawMediaBlocks = new Map<string, Uint8Array>();
+
+              for (const [cid, b64] of Object.entries(body.media ?? {})) {
+                if (typeof b64 !== "string") continue;
+                const bytes = new Uint8Array(Buffer.from(b64, "base64"));
+                if (computeCidV1(bytes, CODEC_DAG_JSON) === cid) {
+                  try {
+                    const obj = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+                    if (isMediaManifestObject(obj)) {
+                      for (let i = 0; i < obj.chunks.length; i++) {
+                        const cCid = obj.chunks[i];
+                        if (typeof cCid !== "string") continue;
+                        if (i === 0) mediaFirstChunkCids.add(cCid);
+                        else mediaLaterChunkCids.add(cCid);
+                      }
+                    }
+                  } catch {
+                    // non-JSON dag block handled by importBundle verification
+                  }
+                } else {
+                  rawMediaBlocks.set(cid, bytes);
+                }
+              }
+
+              for (const [cid, bytes] of rawMediaBlocks.entries()) {
+                if (mediaFirstChunkCids.has(cid)) {
+                  if (!isEncryptedPayload(bytes)) {
+                    throw new Error(`Blind relay policy rejected unencrypted media chunk (${cid})`);
+                  }
+                  continue;
+                }
+                if (mediaLaterChunkCids.has(cid)) continue;
+                if (bytes.length > 0 && !isEncryptedPayload(bytes)) {
+                  throw new Error(`Blind relay policy rejected unencrypted media block (${cid})`);
+                }
+              }
+
               for (const [cid, b64] of Object.entries(body.mediaChunks ?? {})) {
                 if (typeof b64 !== "string") continue;
                 const bytes = new Uint8Array(Buffer.from(b64, "base64"));

@@ -53,7 +53,7 @@ userland/      Deterministic `CutProfile` v1 (`cut.ts`), self-hosting mathematic
 api/           Versioned REST v1 + JSON-RPC 2.0 + `0x84` & CAR v1 streams + broker/indexer/certify routes + incremental delta sync
 cli/           Headless scriptable `aesa` CLI (`npm run aesa`)
 view/          Dual-runtime #camSphere SO⁺(3,1) sky-dome & 2D explorer (`backend.js` over Node HTTP OR zero-server Web Worker + IndexedDB `browser-worker.ts`/`browser-store.ts`) + $0 serverless WebRTC/Nostr P2P swarm (`swarm-client.ts`/`swarm-protocol.ts`/`nostr-sign.ts`) + pointer/checksum inspector & Base Document Reader (`pointer-utils.js`) + browser WASM verifier + broker discovery + disposable landing cache
-scripts/       Offline demo (`demo-chronoscope-offline.sh`), Chronoscope CLIs (`query-uk.mjs`, `probe-parallels.mjs`, `resolve-inquiry.mjs`, `chronoscope-repo.mjs`), site & quine builders (`build-site.mjs`, `mint-self.mjs`), `bench.ts`, `check-boundary.ts`, `seal-identity.mjs`
+scripts/       Offline demo (`demo-chronoscope-offline.sh`), Chronoscope CLIs (`query-uk.mjs`, `probe-parallels.mjs`, `resolve-inquiry.mjs`, `chronoscope-repo.mjs`), site & quine builders (`build-site.mjs`, `mint-self.mjs`), `bench.ts`, `check-boundary.mjs`, `seal-identity.mjs`
 bend/          11 formally checked Bend 2 modules (`ALL PROOFS CHECK`), freestanding zero-import `wasm/aesa-verifier.wasm` (32 KiB Brotli) & TS loader (`wasm-verifier.ts`)
 tests/vectors/ Verification test suites covering Layer 0, numerics, Layer 1, relay, P2P, WASM, and Chronoscope §1–§4
 ```
@@ -66,12 +66,17 @@ Requires **Node.js >= 24**.
 
 ```bash
 ./scripts/demo-chronoscope-offline.sh   # offline Chronoscope §1–§4 demo (works before npm install)
-npm install
+npm ci                                  # install the locked dependencies
+npm run --silent verify:substrate       # combined checks and JSON replay benchmark
+npm run --silent bench:replay           # only the mini-fixture benchmark (no install needed)
+node scripts/probe-distinction.mjs      # 256 evidence subsets × 9 checks; add --json for all states
 npm run typecheck                       # strict TypeScript check across all layers
 npm run check:boundary                  # enforces core/ purity (zero numerics/external imports)
 npm test                                # runs all verification suites
 npm run bench                           # end-to-end storage, AEAD, 0x84, Krawczyk, indexer, CAR v1, HTTP & libp2p benchmark
 ```
+
+The [conformance guide](../docs/08-conformance.md) defines the measured work and expected results. The combined command requires the repository’s `identity/` and documentation alongside this package. Its progress goes to stderr; stdout is JSON.
 
 ### Interactive Services & CLI
 

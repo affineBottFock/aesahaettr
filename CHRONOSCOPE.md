@@ -28,6 +28,8 @@ inferred candidate sequences (unwitnessed): 1 | missing premises: 1
 
 The demo supplies its own snapshot identifiers (*roots*). For an independent check, obtain the roots you trust separately from the evidence package. A, B and C below are roles played by local scripts. The final step switches from legislation to this repository and asks which claims depend on a changed file.
 
+For the [conformance checks and replay benchmark](./docs/08-conformance.md), run `npm ci` and `npm run --silent verify:substrate` inside `mvp-0/`. For help adapting the handoff to a public corpus, see [pilot scope and contact](./FUNDING.md).
+
 ### Walkthrough
 
 In ~1.5 seconds against the committed 92 KB offline fixture (`mvp-0/fixtures/chronoscope-uk-mini/`) and this repository itself (`repo-aesa`), the script runs:
@@ -40,7 +42,7 @@ In ~1.5 seconds against the committed 92 KB offline fixture (`mvp-0/fixtures/chr
    - Runs frozen `reciprocal-delta-v1` on `ukpga-1998` alone; discovers the uncited parallel pair Scotland Act 1998 §57 ↔ Northern Ireland Act 1998 §24 losing `"community law"` and emits a non-executing (`authority: "none"`) `aesa-civic-inquiry-v1` referencing out-of-shard `ukpga/2018/16`.
 3. **§3 Role B — multi-shard resolution + Role C — offline replay (`scripts/resolve-inquiry.mjs`)**:
    - **Role B** verifies that its loaded shard matches A's inquiry root and section CIDs, resolves across `ukpga-1998`, `ukpga-2018`, and `uksi-2011`, detects that `ukpga/2018/16#schedule-3` omits `"or with EU law"` rather than `"Community law"`, surfaces `uksi/2011/1043` arts 2, 3, 6 as a `plausible_unwitnessed_intermediate` candidate explanation (keeping intermediate versions explicitly unwitnessed), and exports ONE deduplicated CAR (`19,403 B` / 22 blocks vs `34,322 B` / 43 naive single-clause receipt blocks).
-   - **Role C** verifies and replays the CAR + recipe in a clean process with **zero atlas access** against caller-pinned `pinned-roots.json` and A's original inquiry (`--inquiry`), checking inquiry-to-package binding, inclusion, literal quotes, and discrepancy reproduction (8/8 provisions, 7/7 quotes, 1/1 discrepancy reproduced in ~15 ms). Also demonstrates delta transfer (`--have-car` / `--local-car`: `13,432 B` when C already holds Scotland §57's 5 blocks).
+   - **Role C** verifies and replays the CAR + recipe in a clean process with **zero atlas access** against caller-pinned `pinned-roots.json` and A's original inquiry (`--inquiry`), checking inquiry-to-package binding, inclusion, literal quotes, and discrepancy reproduction (8/8 provisions, 7/7 quotes, 1/1 discrepancy reproduced in ~15 ms). Also demonstrates delta transfer (`--have-car` / `--local-car`: `13,432 B` when C can reuse five blocks from the six-block Scotland §57 receipt; the display anchor is separate).
 4. **§4 Corpus Two (`repo-aesa`) + Observer-Owned Selective Re-Evaluation (`scripts/chronoscope-repo.mjs`)**:
    - Scans this repository as Corpus Two (`cap:0a-graph` through `cap:4-observer-ledger`, connecting each documented capability anchor below → implementation module → CLI script → regression test).
    - Seeds file-presence chains honestly as `mapped` (reserving `verified` for scoped execution runs) and demonstrates `relevant` (prompts **1/7** affected capability, skips 6), `duplicate` (prompts **0/7**), `unrelated` (prompts **0/7**), and `contradictory` (prompts **1/7**, preserving every historical conclusion revision via `supersedesConclusionCid`). Revert handling (`A -> B -> B -> A`) is covered in `tests/vectors/chronoscope-observer.test.ts`.

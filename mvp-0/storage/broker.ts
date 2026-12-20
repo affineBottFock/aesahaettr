@@ -262,17 +262,20 @@ export class SpectralBroker {
     }
 
     if (!prev && this.peers.size >= this.maxPeers) {
-      // Evict oldest announced beacon
-      let oldestKey: string | null = null;
-      let oldestMs = Number.POSITIVE_INFINITY;
+      // Evict equivocating peers first (highest divergence alert count), then oldest announced beacon
+      let evictKey: string | null = null;
+      let evictAlerts = -1;
+      let evictMs = Number.POSITIVE_INFINITY;
       for (const [k, b] of this.peers.entries()) {
+        const alertCount = (this.alerts.get(k) ?? []).length;
         const ms = Date.parse(b.announcedAt);
-        if (ms < oldestMs) {
-          oldestMs = ms;
-          oldestKey = k;
+        if (alertCount > evictAlerts || (alertCount === evictAlerts && ms < evictMs)) {
+          evictAlerts = alertCount;
+          evictMs = ms;
+          evictKey = k;
         }
       }
-      if (oldestKey) this.peers.delete(oldestKey);
+      if (evictKey) this.peers.delete(evictKey);
     }
 
     // Keep the newer announcement (or keep existing if same timestamp)
@@ -316,6 +319,7 @@ export class SpectralBroker {
       readonly modulus?: string | number | bigint;
       readonly residue?: string | number | bigint;
       readonly requirePruferCompatible?: boolean;
+      readonly excludeDivergent?: boolean;
       readonly nowMs?: number;
     } = {},
   ): readonly SpectralMatchEntry[] {
@@ -334,6 +338,9 @@ export class SpectralBroker {
       if (opts.excludeAuthorKeyId && beacon.authorKeyId === opts.excludeAuthorKeyId) continue;
       if (opts.workspace && beacon.workspace !== opts.workspace) continue;
 
+      const divergenceAlerts = this.alerts.get(key) ?? [];
+      if (opts.excludeDivergent && divergenceAlerts.length > 0) continue;
+
       const pruferCompatible = arePruferHintsCompatible(beacon.pruferHints, filterBall);
       if (opts.requirePruferCompatible && !pruferCompatible) continue;
 
@@ -344,11 +351,15 @@ export class SpectralBroker {
         beacon,
         similarity,
         pruferCompatible,
-        divergenceAlerts: this.alerts.get(key) ?? [],
+        divergenceAlerts,
       });
     }
 
     scored.sort((a, b) => {
+      // Rank clean peers ahead of peers with recorded beacon divergence alerts
+      const aDiv = a.divergenceAlerts.length > 0 ? 1 : 0;
+      const bDiv = b.divergenceAlerts.length > 0 ? 1 : 0;
+      if (aDiv !== bDiv) return aDiv - bDiv;
       if (b.similarity !== a.similarity) return b.similarity - a.similarity;
       return Date.parse(b.beacon.announcedAt) - Date.parse(a.beacon.announcedAt);
     });

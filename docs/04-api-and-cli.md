@@ -142,6 +142,8 @@ Multi-tenant blind relay gateway (`relay/gateway.ts`, `relay/payment.ts`, `relay
 
 *\*Reads on `/v/<vaultId>/v1/*` require a valid pass by default, or are open when the relay is started with `--public-reads` (`publicReads: true`).*
 
+Storage and adoption are separate. For CAR and JSON bundle imports, inspect `missingMintCids` and `missingPrevCids` on the import result. A successful transfer need not advance the receiving history: `pinnedHeadCid` (CAR) or `witnessSnapshotCid` (bundle) can be null. The default blind-mode check recognizes envelope framing, including the first chunk of a multi-chunk encrypted file; it is not a proof of confidentiality. See [storage, recovery and relay limits](./03-layer1-witness-and-sync.md).
+
 ### Auth Headers & Status Codes
 - **`Authorization: L402 <macaroon>:<preimage_hex>`** — Lightning pass bound to `vaultId` + `tierId` (`SHA256(preimage) === paymentHash`).
 - **`Authorization: XMR402 <challenge>:<txid>:<tx_proof>`** — Monero pass bound to `vaultId`, subaddress, and exact piconero amount.

@@ -55,6 +55,10 @@ export type ImportCarV1Result = {
   readonly importedMediaChunks: number;
   readonly pinnedHeadCid: string | null;
   readonly equivocations: readonly EquivocationProof[];
+  /** Snapshot-referenced mint CIDs not present in this CAR or the destination store. */
+  readonly missingMintCids: readonly string[];
+  /** Snapshot-referenced parent snapshot CIDs not present in this CAR or the destination store. */
+  readonly missingPrevCids: readonly string[];
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -432,6 +436,17 @@ export function importCarV1(
     readonly note?: string;
     readonly workspace?: string;
     readonly maxBlocks?: number;
+    /**
+     * Opt in to pinning even if a reachable snapshot references missing mints.
+     * By default a partial archive can be stored without advancing the head.
+     * This does not override `pinCausal: false` or `requireCompleteMints: true`.
+     */
+    readonly allowDanglingPin?: boolean;
+    /**
+     * When true, reject the entire CAR if any imported snapshot references missing `mintCIDs`
+     * not already present in the destination store.
+     */
+    readonly requireCompleteMints?: boolean;
   } = {},
 ): ImportCarV1Result {
   const decoded = decodeCarV1(carBytes, {
@@ -471,6 +486,31 @@ export function importCarV1(
   }
 
   let pinnedHeadCid: string | null = null;
+  const missingMintSet = new Set<string>();
+  const missingPrevSet = new Set<string>();
+
+  // Pre-check referenced mints & parent snapshots across CAR + existing store
+  const incomingBlockCids = new Set(decoded.blocks.map((b) => b.cid));
+  for (const s of snapshotBlocks) {
+    for (const mCid of s.snapshot.mintCIDs) {
+      if (!incomingBlockCids.has(mCid) && !store.hasBlock(mCid)) {
+        missingMintSet.add(mCid);
+      }
+    }
+    for (const pCid of s.snapshot.prevCIDs) {
+      if (!incomingBlockCids.has(pCid) && !store.hasBlock(pCid)) {
+        missingPrevSet.add(pCid);
+      }
+    }
+  }
+  const missingMintCids = [...missingMintSet].sort();
+  const missingPrevCids = [...missingPrevSet].sort();
+
+  if (opts.requireCompleteMints && missingMintCids.length > 0) {
+    throw new Error(
+      `CAR v1 contains dangling snapshot(s) missing ${missingMintCids.length} referenced mint block(s): ${missingMintCids[0]}`,
+    );
+  }
 
   store.withIndexBatch(() => {
     // 1. Store media manifests
@@ -523,27 +563,37 @@ export function importCarV1(
       store.registerExternalSnapshotCid(s.cid);
     }
 
-    // 4. Causal pin of primary root snapshot if requested
+    // 4. Causal pin of primary root snapshot if requested.
+    // Refuse silently pinning a root snapshot whose own referenced `mintCIDs` are missing
+    // (dangling mints); missing older `prevCIDs` are allowed when intentionally importing
+    // an incremental delta CAR whose ancestor history is already known or pruned.
     if (opts.pinCausal !== false) {
       const rootSnap =
         decoded.roots.find((r) => store.getSnapshot(r) !== null) ??
         snapshotBlocks[0]?.cid ??
         null;
       if (rootSnap) {
-        const currentHead = store.getHeadCid(opts.workspace);
-        const alreadyAncestor =
-          currentHead !== null && store.collectAncestorSnapshotCids(currentHead).has(rootSnap);
-        if (!alreadyAncestor) {
-          const absorbed = store.appendSnapshot({
-            trigger: "witness-absorb",
-            mintCIDs: [],
-            extraPrevCIDs: [rootSnap],
-            ...(opts.workspace !== undefined ? { workspace: opts.workspace } : {}),
-            note: opts.note ?? `Imported CAR v1 root ${rootSnap.slice(0, 18)}…`,
-          });
-          pinnedHeadCid = absorbed.cid;
+        const rootDiag = store.collectReachableMintsWithDiagnostics(rootSnap);
+        const rootHasMissingMints = rootDiag.missingMintCids.length > 0;
+        if (rootHasMissingMints && !opts.allowDanglingPin) {
+          // Do not poison the observer's active causal head with a snapshot whose mint blocks are absent
+          pinnedHeadCid = null;
         } else {
-          pinnedHeadCid = currentHead;
+          const currentHead = store.getHeadCid(opts.workspace);
+          const alreadyAncestor =
+            currentHead !== null && store.collectAncestorSnapshotCids(currentHead).has(rootSnap);
+          if (!alreadyAncestor) {
+            const absorbed = store.appendSnapshot({
+              trigger: "witness-absorb",
+              mintCIDs: [],
+              extraPrevCIDs: [rootSnap],
+              ...(opts.workspace !== undefined ? { workspace: opts.workspace } : {}),
+              note: opts.note ?? `Imported CAR v1 root ${rootSnap.slice(0, 18)}…`,
+            });
+            pinnedHeadCid = absorbed.cid;
+          } else {
+            pinnedHeadCid = currentHead;
+          }
         }
       }
     }
@@ -561,5 +611,7 @@ export function importCarV1(
     importedMediaChunks,
     pinnedHeadCid,
     equivocations,
+    missingMintCids,
+    missingPrevCids,
   };
 }

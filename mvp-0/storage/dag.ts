@@ -333,16 +333,28 @@ export class WitnessDagStore {
 
   private loadOrCreateIndex(defaultWorkspace: string): HeadsIndexFile {
     if (this.headsPath && existsSync(this.headsPath)) {
-      const raw = JSON.parse(readFileSync(this.headsPath, "utf8")) as Partial<HeadsIndexFile>;
-      this.lastHeadsStamp = this.computeHeadsStamp();
-      return {
-        version: 1,
-        activeWorkspace: raw.activeWorkspace ?? defaultWorkspace,
-        heads: raw.heads ?? { [defaultWorkspace]: null },
-        snapshotCids: raw.snapshotCids ?? [],
-        mintCids: raw.mintCids ?? [],
-        mintMeta: raw.mintMeta ?? {},
-      };
+      try {
+        const raw = JSON.parse(readFileSync(this.headsPath, "utf8")) as Partial<HeadsIndexFile>;
+        this.lastHeadsStamp = this.computeHeadsStamp();
+        return {
+          version: 1,
+          activeWorkspace: raw.activeWorkspace ?? defaultWorkspace,
+          heads: raw.heads ?? { [defaultWorkspace]: null },
+          snapshotCids: raw.snapshotCids ?? [],
+          mintCids: raw.mintCids ?? [],
+          mintMeta: raw.mintMeta ?? {},
+        };
+      } catch {
+        // Corrupted heads.json — fall back to rebuilding from immutable blocks/*.bin
+        return this.buildIndexFromDiskBlocks(defaultWorkspace);
+      }
+    }
+    // Missing heads.json — if immutable blocks/*.bin exist on disk, recover them automatically!
+    if (this.blocksDir && existsSync(this.blocksDir)) {
+      const entries = readdirSync(this.blocksDir);
+      if (entries.some((f) => f.endsWith(".bin"))) {
+        return this.buildIndexFromDiskBlocks(defaultWorkspace);
+      }
     }
     const fresh: HeadsIndexFile = {
       version: 1,
@@ -354,6 +366,132 @@ export class WitnessDagStore {
     };
     this.saveIndex(fresh);
     return fresh;
+  }
+
+  /**
+   * Scan `blocks/*.bin` (plus in-memory blocks) and reconstruct `heads.json` purely from
+   * immutable, integrity-checked content-addressed blocks. Corrupt blocks on disk are
+   * skipped rather than aborting recovery.
+   */
+  private buildIndexFromDiskBlocks(defaultWorkspace: string, priorHeads?: HeadsIndexFile["heads"]): HeadsIndexFile {
+    const recoveredSnaps: { cid: string; snapshot: WitnessSnapshot }[] = [];
+    const recoveredMintCids: string[] = [];
+
+    const inspectBlock = (cid: string, bytes: Uint8Array) => {
+      if (!isValidCidV1(cid)) return;
+      if (computeCidV1(bytes, CODEC_DAG_JSON) === cid) {
+        try {
+          const parsed = JSON.parse(new TextDecoder().decode(bytes)) as Partial<WitnessSnapshot>;
+          if (
+            parsed &&
+            parsed.version === SNAPSHOT_SCHEMA_VERSION &&
+            typeof parsed.trigger === "string" &&
+            typeof parsed.workspace === "string" &&
+            Array.isArray(parsed.prevCIDs) &&
+            Array.isArray(parsed.mintCIDs) &&
+            typeof parsed.spectrum === "object"
+          ) {
+            const snap = parsed as WitnessSnapshot;
+            const sig = verifyWitnessSnapshotSignature(snap);
+            if (!sig.signed || sig.valid) {
+              recoveredSnaps.push({ cid, snapshot: snap });
+            }
+          }
+        } catch {
+          // non-snapshot dag-json block (e.g. MediaManifest, civic block)
+        }
+        return;
+      }
+      if (computeCidV1(bytes, CODEC_RAW) === cid) {
+        try {
+          const mint = deserializeMint(bytes);
+          if (verifyMintGroove(mint).consistent) {
+            recoveredMintCids.push(cid);
+          }
+        } catch {
+          // non-mint raw block (e.g. media chunk)
+        }
+      }
+    };
+
+    if (this.blocksDir && existsSync(this.blocksDir)) {
+      for (const fname of readdirSync(this.blocksDir).sort()) {
+        if (!fname.endsWith(".bin")) continue;
+        const cid = fname.slice(0, -4);
+        try {
+          const bytes = new Uint8Array(readFileSync(join(this.blocksDir, fname)));
+          this.knownDiskBlocks.add(cid);
+          inspectBlock(cid, bytes);
+        } catch {
+          // ignore unreadable entry
+        }
+      }
+    }
+    for (const [cid, bytes] of this.memBlocks.entries()) {
+      inspectBlock(cid, bytes);
+    }
+
+    // Sort snapshots chronologically by createdAt then CID for deterministic ordering
+    recoveredSnaps.sort((a, b) => {
+      if (a.snapshot.createdAt !== b.snapshot.createdAt) {
+        return a.snapshot.createdAt < b.snapshot.createdAt ? -1 : 1;
+      }
+      return a.cid < b.cid ? -1 : a.cid > b.cid ? 1 : 0;
+    });
+
+    // Rebuild the catalogue for everyone, but infer local history only from a
+    // unique, locally signed tip. An import is not a workspace selection, and
+    // neither timestamps nor CID ordering resolve a fork on the observer's behalf.
+    const tips = new Map<string, Set<string>>([[defaultWorkspace, new Set()]]);
+    for (const { cid, snapshot } of recoveredSnaps) {
+      if (snapshot.witnessSig?.authorKeyId !== this.author.keyId) continue;
+      const ws = snapshot.workspace;
+      if (!tips.has(ws)) tips.set(ws, new Set());
+      tips.get(ws)!.add(cid);
+    }
+    for (const { snapshot } of recoveredSnaps) {
+      if (snapshot.witnessSig?.authorKeyId !== this.author.keyId) continue;
+      const candidates = tips.get(snapshot.workspace)!;
+      for (const parent of snapshot.prevCIDs) candidates.delete(parent);
+    }
+    const heads: Record<string, string | null> = Object.fromEntries(
+      [...tips].map(([ws, candidates]) => [ws, candidates.size === 1 ? [...candidates][0]! : null]),
+    );
+    // An explicit catalogue rebuild still has the observer's selections (even
+    // unsigned heads and empty workspaces). Preserve them if still available.
+    const snapshotCids = new Set(recoveredSnaps.map(s => s.cid));
+    for (const [ws, cid] of Object.entries(priorHeads ?? {})) {
+      if (cid === null || snapshotCids.has(cid)) heads[ws] = cid;
+    }
+
+    const rebuilt: HeadsIndexFile = {
+      version: 1,
+      activeWorkspace: defaultWorkspace,
+      heads,
+      snapshotCids: [...snapshotCids],
+      mintCids: Array.from(new Set(recoveredMintCids)),
+      mintMeta: {},
+    };
+    this.saveIndex(rebuilt, true);
+    return rebuilt;
+  }
+
+  /**
+   * Explicitly rebuild `heads.json` from immutable `blocks/*.bin` on disk (or in-memory blocks).
+   * Useful after a crash, partial deletion, or manual block copying.
+   */
+  rebuildIndexFromBlocks(): {
+    readonly recoveredSnapshots: number;
+    readonly recoveredMints: number;
+    readonly workspaces: readonly string[];
+  } {
+    this.index = this.buildIndexFromDiskBlocks(this.index.activeWorkspace, this.index.heads);
+    this.syncIndexSetsFromMemory();
+    return {
+      recoveredSnapshots: this.index.snapshotCids.length,
+      recoveredMints: this.index.mintCids.length,
+      workspaces: Object.keys(this.index.heads).sort(),
+    };
   }
 
   private atomicWriteFile(targetPath: string, data: string | Uint8Array): void {
@@ -684,30 +822,84 @@ export class WitnessDagStore {
     return visited;
   }
 
-  /** Collect all distinct `StoredMintRecord`s reachable from `startCid` (default: active workspace head). */
-  collectReachableMints(startCid: string | null = this.getHeadCid()): StoredMintRecord[] {
+  /**
+   * Collect all distinct `StoredMintRecord`s reachable from `startCid` (default: active workspace head)
+   * PLUS an explicit report of any missing snapshot or mint CIDs referenced by the causal DAG.
+   * Never fabricates or silently hides missing blocks: callers can distinguish a complete DAG
+   * (`complete: true`) from a partial/damaged store (`missingMintCids` / `missingSnapshotCids`).
+   */
+  collectReachableMintsWithDiagnostics(startCid: string | null = this.getHeadCid()): {
+    readonly mints: StoredMintRecord[];
+    readonly visitedSnapshotCids: readonly string[];
+    readonly missingSnapshotCids: readonly string[];
+    readonly missingMintCids: readonly string[];
+    readonly complete: boolean;
+  } {
     this.reloadIndexIfChanged();
-    if (!startCid) return [];
-    const snapCids = this.collectAncestorSnapshotCids(startCid);
-    // Preserve chronological snapshot insertion order
-    const orderedSnapCids = this.index.snapshotCids.filter((c) => snapCids.has(c));
-    for (const c of snapCids) {
+    if (!startCid) {
+      return {
+        mints: [],
+        visitedSnapshotCids: [],
+        missingSnapshotCids: [],
+        missingMintCids: [],
+        complete: true,
+      };
+    }
+    const visited = new Set<string>();
+    const missingSnaps = new Set<string>();
+    const stack = [startCid];
+    while (stack.length > 0) {
+      const cid = stack.pop()!;
+      if (visited.has(cid)) continue;
+      visited.add(cid);
+      const rec = this.getSnapshot(cid);
+      if (!rec) {
+        missingSnaps.add(cid);
+        continue;
+      }
+      for (const p of rec.snapshot.prevCIDs) {
+        if (!visited.has(p)) stack.push(p);
+      }
+    }
+
+    const presentSnaps = [...visited].filter((c) => !missingSnaps.has(c));
+    const orderedSnapCids = this.index.snapshotCids.filter((c) => visited.has(c) && !missingSnaps.has(c));
+    for (const c of presentSnaps) {
       if (!orderedSnapCids.includes(c)) orderedSnapCids.push(c);
     }
 
-    const seen = new Set<string>();
+    const seenMints = new Set<string>();
+    const missingMints = new Set<string>();
     const out: StoredMintRecord[] = [];
     for (const sCid of orderedSnapCids) {
       const snap = this.getSnapshot(sCid);
       if (!snap) continue;
       for (const mCid of snap.snapshot.mintCIDs) {
-        if (seen.has(mCid)) continue;
-        seen.add(mCid);
+        if (seenMints.has(mCid)) continue;
+        seenMints.add(mCid);
         const mRec = this.getMint(mCid);
-        if (mRec) out.push(mRec);
+        if (mRec) {
+          out.push(mRec);
+        } else {
+          missingMints.add(mCid);
+        }
       }
     }
-    return out;
+
+    const missingSnapshotCids = [...missingSnaps].sort();
+    const missingMintCids = [...missingMints].sort();
+    return {
+      mints: out,
+      visitedSnapshotCids: orderedSnapCids,
+      missingSnapshotCids,
+      missingMintCids,
+      complete: missingSnapshotCids.length === 0 && missingMintCids.length === 0,
+    };
+  }
+
+  /** Collect all distinct `StoredMintRecord`s reachable from `startCid` (default: active workspace head). */
+  collectReachableMints(startCid: string | null = this.getHeadCid()): StoredMintRecord[] {
+    return this.collectReachableMintsWithDiagnostics(startCid).mints;
   }
 
   /** Register an already-stored external snapshot CID in the local index (for bundle import & equivocation checks). */
