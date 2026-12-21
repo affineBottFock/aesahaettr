@@ -5,6 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Æsahættr — Zero-Import WASM Verifier Playground</title>
   <meta name="description" content="Client-side zero-import WebAssembly verifier compiled from formally checked Bend 2 (ALL PROOFS CHECK) for Æsahættr core v0.4." />
+  <link rel="canonical" href="https://aesahaettr.com/verify.html" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Æsahættr" />
+  <meta property="og:title" content="Æsahættr — zero-import Bend 2 WASM verifier" />
+  <meta property="og:description" content="Freestanding WASM checker compiled from formally checked Bend 2 modules. Zero libc, zero WASI, zero imports." />
+  <meta property="og:url" content="https://aesahaettr.com/verify.html" />
+  <meta property="og:image" content="https://aesahaettr.com/og.jpg" />
+  <meta property="og:image:alt" content="Characters arranged across the Æsahættr sky" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Æsahættr — zero-import Bend 2 WASM verifier" />
+  <meta name="twitter:description" content="Freestanding WASM checker compiled from formally checked Bend 2 modules. Zero libc, zero WASI, zero imports." />
+  <meta name="twitter:image" content="https://aesahaettr.com/og.jpg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -53,7 +65,6 @@
       margin: 0;
     }
     .brand a { color: inherit; text-decoration: none; }
-    .brand span { color: var(--hi); }
     .nav {
       display: flex;
       flex-wrap: wrap;
@@ -254,9 +265,11 @@
 <body>
   <div class="wrap">
     <header>
-      <h1 class="brand"><a href="./">Æsah<span>æ</span>ttr</a> · WASM Verifier</h1>
+      <h1 class="brand"><a href="./">Æsahættr</a> · WASM Verifier</h1>
       <nav class="nav">
         <a href="./">Home</a>
+        <a href="./chronoscope.html">Chronoscope</a>
+        <a href="https://github.com/affineBottFock/aesahaettr/tree/main/mvp-0/bend">Bend source</a>
         <a href="https://github.com/affineBottFock/aesahaettr">GitHub</a>
         <a href="https://github.com/affineBottFock/aesahaettr/blob/main/PAPER.md">Paper</a>
         <a href="./aesa-verifier.wasm" download>Download .wasm</a>

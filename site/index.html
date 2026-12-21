@@ -5,6 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Æsahættr — Live #camSphere Spacetime</title>
   <meta name="description" content="Æsahættr — pure-integer combinatorial spacetime for content-addressed places, profinite prime timelines, and consensus-free mutual witnessing. Running live in-browser via WebAssembly &amp; IndexedDB." />
+  <link rel="canonical" href="https://aesahaettr.com/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Æsahættr" />
+  <meta property="og:title" content="Æsahættr — a Mandelbrot map for data" />
+  <meta property="og:description" content="Agree on a place without sharing history. Open the sky, mint a record in your browser, and check evidence offline." />
+  <meta property="og:url" content="https://aesahaettr.com/" />
+  <meta property="og:image" content="https://aesahaettr.com/og.jpg" />
+  <meta property="og:image:alt" content="Characters arranged across the Æsahættr sky" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Æsahættr — a Mandelbrot map for data" />
+  <meta name="twitter:description" content="Agree on a place without sharing history. Open the sky, mint a record in your browser, and check evidence offline." />
+  <meta name="twitter:image" content="https://aesahaettr.com/og.jpg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -16,6 +28,20 @@
       border-color: rgba(94, 224, 168, 0.45) !important;
       color: #5ee0a8 !important;
     }
+    .hud-top a.btn {
+      display: inline-flex;
+      align-items: center;
+      background: #1a2942;
+      color: #d8dce0;
+      border: 1px solid #2e456b;
+      border-radius: 6px;
+      padding: 4px 7px;
+      font-size: 11px;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .hud-top a.btn:hover { background: #233759; border-color: #3f6094; color: #e8f7ff; }
     .info-popover {
       position: fixed;
       top: 48px;
@@ -56,7 +82,6 @@
       color: #e6eefc;
       letter-spacing: 0.02em;
     }
-    .info-pop-brand span { color: #5ee0a8; }
     .info-pop-close {
       background: transparent;
       border: 1px solid rgba(142, 163, 195, 0.28);
@@ -566,6 +591,7 @@
 
     <div class="hud-top">
       <button class="btn small hud-brand-btn" id="hudInfoBtn" title="About Æsahættr, links, spinoffs &amp; controls (H)">Æ</button>
+      <a class="btn small" href="./chronoscope.html" title="Check evidence offline in Chronoscope">Chronoscope</a>
       <button class="btn small" id="hudCivicBtn" title="Search UK Civic Legislation Atlas (Ctrl/Cmd+K)">⚖ Law Atlas</button>
       <button class="btn small" id="hudSwarmBtn" title="Join/Leave $0 Serverless WebRTC + Nostr P2P Swarm">⚡ Swarm: Off</button>
       <button class="btn small" id="hudDocBtn" title="Recompose active base's |p, a⟩ molecules in ascending prime order (D)">📄 Read Base</button>
@@ -752,7 +778,7 @@
 <!-- Compact HUD Info & Spinoffs Popover (opened on demand via Æ button or H / ?) -->
 <aside class="info-popover hidden" id="infoPopover" aria-label="About Æsahættr, spinoffs and controls">
   <div class="info-pop-head">
-    <div class="info-pop-brand">Æsah<span>æ</span>ttr</div>
+    <div class="info-pop-brand">Æsahættr</div>
     <button type="button" class="info-pop-close" id="infoPopCloseBtn" title="Close (Esc)">✕</button>
   </div>
   <p class="info-pop-lede">

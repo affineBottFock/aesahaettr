@@ -29,7 +29,7 @@ jobs:
       - name: Stage public site
         run: |
           mkdir -p _site
-          cp site/index.html site/verify.html site/chronoscope.html site/bg.jpg site/aesa-verifier.wasm site/aesa-verifier.wasm.sha256 site/aesa-worker.js site/aesa-swarm.js site/genesis.car site/aesa-core.car _site/
+          cp site/index.html site/verify.html site/chronoscope.html site/bg.jpg site/og.jpg site/aesa-verifier.wasm site/aesa-verifier.wasm.sha256 site/aesa-worker.js site/aesa-swarm.js site/genesis.car site/aesa-core.car _site/
           cp -r site/viewer _site/viewer
           cp -r site/.well-known _site/.well-known
           touch _site/.nojekyll
@@ -37,5 +37,6 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
+          include-hidden-files: true
       - id: deployment
         uses: actions/deploy-pages@v5
