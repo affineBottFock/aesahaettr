@@ -112,7 +112,7 @@ header {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-aside {
+.app > aside {
   background: var(--panel);
   border-right: 1px solid var(--border);
   overflow-y: auto;
@@ -123,8 +123,8 @@ aside {
   gap: 10px;
   min-width: 0;
 }
-.app.drawer-collapsed aside,
-.app.minimal-mode aside {
+.app.drawer-collapsed > aside,
+.app.minimal-mode > aside {
   padding: 0;
   border-right: none;
   overflow: hidden;

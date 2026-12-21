@@ -663,8 +663,9 @@ export function drawMinimap() {
   mmCtx.clearRect(0, 0, w, h);
   state.cubeFaceHits = [];
 
+  const mmTitle = document.getElementById("minimapTitle");
   if (state.viewMode === "2d") {
-    document.getElementById("minimapTitle").textContent = "M-Plane Map";
+    if (mmTitle) mmTitle.textContent = "M-Plane Map";
     if (!state.minimap2DCache) buildMinimap2DCache();
     mmCtx.drawImage(state.minimap2DCache, 0, 0);
     const minRe = -2.25, maxRe = 0.85, minIm = -1.32, maxIm = 1.32;
@@ -689,7 +690,7 @@ export function drawMinimap() {
     return;
   }
 
-  document.getElementById("minimapTitle").textContent = "Orientation Cube";
+  if (mmTitle) mmTitle.textContent = "";
   const cx = w * 0.5, cy = h * 0.5, scale = 30;
   const faces = CUBE_FACES.map((f) => {
     const rn = qRot(state.camQuat, f.n);

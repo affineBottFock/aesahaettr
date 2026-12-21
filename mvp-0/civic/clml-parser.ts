@@ -433,100 +433,226 @@ export function parseClmlXml(xml: string): ParsedUkLegislation {
       const partTitle = findPartTitle(grp.start);
 
       const p1s = extractBalancedElements(grp.innerXml, "P1");
-      for (const p1 of p1s) {
-        const localId = readAttr(p1.attrs, "id") ?? `section-${sections.length + 1}`;
-        const secNum = firstTagText(p1.innerXml, "Pnumber") || localId;
-        const secExtent = readAttr(p1.attrs, "RestrictExtent") ?? grpExtent;
-        const secStart = readAttr(p1.attrs, "RestrictStartDate") ?? grpStart;
-        const canonicalUri = `${idPath}#${localId}`;
+      if (p1s.length > 0) {
+        for (const p1 of p1s) {
+          const localId = readAttr(p1.attrs, "id") ?? `section-${sections.length + 1}`;
+          const secNum = firstTagText(p1.innerXml, "Pnumber") || localId;
+          const secExtent = readAttr(p1.attrs, "RestrictExtent") ?? grpExtent;
+          const secStart = readAttr(p1.attrs, "RestrictStartDate") ?? grpStart;
+          const canonicalUri = `${idPath}#${localId}`;
 
-        // Strip leading <Pnumber>...</Pnumber> before rendering body text
-        const withoutPnum = p1.innerXml.replace(/<Pnumber[^>]*>[\s\S]*?<\/Pnumber>/, "");
-        const mdBody = renderClmlFragmentToMarkdown(withoutPnum);
-        const header = `## Section ${secNum}${groupTitle ? ` — ${groupTitle}` : ""}`;
-        const markdown = `${header}\n\n${mdBody}`.trim();
-        const plainText = normalizeWhitespace(stripTags(`${secNum} ${groupTitle} ${withoutPnum}`));
+          // Strip leading <Pnumber>...</Pnumber> before rendering body text
+          const withoutPnum = p1.innerXml.replace(/<Pnumber[^>]*>[\s\S]*?<\/Pnumber>/, "");
+          const mdBody = renderClmlFragmentToMarkdown(withoutPnum);
+          const header = `## Section ${secNum}${groupTitle ? ` — ${groupTitle}` : ""}`;
+          const markdown = `${header}\n\n${mdBody}`.trim();
+          const plainText = normalizeWhitespace(stripTags(`${secNum} ${groupTitle} ${withoutPnum}`));
 
-        const refs = extractInlineRefs(p1.innerXml);
-        for (const t of refs.terms) allTerms.add(t);
+          const refs = extractInlineRefs(p1.innerXml);
+          for (const t of refs.terms) allTerms.add(t);
 
-        for (const target of refs.directCitations) {
-          if (target !== idPath) {
-            addCitationEdge({
-              targetIdPath: target,
-              targetSubRef: null,
-              text: target,
-              context: "body",
-              commentaryType: null,
-              sourceSectionUri: canonicalUri,
-            });
-          }
-        }
-
-        // Link commentary citations directly to this section!
-        for (const crefId of refs.commentaryRefs) {
-          const comm = commentaryById.get(crefId);
-          if (!comm) continue;
-          for (const c of comm.citations) {
-            if (c.targetIdPath && c.targetIdPath !== idPath) {
+          for (const target of refs.directCitations) {
+            if (target !== idPath) {
               addCitationEdge({
-                targetIdPath: c.targetIdPath,
-                targetSubRef: c.targetSubRef,
-                text: c.text,
-                context: `commentary:${comm.type}`,
-                commentaryType: comm.type,
+                targetIdPath: target,
+                targetSubRef: null,
+                text: target,
+                context: "body",
+                commentaryType: null,
                 sourceSectionUri: canonicalUri,
               });
             }
           }
+
+          // Link commentary citations directly to this section!
+          for (const crefId of refs.commentaryRefs) {
+            const comm = commentaryById.get(crefId);
+            if (!comm) continue;
+            for (const c of comm.citations) {
+              if (c.targetIdPath && c.targetIdPath !== idPath) {
+                addCitationEdge({
+                  targetIdPath: c.targetIdPath,
+                  targetSubRef: c.targetSubRef,
+                  text: c.text,
+                  context: `commentary:${comm.type}`,
+                  commentaryType: comm.type,
+                  sourceSectionUri: canonicalUri,
+                });
+              }
+            }
+          }
+
+          sections.push({
+            canonicalUri,
+            localId,
+            kind: "section",
+            number: secNum,
+            title: groupTitle,
+            partTitle,
+            extent: secExtent,
+            startDate: secStart,
+            markdown,
+            plainText,
+            commentaryRefs: refs.commentaryRefs,
+            terms: refs.terms,
+            directCitations: refs.directCitations,
+            internalLinks: refs.internalLinks,
+          });
         }
+      } else {
+        // Older unnumbered-section statutes (e.g. apgb/Ann/10/8, early aep/Edw1) wrap body text
+        // in `<P1group id="section-wrapper1"><Title>...</Title><P><Text>...</Text></P></P1group>`
+        // with no inner `<P1>` child.
+        const withoutTitle = grp.innerXml.replace(/<Title[^>]*>[\s\S]*?<\/Title>/, "");
+        const mdBody = renderClmlFragmentToMarkdown(withoutTitle);
+        const plainText = normalizeWhitespace(stripTags(`${groupTitle} ${withoutTitle}`));
+        if (mdBody.length > 0) {
+          const localId = readAttr(grp.attrs, "id") ?? `section-wrapper${sections.length + 1}`;
+          const secNum = firstTagText(grp.innerXml, "Pnumber") || `§${sections.length + 1}`;
+          const canonicalUri = `${idPath}#${localId}`;
+          const header = groupTitle ? `## ${groupTitle}` : `## Provision ${sections.length + 1}`;
+          const markdown = `${header}\n\n${mdBody}`.trim();
+
+          const refs = extractInlineRefs(grp.innerXml);
+          for (const t of refs.terms) allTerms.add(t);
+
+          for (const target of refs.directCitations) {
+            if (target !== idPath) {
+              addCitationEdge({
+                targetIdPath: target,
+                targetSubRef: null,
+                text: target,
+                context: "body",
+                commentaryType: null,
+                sourceSectionUri: canonicalUri,
+              });
+            }
+          }
+
+          for (const crefId of refs.commentaryRefs) {
+            const comm = commentaryById.get(crefId);
+            if (!comm) continue;
+            for (const c of comm.citations) {
+              if (c.targetIdPath && c.targetIdPath !== idPath) {
+                addCitationEdge({
+                  targetIdPath: c.targetIdPath,
+                  targetSubRef: c.targetSubRef,
+                  text: c.text,
+                  context: `commentary:${comm.type}`,
+                  commentaryType: comm.type,
+                  sourceSectionUri: canonicalUri,
+                });
+              }
+            }
+          }
+
+          sections.push({
+            canonicalUri,
+            localId,
+            kind: "section",
+            number: secNum,
+            title: groupTitle,
+            partTitle,
+            extent: grpExtent,
+            startDate: grpStart,
+            markdown,
+            plainText,
+            commentaryRefs: refs.commentaryRefs,
+            terms: refs.terms,
+            directCitations: refs.directCitations,
+            internalLinks: refs.internalLinks,
+          });
+        }
+      }
+    }
+  } else if (bodyXml.trim().length > 0) {
+    // Fallback for secondary/older legislation without <P1group>
+    const p1s = extractBalancedElements(bodyXml, "P1");
+    if (p1s.length > 0) {
+      for (const p1 of p1s) {
+        const localId = readAttr(p1.attrs, "id") ?? `section-${sections.length + 1}`;
+        const secNum = firstTagText(p1.innerXml, "Pnumber") || localId;
+        const canonicalUri = `${idPath}#${localId}`;
+        const withoutPnum = p1.innerXml.replace(/<Pnumber[^>]*>[\s\S]*?<\/Pnumber>/, "");
+        const mdBody = renderClmlFragmentToMarkdown(withoutPnum);
+        const refs = extractInlineRefs(p1.innerXml);
+        for (const t of refs.terms) allTerms.add(t);
 
         sections.push({
           canonicalUri,
           localId,
           kind: "section",
           number: secNum,
-          title: groupTitle,
-          partTitle,
-          extent: secExtent,
-          startDate: secStart,
-          markdown,
-          plainText,
+          title: "",
+          partTitle: findPartTitle(p1.start),
+          extent: readAttr(p1.attrs, "RestrictExtent"),
+          startDate: readAttr(p1.attrs, "RestrictStartDate"),
+          markdown: `## Section ${secNum}\n\n${mdBody}`.trim(),
+          plainText: normalizeWhitespace(stripTags(`${secNum} ${withoutPnum}`)),
           commentaryRefs: refs.commentaryRefs,
           terms: refs.terms,
           directCitations: refs.directCitations,
           internalLinks: refs.internalLinks,
         });
       }
-    }
-  } else if (bodyXml.trim().length > 0) {
-    // Fallback for secondary/older legislation without <P1group>
-    const p1s = extractBalancedElements(bodyXml, "P1");
-    for (const p1 of p1s) {
-      const localId = readAttr(p1.attrs, "id") ?? `section-${sections.length + 1}`;
-      const secNum = firstTagText(p1.innerXml, "Pnumber") || localId;
-      const canonicalUri = `${idPath}#${localId}`;
-      const withoutPnum = p1.innerXml.replace(/<Pnumber[^>]*>[\s\S]*?<\/Pnumber>/, "");
-      const mdBody = renderClmlFragmentToMarkdown(withoutPnum);
-      const refs = extractInlineRefs(p1.innerXml);
-      for (const t of refs.terms) allTerms.add(t);
-
-      sections.push({
-        canonicalUri,
-        localId,
-        kind: "section",
-        number: secNum,
-        title: "",
-        partTitle: findPartTitle(p1.start),
-        extent: readAttr(p1.attrs, "RestrictExtent"),
-        startDate: readAttr(p1.attrs, "RestrictStartDate"),
-        markdown: `## Section ${secNum}\n\n${mdBody}`.trim(),
-        plainText: normalizeWhitespace(stripTags(`${secNum} ${withoutPnum}`)),
-        commentaryRefs: refs.commentaryRefs,
-        terms: refs.terms,
-        directCitations: refs.directCitations,
-        internalLinks: refs.internalLinks,
-      });
+    } else {
+      // Historical unsectioned `<Body>` with direct `<P>` paragraphs (e.g. Acts of the Old Scottish Parliament `aosp`)
+      const directPs = extractBalancedElements(bodyXml, "P");
+      if (directPs.length > 0) {
+        for (const p of directPs) {
+          const mdBody = renderClmlFragmentToMarkdown(p.innerXml);
+          if (!mdBody) continue;
+          const localId = readAttr(p.attrs, "id") ?? `paragraph-p${sections.length + 1}`;
+          const secNum = firstTagText(p.innerXml, "Pnumber") || `p${sections.length + 1}`;
+          const canonicalUri = `${idPath}#${localId}`;
+          const refs = extractInlineRefs(p.innerXml);
+          for (const t of refs.terms) allTerms.add(t);
+          for (const target of refs.directCitations) {
+            if (target !== idPath) {
+              addCitationEdge({
+                targetIdPath: target,
+                targetSubRef: null,
+                text: target,
+                context: "body",
+                commentaryType: null,
+                sourceSectionUri: canonicalUri,
+              });
+            }
+          }
+          for (const crefId of refs.commentaryRefs) {
+            const comm = commentaryById.get(crefId);
+            if (!comm) continue;
+            for (const c of comm.citations) {
+              if (c.targetIdPath && c.targetIdPath !== idPath) {
+                addCitationEdge({
+                  targetIdPath: c.targetIdPath,
+                  targetSubRef: c.targetSubRef,
+                  text: c.text,
+                  context: `commentary:${comm.type}`,
+                  commentaryType: comm.type,
+                  sourceSectionUri: canonicalUri,
+                });
+              }
+            }
+          }
+          sections.push({
+            canonicalUri,
+            localId,
+            kind: "section",
+            number: secNum,
+            title: "",
+            partTitle: findPartTitle(p.start),
+            extent: readAttr(p.attrs, "RestrictExtent") ?? extent,
+            startDate: readAttr(p.attrs, "RestrictStartDate") ?? startDate,
+            markdown: `## Paragraph ${secNum}\n\n${mdBody}`.trim(),
+            plainText: normalizeWhitespace(stripTags(p.innerXml)),
+            commentaryRefs: refs.commentaryRefs,
+            terms: refs.terms,
+            directCitations: refs.directCitations,
+            internalLinks: refs.internalLinks,
+          });
+        }
+      }
     }
   }
 

@@ -869,8 +869,14 @@ async function syncSkyToActBeingRead(idPath, yearBaseSpecs) {
       await setContainerStack(yearBaseSpecs, false, {
         resetFlight: true,
         skipVisitEmit: true,
-        portalTransit: "enter",
+        portalTransit: false,
       });
+    }
+    // Cancel any leftover portal transit animation so it cannot drift the star off-center
+    if (state.flyAnimRafId) {
+      cancelAnimationFrame(state.flyAnimRafId);
+      state.flyAnimRafId = null;
+      state.portalTransit = null;
     }
     const star = state.mints.find((m) => m.civicIdPath === idPath);
     if (star) {
@@ -878,6 +884,15 @@ async function syncSkyToActBeingRead(idPath, yearBaseSpecs) {
       centerCameraOnMint(star, false);
       renderMintList();
       renderInspector();
+    } else if (state.viewMode !== "2d") {
+      // Fallback: if this Act is still represented as a portal or paginated out of the active slice,
+      // aim directly at its matching child portal when available.
+      const portal = (state.planPortals || []).find(
+        (p) => p.fullLabel && p.fullLabel.startsWith(`${idPath} `),
+      );
+      if (portal?.localCenter) {
+        centerCameraOnMint({ c: portal.localCenter, localC: portal.localCenter, baseSpecs: state.baseSpecs }, false);
+      }
     }
     state.highlightedCivicActId = idPath;
     drawOverlay();
