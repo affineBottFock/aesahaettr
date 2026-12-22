@@ -12,6 +12,8 @@
 
 *The sky is one view of the map. Press `B` to toggle Black Sky. Changing the view leaves the addresses intact.*
 
+**tldr:** Core spec ([`laws.md`](./mvp-0/spec/laws.md) · [`conventions.md`](./mvp-0/spec/conventions.md) · [`glossary.md`](./mvp-0/spec/glossary.md)) · [Paper](./PAPER.md) · [Chronoscope](./CHRONOSCOPE.md) · [WASM verifier](https://aesahaettr.com/verify.html) · [Implementation](./mvp-0/README.md)
+
 ## Why the Mandelbrot set?
 
 The Mandelbrot set contains smaller copies of itself. Æsahættr uses each copy as a container with its own map and a precise rule for translating local addresses back to the parent map.

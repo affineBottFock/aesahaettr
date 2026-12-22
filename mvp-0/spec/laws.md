@@ -1,6 +1,6 @@
 # Laws (v0.4)
 
-Integer angle laws forced by the quadratic Mandelbrot set, paired with the arithmetic half-dimension (`Φ` v2 = `bitrev-dyadic` on $\mathbb{Z}_2$, direct prime-`p` ticks, `δ ≡ 0`), **Prüfer temporal topology** ($\widehat{\mathbb{Z}}_{\text{odd}}$), and **identity-free spacetime molecules** (`RECORD_VERSION = 4`). Supersedes v0.3's opaque `timeline: bigint` tag. Public companions: `docs/01-core-spacetime.md`, `docs/05-identity-and-commitments.md`, `PAPER.md`, `spec/conventions.md`, `spec/glossary.md`.
+Integer angle laws forced by the quadratic Mandelbrot set, paired with the arithmetic half-dimension (`Φ` v2 = `bitrev-dyadic` on $`\mathbb{Z}_2`$, direct prime-`p` ticks, `δ ≡ 0`), **Prüfer temporal topology** ($`\widehat{\mathbb{Z}}_{\text{odd}}`$), and **identity-free spacetime molecules** (`RECORD_VERSION = 4`). Supersedes v0.3's opaque `timeline: bigint` tag. Public companions: `docs/01-core-spacetime.md`, `docs/05-identity-and-commitments.md`, `PAPER.md`, `spec/conventions.md`, `spec/glossary.md`.
 
 ## What a place is (Space)
 
