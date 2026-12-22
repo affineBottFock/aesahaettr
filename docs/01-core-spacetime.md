@@ -16,8 +16,8 @@ Under the quadratic family $f_c(z) = z^2 + c$, external rays at rational angles 
 $$\theta(w) = .w1(0) = \frac{2N + 1}{2^{L+1}}$$
 
   The trailing `1` terminator prevents collisions between trailing zero bits and byte length. The empty payload `""` ($L = 0$) maps to the unique tip $\frac{1}{2} = .1(0)$ (used in Layer 1 for empty visit markers).
-- **Centers / Containers (`core/combinatorics/`):** A hyperbolic component of exact period $n$ is named by its unique **Lavaurs characteristic root ray pair** $(B_0, B_1)$ of binary blocks of length $n$ (`isValidRootPair(B0, B1)`).
-- **Associative Tuning (`core/tuning/`, `core/address/`):** Entering a child baby Mandelbrot copy $M_A$ anchored at root pair $A = (B_0, B_1)$ acts by symbol substitution $0 \mapsto B_0$, $1 \mapsto B_1$ on any model word:
+- **Centers / Containers (`core/combinatorics/`):** A hyperbolic component of exact period $n$ is named by its unique **Lavaurs characteristic root ray pair** $`(B_0, B_1)`$ of binary blocks of length $n$ (`isValidRootPair(B0, B1)`).
+- **Associative Tuning (`core/tuning/`, `core/address/`):** Entering a child baby Mandelbrot copy $`M_A`$ anchored at root pair $`A = (B_0, B_1)`$ acts by symbol substitution $`0 \mapsto B_0`$, $`1 \mapsto B_1`$ on any model word:
 
 $$\hat{T}_A \lvert w\rangle = \lvert A \cdot w\rangle$$
 

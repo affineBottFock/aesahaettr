@@ -21,12 +21,14 @@
     "./bend/wasm": "./bend/wasm-verifier.ts"
   },
   "scripts": {
-    "pretest": "npm run typecheck && npm run check:boundary",
+    "pretest": "npm run typecheck && npm run check:boundary && npm run check:math",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "check:boundary": "node scripts/check-boundary.mjs",
     "check:bend": "node scripts/check-bend.mjs",
+    "check:math": "node scripts/fix-math-md.mjs --check",
+    "fix:math": "node scripts/fix-math-md.mjs --fix",
     "probe": "node --experimental-strip-types scripts/phi-probe.mjs && node scripts/render-overview-svg.mjs",
     "bench": "node --experimental-strip-types scripts/bench.ts",
     "bench:replay": "node scripts/bench-replay.mjs",

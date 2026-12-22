@@ -14,7 +14,7 @@ To keep the boundary between objective math (`core/`) and subjective observation
 | --- | --- | --- |
 | **Ket** `\|p, a⟩` | Objective, identity-free spacetime molecule | `Mint` (`core/record/`) |
 | **Bra** `⟨Q, r\|` or `⟨H, q\|` | Observer lens / camera instrument | `TimelineBall` polarizer or `#camSphere` anchored at `H` |
-| **Operator** `Ô` | Exact algebraic or geometric transform | Tuning $\hat{T}_A$, polarizer $\hat{\Pi}_{Q,r}$, hyperbolic rebase $\hat{M}_H^{-1}$ |
+| **Operator** `Ô` | Exact algebraic or geometric transform | Tuning $`\hat{T}_A`$, polarizer $`\hat{\Pi}_{Q,r}`$, hyperbolic rebase $`\hat{M}_H^{-1}`$ |
 | **Bracket** `⟨lens \| state⟩` | Subjective readout / projection | `inTimelineBall(p, lens)` or projected viewport pixel |
 
 The entire rendering pipeline is one right-to-left composition:

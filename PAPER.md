@@ -26,7 +26,7 @@ Content-addressed networks such as IPFS solve *exact identity* for opaque byte b
 Æsahættr addresses these tensions through four architectural principles:
 
 1. **Geometry is canonical integer identity.** Every finite payload and every nested container has an exact, deterministic combinatorial address in the quadratic Mandelbrot set $M$, computed solely in arbitrary-precision integer arithmetic (`bigint`). Derived floating-point coordinates never participate in equality.
-2. **Profinite spacetime without `prev` pointers in `core/`.** A prime tick $p \in \mathbb{P}$ binds to space through $\mathbb{Z}_2$ and to observer-selected temporal topologies through $\widehat{\mathbb{Z}}_{\text{odd}}$, giving every spacetime molecule $\lvert p, a\rangle$ local anti-spoofing verification without global state or wire-level user identity.
+2. **Profinite spacetime without `prev` pointers in `core/`.** A prime tick $p \in \mathbb{P}$ binds to space through $`\mathbb{Z}_2`$ and to observer-selected temporal topologies through $`\widehat{\mathbb{Z}}_{\text{odd}}`$, giving every spacetime molecule $\lvert p, a\rangle$ local anti-spoofing verification without global state or wire-level user identity.
 3. **Relativistic celestial navigation.** Lifting $M$ onto $S^2 = \partial\mathbb{H}^3$ and navigating with the double cover $M \in \mathrm{SL}(2,\mathbb{C})\twoheadrightarrow\mathrm{SO}^+(3,1)$ eliminates perspective FOV distortion, interior-shell clipping, and `f64` Möbius cancellation.
 4. **Historical immutability via mutual witnessing.** Layer 0 establishes *mathematical* immutability (a molecule is a timeless arithmetic fact). Layer 1 establishes *historical* immutability: peers publish content-addressed causal snapshots (`prevCIDs`), pin observed peers into their own lightcones, and prove offline history rewrites cryptographically upon reconnect — with zero global ledger.
 
@@ -45,11 +45,11 @@ Under the quadratic polynomial $f_c(z) = z^2 + c$, rational external angles $\th
 $$\theta(w) = .w1(0) = \frac{2N + 1}{2^{L+1}}$$
 
   The mandatory trailing `1` bit disambiguates length from trailing zero bytes. The empty payload (`""`, $L = 0$) maps to the unique root tip $\frac{1}{2} = .1(0)$, which Layer 1 reuses as a canonical empty visit marker.
-- **Centers / Containers (Lavaurs root pairs):** A hyperbolic component of exact period $n \ge 1$ is uniquely identified by its Lavaurs characteristic root-ray pair $(B_0, B_1)$ of binary blocks of length $n$ (`core/combinatorics/`). Every tuning alphabet accepted by `core/` must pass `isValidRootPair(B0, B1)` locally in pure `bigint` arithmetic (verified against Lavaurs Corollary 3.3 counts $\nu(n)$ for all periods $n = 1 \dots 12$).
+- **Centers / Containers (Lavaurs root pairs):** A hyperbolic component of exact period $n \ge 1$ is uniquely identified by its Lavaurs characteristic root-ray pair $`(B_0, B_1)`$ of binary blocks of length $n$ (`core/combinatorics/`). Every tuning alphabet accepted by `core/` must pass `isValidRootPair(B0, B1)` locally in pure `bigint` arithmetic (verified against Lavaurs Corollary 3.3 counts $\nu(n)$ for all periods $n = 1 \dots 12$).
 
 ### 2.2 Associative Tuning and Factorized Addresses
 
-Entering a baby Mandelbrot copy $M_A$ anchored at root pair $A = (B_0, B_1)$ acts on any model word $w$ by symbol substitution (`core/tuning/`):
+Entering a baby Mandelbrot copy $`M_A`$ anchored at root pair $`A = (B_0, B_1)`$ acts on any model word $w$ by symbol substitution (`core/tuning/`):
 
 $$\hat{T}_A(0) = B_0, \qquad \hat{T}_A(1) = B_1, \qquad \hat{T}_A |w\rangle = |A \cdot w\rangle$$
 
@@ -138,7 +138,7 @@ Active-container molecules, child portals, groove rays, and the stereographicall
 
 $$\mathbf{d}_{\text{cam}} = \frac{\bigl(2\mathrm{Re}(\bar v_0 v_1),\; 2\mathrm{Im}(\bar v_0 v_1),\; |v_0|^2 - |v_1|^2\bigr)}{|v_0|^2 + |v_1|^2}$$
 
-Head rotations left-multiply by $\mathrm{SU}(2)$ elements (unit quaternions), forward/backward flight left-multiplies by Hermitian boosts $B_z(\Delta\rho)$, and floating-point drift is corrected by the exact renormalization $M \leftarrow M / \sqrt{\det M}$ (inverse is the ordinary $\mathrm{SL}(2,\mathbb{C})$ inverse). Flying into a constellation produces exact **relativistic aberration of starlight** — conformal magnification $e^{+\rho}$ ahead with zero FOV distortion — verified jitter-free through $\rho \approx 32$ ($\sim 10^{14}\times$ in `f64`) before `FrameStack` hands off to deeper containers. Exact polar decomposition $M = U\cdot B$ with $U \in \mathrm{SU}(2)$ recovers pure head orientation $q_{\text{cam}}$ to render parent/outer-lineage molecules on a concentric outer ancestor shell so spatial context never disappears.
+Head rotations left-multiply by $\mathrm{SU}(2)$ elements (unit quaternions), forward/backward flight left-multiplies by Hermitian boosts $`B_z(\Delta\rho)`$, and floating-point drift is corrected by the exact renormalization $M \leftarrow M / \sqrt{\det M}$ (inverse is the ordinary $\mathrm{SL}(2,\mathbb{C})$ inverse). Flying into a constellation produces exact **relativistic aberration of starlight** — conformal magnification $e^{+\rho}$ ahead with zero FOV distortion — verified jitter-free through $\rho \approx 32$ ($\sim 10^{14}\times$ in `f64`) before `FrameStack` hands off to deeper containers. Exact polar decomposition $M = U\cdot B$ with $U \in \mathrm{SU}(2)$ recovers pure head orientation $`q_{\text{cam}}`$ to render parent/outer-lineage molecules on a concentric outer ancestor shell so spatial context never disappears.
 
 ---
 
@@ -152,8 +152,8 @@ Every persisted artifact is addressed by deterministic **CIDv1 base32** (`storag
 
 Each `WitnessSnapshot` commits to `{ version, trigger, workspace, createdAt, prevCIDs, mintCIDs, spectrum, witnessSig? }`, cut automatically at publication boundaries (`mint-close`, `witness-absorb`, `visit-handoff`, or voluntary `checkpoint`).
 
-- **Cost of observation = causal pinning:** When Peer B pulls or imports Peer A's snapshot $S_A$, Peer B verifies every mint's CID and groove proof, verifies $S_A$'s signature, and appends `CID(S_A)` into Peer B's own `prevCIDs`.
-- **Provable offline equivocation (`detectEquivocation`):** If an author keypair signs two snapshot tips $S_1, S_2$ such that neither descends from the other in the `prevCIDs` DAG, any peer holding both tips constructs a self-contained cryptographic **equivocation proof** (`EquivocationProof`) — enabling local quarantine or reputation penalties in `#userLand` without a blockchain or global clock.
+- **Cost of observation = causal pinning:** When Peer B pulls or imports Peer A's snapshot $`S_A`$, Peer B verifies every mint's CID and groove proof, verifies $`S_A`$'s signature, and appends `CID(S_A)` into Peer B's own `prevCIDs`.
+- **Provable offline equivocation (`detectEquivocation`):** If an author keypair signs two snapshot tips $`S_1, S_2`$ such that neither descends from the other in the `prevCIDs` DAG, any peer holding both tips constructs a self-contained cryptographic **equivocation proof** (`EquivocationProof`) — enabling local quarantine or reputation penalties in `#userLand` without a blockchain or global clock.
 - **Non-destructive workspaces:** Switching workspaces moves the active head pointer while leaving all previously minted CID blocks immutable on disk.
 
 ### 4.2 Post-Quantum `#userLand` Envelopes (`userland/envelope.ts`)
@@ -209,7 +209,7 @@ The reference implementation (`mvp-0/`) is written in strict TypeScript on Node.
 
 ## 6. Threat Model, Limitations & Future Work
 
-- **Prüfer Dilation & Wire Scaling:** Multiplying many distinct odd primes $Q = q_1 q_2 \cdots q_d$ dilates local tick density by $1/\varphi(Q)$ and pushes the Bombieri–Vinogradov threshold $(Q \cdot 2^{L+1})^2$ upward. Shallow independent observers should partition residues within a shared modulus $Q$ (or prime-power tree $q^k$) rather than stacking distinct prime factors arbitrarily.
+- **Prüfer Dilation & Wire Scaling:** Multiplying many distinct odd primes $`Q = q_1 q_2 \cdots q_d`$ dilates local tick density by $1/\varphi(Q)$ and pushes the Bombieri–Vinogradov threshold $(Q \cdot 2^{L+1})^2$ upward. Shallow independent observers should partition residues within a shared modulus $Q$ (or prime-power tree $q^k$) rather than stacking distinct prime factors arbitrarily.
 - **Sybil Bounds on Anonymous Visit Mass:** Because Layer-0 molecules are identity-free, raw counts of anonymous empty visit mints (`|p, (bases, .1(0))⟩`) cannot serve as Sybil-resistant popularity without `#userLand` weighting by witnessed peer diversity, author reputation, or groove tightness.
 - **Equivocation Scope:** Provable equivocation requires a signed `#userLand` witness envelope; completely unsigned molecules remain mathematically verifiable in Layer 0 but cannot prove that two divergent histories came from the same actor.
 - **Future Work:**
