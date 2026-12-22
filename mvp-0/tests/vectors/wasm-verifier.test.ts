@@ -102,10 +102,12 @@ describe.skipIf(!HAS_WASM)("Standalone zero-import aesa-verifier.wasm (Bend 2 ->
     // Same mint checked against a disjoint timeline ball ⟨15, 11| MUST fail inTimeline!
     const wWrongTL = verifier.verifyMintWire(wireNested, { Q: 15n, r: 11n });
     expect(wWrongTL.ok).toBe(true);
-    if (wWrongTL.ok) {
-      expect(wWrongTL.isPrime).toBe(true);
-      expect(wWrongTL.inTimeline).toBe(false);
-      expect(wWrongTL.consistent).toBe(false);
+    if (wWrongTL.ok && wNested.ok) {
+      // Q is unchanged, so even the BV advisory should agree here.
+      expect(wWrongTL).toEqual({ ...wNested, inTimeline: false, consistent: false });
+      const root = verifier.verifyMintWire(wireNested, WASM_ROOT_TIMELINE);
+      const { withinBVRegime: _advisory, ...rest } = wNested;
+      expect(root).toMatchObject(rest);
     }
 
     // 3. Forged Lavaurs root pair directly mutated in wire bytes -> basesValid = false!

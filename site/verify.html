@@ -238,6 +238,23 @@
     .kv .v { color: var(--ink); overflow-wrap: anywhere; }
     .kv .v.ok { color: var(--hi); font-weight: 600; }
     .kv .v.bad { color: var(--rose); font-weight: 600; }
+    .pill.excluded, .kv .v.excluded { color: var(--hi2); border-color: currentColor; }
+    .card h2 { flex-wrap: wrap; }
+    .observer { padding: 0.7rem; background: var(--panel-2); border-left: 2px solid var(--cyan); }
+    .observer a, .laws code { color: var(--cyan); }
+    .observer a { display: inline-block; padding-block: 0.25rem; }
+    .laws { margin-top: 1rem; font-size: 0.76rem; overflow-wrap: anywhere; }
+    .laws p:target { color: var(--hi); }
+    .observer p { margin: 0 0 0.55rem; font-size: 0.76rem; overflow-wrap: anywhere; }
+    .observer button { color: var(--cyan); border-color: currentColor; }
+    .observer .sub-note { line-height: 1.6; }
+    @media (max-width: 420px) {
+      body { padding: 0.7rem; }
+      .card { padding: 0.75rem; }
+      .kv { grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr); }
+      .kv .k { white-space: normal; overflow-wrap: anywhere; }
+      .presets { grid-template-columns: 1fr; }
+    }
     .bench-box {
       margin-top: 1rem;
       padding-top: 0.85rem;
@@ -278,7 +295,7 @@
 
     <p class="lede">
       This page loads <strong><code>aesa-verifier.wasm</code></strong> directly into your browser — compiled from
-      <strong>11 formally checked Bend 2 modules (<code>ALL PROOFS CHECK</code>)</strong> via freestanding
+      <strong>Bend 2 verifier sources (<code>--check-only</code>)</strong> via freestanding
       <code>clang --target=wasm32 -mtail-call</code> with <strong>zero libc, zero WASI, and zero imports</strong>.
       Open DevTools to confirm <code>WebAssembly.Module.imports(mod).length === 0</code>.
     </p>
@@ -344,9 +361,15 @@
 
       <section class="card">
         <h2>
-          <span>2. Formally Checked Verdict</span>
-          <span class="pill" id="verdictPill">WAITING</span>
+          <span>2. WASM verdict</span>
+          <span class="pill" id="verdictPill" role="status">WAITING</span>
         </h2>
+        <div class="observer">
+          <p id="explanation" aria-live="polite">Waiting for the verifier…</p>
+          <button id="observerBtn" disabled>Change observer</button>
+          <div class="sub-note" id="observerNote"></div>
+          <div class="sub-note">Bend laws: <a href="#intrinsicLaw">intrinsic fields</a> · <a href="#rootLaw">root acceptance</a></div>
+        </div>
         <div class="kv" id="verdictKv">
           <span class="k">Status</span><span class="v">Compiling zero-import WASM kernel…</span>
         </div>
@@ -367,6 +390,15 @@
         </div>
       </section>
     </div>
+
+    <section class="card laws" aria-label="Observer laws">
+      <h2>Observer laws · <a href="https://github.com/affineBottFock/aesahaettr/blob/main/mvp-0/bend/observation.bend" style="color:var(--cyan);text-transform:none">observation.bend</a></h2>
+      <p id="intrinsicLaw" tabindex="-1"><strong>Intrinsic fields.</strong> For any mint wire and any two timelines, the decoder error or the seven intrinsic fields agree: p, cell width, cell index, prime test, bases, groove and matched depth.</p>
+      <code>Observe.wire_invariant: intrinsic(verify(wire, A)) = intrinsic(verify(wire, B))</code>
+      <p id="rootLaw" tabindex="-1"><strong>Root acceptance.</strong> A mint accepted on any timeline must also pass at the root ⟨1, 0|. The reverse need not hold: a narrower filter can exclude it.</p>
+      <code>Observe.wire_acceptance_implies_root: accepts(verify(wire, T)) ⇒ accepts(verify(wire, root))</code>
+      <div class="sub-note">These statements describe the Bend verifier. They do not prove primality or the correctness of the compiled binary.</div>
+    </section>
 
     <footer class="foot">
       <span>100% client-side · works offline · zero external imports · <code>core/</code> v0.4 frozen</span>
@@ -392,7 +424,7 @@
         Q: "15",
         r: "7",
         wireHex: "049da63d02000000020000000240800000000320400000006100000001737562746c652d6b6e69666580",
-        note: "Nested P2 → P3(1/7, 2/7) tuned leaf (p = 1,004,317) verified against Prüfer timeline ball ⟨15, 7|.",
+        note: "Nested P2 → P3(1/7, 2/7) tuned leaf (p = 1,004,317). Try Change observer: residue 7 selects these bytes, residue 11 excludes them.",
       },
       {
         id: "cosmic-82bit",
@@ -517,10 +549,30 @@
       };
     }
 
+    const kindInput = document.getElementById("kindSelect");
+    const qInput = document.getElementById("qInput");
+    const rInput = document.getElementById("rInput");
+    const observerBtn = document.getElementById("observerBtn");
+    const explanation = document.getElementById("explanation");
+    const kv = document.getElementById("verdictKv");
+    const pill = document.getElementById("verdictPill");
+
+    function syncObserver() {
+      const invite = kindInput.value === "invite";
+      qInput.disabled = rInput.disabled = observerBtn.hidden = invite;
+      observerBtn.disabled = invite || !wasmEx;
+      const next = qInput.value === "15" && rInput.value === "7" ? "11" : "7";
+      observerBtn.textContent = `Change observer → ⟨15, ${next}|`;
+      document.getElementById("observerNote").textContent = invite
+        ? "Invites carry their own timeline. The Q and r inputs are ignored."
+        : "Same mint bytes, two filters. Switch between residues 7 and 11 mod 15. Only membership, consistency and the BV advisory can depend on the timeline.";
+      return next;
+    }
+
     function runSingleVerify() {
       if (!wasmEx) return;
-      const kv = document.getElementById("verdictKv");
-      const pill = document.getElementById("verdictPill");
+      syncObserver();
+      explanation.textContent = "";
       try {
         const wire = hexToBytes(document.getElementById("wireHexInput").value);
         const kind = document.getElementById("kindSelect").value;
@@ -556,16 +608,23 @@
           return;
         }
 
-        const pass = report.consistent;
-        pill.textContent = pass ? "CONSISTENT ✓" : "REJECTED ✗";
-        pill.className = pass ? "pill ok" : "pill bad";
-        const yn = (b) => (b ? '<span class="v ok">true ✓</span>' : '<span class="v bad">false ✗</span>');
+        const intrinsic = report.isPrime && report.basesValid && report.inGroove;
+        const excluded = intrinsic && !report.inTimeline;
+        const observer = kind === "invite" ? "Embedded timeline" : `⟨${qInput.value.trim() || "1"}, ${rInput.value.trim() || "0"}|`;
+        pill.textContent = report.consistent ? "CONSISTENT" : excluded ? "EXCLUDED" : "REJECTED";
+        pill.className = report.consistent ? "pill ok" : excluded ? "pill excluded" : "pill bad";
+        explanation.textContent = `${observer} · ` + (report.consistent
+          ? "Intrinsic checks passed. This timeline selects the mint."
+          : excluded ? "Intrinsic checks passed. This timeline does not select the mint."
+          : "Intrinsic verification failed. Changing observers cannot make this mint valid.");
+        const yn = (b, neutral = false) => b ? '<span class="v ok">true ✓</span>'
+          : neutral ? '<span class="v excluded">false</span>' : '<span class="v bad">false ✗</span>';
         kv.innerHTML = `
-          <span class="k">consistent</span>${yn(report.consistent)}
+          <span class="k">consistent</span>${yn(report.consistent, excluded)}
           <span class="k">isPrime (BPSW)</span>${yn(report.isPrime)}
           <span class="k">basesValid (Lavaurs)</span>${yn(report.basesValid)}
           <span class="k">inGroove (Φ v2)</span>${yn(report.inGroove)}
-          <span class="k">inTimeline ⟨Q,r|</span>${yn(report.inTimeline)}
+          <span class="k">inTimeline ⟨Q,r|</span>${yn(report.inTimeline, true)}
           <span class="k">Prime p</span><span class="v">${report.p.toString()}</span>
           <span class="k">Cell (L, index, L*)</span><span class="v">L=${report.cellBits} · cell=${report.cellIndex.toString()} · L*=${report.matchedPrefixDepth}</span>
           <span class="k">BV Regime</span><span class="v">${report.withinBVRegime ? "within Q·2^(L+1) ≤ √p" : "outside BV bound"}</span>
@@ -574,7 +633,7 @@
       } catch (err) {
         pill.textContent = "INPUT ERR";
         pill.className = "pill bad";
-        kv.innerHTML = `<span class="k">Error</span><span class="v bad">${String(err.message || err)}</span>`;
+        kv.textContent = String(err.message || err);
       }
     }
 
@@ -664,6 +723,21 @@
         presetWrap.appendChild(b);
       }
 
+      observerBtn.addEventListener("click", () => {
+        const next = syncObserver();
+        qInput.value = "15";
+        rInput.value = next;
+        runSingleVerify();
+      });
+      for (const input of [kindInput, qInput, rInput, document.getElementById("wireHexInput")]) {
+        input.addEventListener("input", () => {
+          syncObserver();
+          pill.className = "pill";
+          pill.textContent = "NOT CHECKED";
+          explanation.textContent = "Inputs changed. Verify again to see the result.";
+          kv.replaceChildren();
+        });
+      }
       document.getElementById("verifyBtn").addEventListener("click", runSingleVerify);
       document.getElementById("flipPrimeBtn").addEventListener("click", () => {
         try {
@@ -726,7 +800,7 @@
         for (const id of ["verifyBtn", "flipPrimeBtn", "badMagicBtn", "benchBtn"]) {
           document.getElementById(id).disabled = false;
         }
-        selectVector(VECTORS[0]);
+        selectVector(VECTORS.find(v => v.id === "nested-lens"));
       } catch (err) {
         const stLoad = document.getElementById("stLoad");
         stLoad.textContent = `Load failed: ${err.message || err}`;

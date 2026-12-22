@@ -26,6 +26,7 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "check:boundary": "node scripts/check-boundary.mjs",
+    "check:bend": "node scripts/check-bend.mjs",
     "probe": "node --experimental-strip-types scripts/phi-probe.mjs && node scripts/render-overview-svg.mjs",
     "bench": "node --experimental-strip-types scripts/bench.ts",
     "bench:replay": "node scripts/bench-replay.mjs",

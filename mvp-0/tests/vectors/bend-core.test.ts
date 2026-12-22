@@ -49,30 +49,13 @@ import {
 } from "../../bend/bridge.ts";
 
 const HAS_BEND = isBendInstalled();
-const BEND_DIR = resolve(process.cwd(), "bend");
 
 describe.skipIf(!HAS_BEND)("Bend 2 verified core/ v0.4 cross-validation", () => {
   it("passes `bend --check-only` (ALL PROOFS CHECK) on every Bend module", () => {
-    const modules = [
-      "bignat.bend",
-      "phi.bend",
-      "prufer.bend",
-      "word.bend",
-      "lucas.bend",
-      "primes.bend",
-      "lavaurs.bend",
-      "codec.bend",
-      "verify_mint.bend",
-      "verify_batch_native.bend",
-      "verify_wasm_entry.bend",
-    ];
-    for (const file of modules) {
-      const out = execFileSync("bend", [resolve(BEND_DIR, file), "--check-only"], {
-        encoding: "utf8",
-      });
-      expect(out).toContain("ALL PROOFS CHECK");
-    }
-  }, 30000);
+    const out = execFileSync(process.execPath, [resolve("scripts/check-bend.mjs")], { encoding: "utf8" });
+    expect(out).toContain("ALL PROOFS CHECK (--check-only)");
+    expect(out).toContain("Observe.wire_invariant");
+  }, 60000);
 
   it("matches core/time/primes.ts full Baillie-PSW (12-base MR + Selfridge Strong Lucas) across small, Carmichael, 64-bit, 81-bit+, and 128-bit cosmic primes", async () => {
     const samples: bigint[] = [
@@ -305,6 +288,10 @@ describe.skipIf(!HAS_BEND)("Bend 2 verified core/ v0.4 cross-validation", () => 
       expect(bNested.consistent).toBe(true);
       expect(bNested.matchedDepth).toBe(tsNested.matchedDepth);
       expect(bNested.withinBVRegime).toBe(tsNested.withinBVRegime);
+      const excluded = await verifyMintWireInBend(wireNested, createTimelineBall(15n, 11n));
+      expect(excluded).toEqual({ ...bNested, inTimeline: false, consistent: false });
+      const { withinBVRegime: _advisory, ...rest } = bNested;
+      expect(await verifyMintWireInBend(wireNested)).toMatchObject(rest);
     }
 
     // 2b. Forged Lavaurs root pair directly mutated in wire bytes -> basesValid = false, consistent = false!
