@@ -154,8 +154,8 @@ export interface GoalProfileV1 {
   /** Whether `reduced_run` is included in this observer's considered action set. */
   readonly allowReduced: boolean;
   /**
-   * Declared exploration scope (0 = local, 1 = shared resource). Metadata,
-   * not a traversal engine or permission to bypass an active obligation.
+   * 11C inspection bound (0 = local, 1 = shared resource). The 11B kernel
+   * takes already inspected inputs; this never waives an active obligation.
    */
   readonly explorationRadius: 0 | 1;
   readonly objectives: readonly ObjectiveSpec[];
@@ -307,7 +307,7 @@ export interface PacManDeliberationV1 {
 // Internal helpers (CID + 3-valued Kleene logic matching `bend/deliberation.bend`)
 // ---------------------------------------------------------------------------
 
-function computeDagJsonCid(obj: unknown): string {
+export function computeDagJsonCid(obj: unknown): string {
   const bytes = new TextEncoder().encode(canonicalJson(obj));
   const digest = sha256Sync(bytes);
   return encodeCidV1String(cidV1BytesFromDigest(digest, CODEC_DAG_JSON));
@@ -384,7 +384,8 @@ export function createWorldEvidence(
 }
 
 export function createGoalProfile(input: GoalProfileInput): GoalProfileV1 {
-  const explorationRadius: 0 | 1 = input.explorationRadius ?? (input.protectReserve ? 1 : 0);
+  // Neither adopting nor declining an obligation grants a wider view.
+  const explorationRadius = input.explorationRadius ?? 0;
   const objectives: readonly ObjectiveSpec[] = input.objectives ?? [
     {
       id: "obj:production",
