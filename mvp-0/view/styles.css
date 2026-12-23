@@ -370,6 +370,52 @@ button.btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .app.theatre-open > :not(.stage), .theatre-open .stage > :not(canvas) { display: none !important; }
 .theatre-open .stage { width: calc(100% - var(--sheet)); height: 100dvh; touch-action: none; }
 #theatreLens { position: fixed; inset: 0; z-index: 30; pointer-events: none; }
+.app.inquiry-open { display: block; }
+.app.inquiry-open > :not(.stage), .inquiry-open .stage > :not(canvas) { display: none !important; }
+.inquiry-open .stage { width: 100%; height: calc(100dvh - min(38dvh + 16px, 230px)); touch-action: none; background: #060709; }
+.app.inquiry-open { background: #060709; }
+.sky-panel {
+  z-index: 25;
+  background: radial-gradient(ellipse at 30% 0, #181c1ff5, #080a0bf5);
+  border: 1px solid #ecece724;
+  border-radius: 14px;
+  color: #ecece7;
+  font: 13px/1.5 system-ui, sans-serif;
+  padding: 16px;
+  width: min(510px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  color-scheme: dark;
+  overflow-wrap: anywhere;
+}
+.sky-panel::backdrop { background: #03040588; }
+.sky-panel :is(textarea, select) {
+  background: #060709;
+  border: 1px solid #dadbd933;
+  color: #ecece7;
+  min-width: 0;
+  width: 100%;
+  font: 12px/1.55 ui-monospace, monospace;
+  border-radius: 7px;
+  padding: 7px;
+}
+.sky-panel :focus-visible { outline: 1px solid #8adacf; }
+.sky-panel :is(p, pre) { color: #dadbd9c9; margin: 8px 0; white-space: pre-wrap; }
+.sky-panel pre { font: 11px/1.5 ui-monospace, monospace; }
+.sky-panel summary { cursor: pointer; }
+.sky-panel .sky-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.sky-panel .sky-row > label { min-width: 0; flex: 1; }
+.sky-panel .sky-row > label:first-child, .sky-panel .btn.primary { color: #8adacf; }
+.sky-panel .sky-row > label:last-child, .sky-panel .warning { color: #ffbb83; }
+.sky-panel .btn { border-color: #ecece724; }
+.sky-panel .btn.primary { border-color: #8adacf55; }
+#skyBatch { position: fixed; left: 50%; transform: translateX(-50%); bottom: 14px; padding: 9px 13px; max-height: 38dvh; }
+#skyBatch details { margin-top: 6px; }
+#skyBatch .warning { max-height: 4.5em; overflow-y: auto; white-space: pre-wrap; }
+#skyBatch .sky-row { flex-wrap: wrap; }
+#skyBatch .sky-row + .sky-row { margin-top: 6px; }
+#skyBatch .sky-row strong { margin-right: auto; }
+#skyBatch [role=status] { font-size: 12px; margin: 4px 0 0; }
 @media(max-width: 800px) {
   .theatre-open .stage { width: 100%; height: 39dvh; }
 }
@@ -413,15 +459,34 @@ canvas {
   z-index: 6;
 }
 .app.minimal-mode .hud-top {
-  background: rgba(6, 9, 15, 0.24);
-  border-color: rgba(56, 189, 248, 0.12);
-  opacity: 0.35;
+  max-width: calc(100% - 24px);
+  background: rgba(6, 7, 9, .38);
+  border-color: #ecece71a;
+  opacity: .68;
   transition: opacity 160ms, background 160ms;
 }
-.app.minimal-mode .hud-top:hover {
+.app.minimal-mode .hud-top:is(:hover, :focus-within) {
   opacity: 1;
-  background: rgba(10, 15, 25, 0.88);
+  background: #090b0dec;
 }
+.app.minimal-mode .hud-top .btn, .sky-panel .btn, #addSources {
+  background: transparent;
+  color: #dadbd9;
+  border: 1px solid transparent;
+  font-size: 12px;
+}
+.app.minimal-mode .hud-top .btn:is(:hover, :focus-visible), .sky-panel .btn:is(:hover, :focus-visible), #addSources {
+  border-color: #8adacf42;
+  color: #8adacf;
+}
+.app.minimal-mode .hud-top #hudMinimalBtn { order: -1; }
+.app.minimal-mode .hud-top #hudTheatreBtn { order: -2; }
+.app.minimal-mode .hud-top #hudInfoBtn { order: -3; }
+.app.minimal-mode .hud-top #hudCivicBtn { order: -1; }
+.app.minimal-mode .hud-top:not(:hover,:focus-within) > :not(#hudInfoBtn,#hudTheatreBtn,#hudMinimalBtn,#hudCivicBtn) {
+  display: none;
+}
+.app.minimal-mode .stage { background: #060709; }
 .app.minimal-mode .hud,
 .app.minimal-mode .minimap-box {
   opacity: 0;
@@ -509,9 +574,18 @@ canvas {
   backdrop-filter: blur(8px);
 }
 .app.minimal-mode .omni-bar {
-  opacity: 0;
-  background: transparent;
-  border: none;
+  opacity: .85;
+  bottom: 24px;
+  background: #060709ba;
+  border: 1px solid #ecece720;
+  width: min(640px, calc(100% - 28px));
+}
+.app.minimal-mode .omni-bar input::placeholder { color: #dadbd9b8; }
+.app.minimal-mode .omni-bar .omni-base { color: #8adacf !important; }
+.app.minimal-mode .omni-bar .omni-profile { color: #dadbd9; }
+.omni-bar .omni-payload { min-width: 0; }
+@media(max-width: 620px) {
+  .app.minimal-mode .omni-bar :is(.omni-base, .omni-profile) { display: none; }
 }
 .app.minimal-mode .omni-bar:hover,
 .app.minimal-mode .omni-bar:focus-within,

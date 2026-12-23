@@ -922,7 +922,9 @@ export function updateHud() {
 
   document.getElementById("hudAscendBtn").disabled = state.baseSpecs.length === 0;
   document.getElementById("hudBlackSkyBtn").classList.toggle("active-toggle", state.blackSky);
-  document.getElementById("hudMinimalBtn").classList.toggle("active-toggle", state.minimalMode);
+  const minimal = document.getElementById("hudMinimalBtn");
+  const nextLabel = state.minimalMode ? 'Inspector' : 'Minimal';
+  if (minimal.textContent !== nextLabel) minimal.textContent = nextLabel;
   document.getElementById("blackSkyChk").checked = state.blackSky;
 
   const locked = document.getElementById("lockCameraChk").checked;

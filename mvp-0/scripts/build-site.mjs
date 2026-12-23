@@ -92,6 +92,7 @@ const viewerAssets = [
   "state.js",
   "render2d.js",
   "render3d.js",
+  "sky-camera.js",
   "wasm-client.js",
   "pointer-utils.js",
   "swarm-ui.js",

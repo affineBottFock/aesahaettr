@@ -197,14 +197,101 @@ function strokePolyline3D(pts3, color, width, dash = []) {
   oCtx.restore();
 }
 
+// One camera, one projection and one hit map for every record lens. Screen
+// collision avoidance applies to labels only; stars never leave their mint.
+function drawConstellation(layer, w, h) {
+  const { graph, landings, lit, points, focusCid, showEdge, color, label, priority } = layer;
+  const ctx = oCtx;
+  const project = c => project3D(skyWorldToCamDir(state.skyLorentz, complexToS2(c.re, c.im)));
+  ctx.save();
+  for (const sample of state.skyStars) {
+    const p = project({ re: sample.cr, im: sample.ci });
+    if (!p || p.sx < 0 || p.sx > w || p.sy < 0 || p.sy > h) continue;
+    ctx.fillStyle = sample.inside ? '#d5dbe414' : '#d5dbe434';
+    ctx.fillRect(p.sx, p.sy, 1.2, 1.2);
+  }
+  for (const m of state.mints) {
+    const p = project(m.localC ?? m.c);
+    if (!p) continue;
+    ctx.fillStyle = '#e0e5ed42';
+    ctx.fillRect(p.sx - 1, p.sy - 1, 2, 2);
+  }
+  const positions = new Map();
+  points.length = 0;
+  for (const s of graph.nodes.values()) {
+    const landing = landings.get(s.cid);
+    if (!landing) continue;
+    const p = project(landing.c);
+    if (!p) continue;
+    positions.set(s.cid, p);
+    points.push({ s, x: p.sx, y: p.sy });
+  }
+  const ink = cid => color?.(graph.nodes.get(cid)) ?? '#ecece7';
+  for (const edge of graph.edges) {
+    const { from, to, kind } = edge;
+    if (showEdge && !showEdge(edge)) continue;
+    const a = positions.get(from), b = positions.get(to);
+    if (!a || !b) continue;
+    const active = lit.has(from) && lit.has(to);
+    ctx.setLineDash(kind === 'membership' ? [2, 5] : []);
+    if (active && kind === 'comparison') {
+      const split = ctx.createLinearGradient(a.sx, a.sy, b.sx, b.sy);
+      split.addColorStop(.49, '#8adacf'); split.addColorStop(.51, '#ffbb83');
+      ctx.strokeStyle = split;
+    } else ctx.strokeStyle = active ? ink(from) : '#e5e8e9';
+    ctx.globalAlpha = active ? .63 : .14;
+    ctx.lineWidth = active && kind !== 'citation' ? 1 : .7;
+    ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  const boxes = [];
+  const visible = points.filter(({ x, y }) => x >= 0 && x <= w && y >= 0 && y <= h);
+  for (const { s, x, y } of visible) {
+    const bright = lit.has(s.cid), paint = bright ? ink(s.cid) : '#dadbd9';
+    const pulse = Math.max(0, ((layer.pulses?.get(s.cid) ?? 0) - performance.now()) / 750);
+    const pinned = focusCid === s.cid || layer.secondaryCid === s.cid;
+    const r = (pinned ? 4.5 : bright ? 3.2 : 1.9) + 3 * pulse;
+    ctx.globalAlpha = !bright && focusCid && !pulse ? .27 : 1;
+    if (layer.boundary?.has(s.cid) || pulse) {
+      ctx.setLineDash([]);
+      ctx.strokeStyle = pulse ? '#8adacf' : '#ecece7a0';
+      ctx.lineWidth = .8;
+      ctx.beginPath(); ctx.arc(x, y, r + 3 + pulse * 5, 0, Math.PI * 2); ctx.stroke();
+    }
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, r * 6);
+    glow.addColorStop(0, paint + (bright ? '50' : '23')); glow.addColorStop(1, paint + '00');
+    ctx.fillStyle = glow; ctx.fillRect(x-r*6, y-r*6, r*12, r*12);
+    ctx.fillStyle = paint; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI*2); ctx.fill();
+    boxes.push([x-5, y-5, x+5, y+5]);
+  }
+  ctx.globalAlpha = 1;
+  ctx.font = '12px ui-monospace, monospace';
+  const rank = s => s.cid === focusCid ? Infinity : s.cid === layer.secondaryCid ? 1e6 : (priority?.(s) ?? 0);
+  for (const { s, x, y } of visible.sort((a,b) => rank(b.s) - rank(a.s))) {
+    if (!lit.has(s.cid)) continue;
+    const text = label ? label(s) : s.label;
+    if (!text) continue;
+    const width = ctx.measureText(text).width;
+    for (const [dx,dy] of [[9,-7],[-width-9,-7],[9,15],[-width-9,15],[9,-24],[-width-9,32]]) {
+      const l = x+dx, t = y+dy-11, r = l+width, b = t+15;
+      if (l < 4 || r > w-4 || t < 40 || b > h-40 || boxes.some(box => l<box[2] && r>box[0] && t<box[3] && b>box[1])) continue;
+      boxes.push([l,t,r,b]);
+      ctx.fillStyle = '#060709ce'; ctx.fillRect(l-2,t,width+4,15);
+      ctx.fillStyle = ink(s.cid); ctx.fillText(text,l,t+11);
+      break;
+    }
+  }
+  ctx.restore();
+}
+
 export function draw3DOverlay() {
   const w = dom.stage.clientWidth;
   const h = dom.stage.clientHeight;
   oCtx.clearRect(0, 0, w, h);
   state.visiblePortals = [];
 
-  if (state.theatre) {
-    state.theatre.draw(oCtx, w, h, c => project3D(skyWorldToCamDir(state.skyLorentz, complexToS2(c.re, c.im))));
+  if (state.constellation && state.viewMode === 'sky') {
+    drawConstellation(state.constellation, w, h);
     return;
   }
 
@@ -216,7 +303,7 @@ export function draw3DOverlay() {
 
   // 1. Graticule on boundary S² (hidden in Black Sky mode)
   if (!blackSky) {
-    const gratColor = isSky ? "rgba(56, 189, 248, 0.14)" : "rgba(56, 189, 248, 0.12)";
+    const gratColor = isSky ? '#ecece70e' : 'rgba(56, 189, 248, 0.12)';
     for (let lat = -60; lat <= 60; lat += 30) {
       const phi = (lat * Math.PI) / 180;
       const ring = [];
@@ -231,7 +318,7 @@ export function draw3DOverlay() {
               : hypBoost(pt, anchor),
         );
       }
-      strokePolyline3D(ring, lat === 0 ? "rgba(56, 189, 248, 0.24)" : gratColor, lat === 0 ? 1.15 : 0.85);
+      strokePolyline3D(ring, lat === 0 ? '#dadbd92d' : gratColor, lat === 0 ? 1 : .85);
     }
     if (!isHopf) {
       for (let lon = 0; lon < 180; lon += 30) {
@@ -248,7 +335,7 @@ export function draw3DOverlay() {
 
     // 2. Mandelbrot silhouette point cloud on S² (sky) or shell r=0.72 (ball)
     //    During boot/frame loading, animate iridescent hue & luminosity ripple waves across M-set dots!
-    const loadingWave = Boolean(state.bootLoading || state.transitionBusy);
+    const loadingWave = !isSky && Boolean(state.bootLoading || state.transitionBusy);
     const waveNow = loadingWave ? performance.now() * 0.0032 : 0;
     for (const st of state.skyStars) {
       const vec = isHopf
@@ -272,10 +359,11 @@ export function draw3DOverlay() {
         oCtx.fillStyle = `hsla(${hue.toFixed(0)}, 88%, ${lum.toFixed(0)}%, ${a.toFixed(3)})`;
         oCtx.fillRect(p.sx - sz * 0.5, p.sy - sz * 0.5, sz, sz);
       } else {
-        oCtx.fillStyle = st.inside
+        oCtx.fillStyle = isSky ? (st.inside ? '#dadbd913' : '#ecece732') : st.inside
           ? `rgba(28, 44, 76, ${baseAlpha})`
           : `rgba(56, 189, 248, ${baseAlpha * 0.58})`;
-        oCtx.fillRect(p.sx - 1.15, p.sy - 1.15, 2.3, 2.3);
+        const size = isSky ? 1.2 : 2.3;
+        oCtx.fillRect(p.sx - size/2, p.sy - size/2, size, size);
       }
     }
   }
@@ -292,7 +380,7 @@ export function draw3DOverlay() {
       oCtx.beginPath();
       if (ghost.kind === "portal") {
         oCtx.arc(gp.sx, gp.sy, 4.2, 0, Math.PI * 2);
-        oCtx.strokeStyle = "rgba(167, 139, 250, 0.16)";
+        oCtx.strokeStyle = '#dadbd91a';
         oCtx.lineWidth = 1;
         oCtx.stroke();
       } else {
@@ -305,7 +393,7 @@ export function draw3DOverlay() {
   }
 
   // 3. Groove wedge rays
-  if (!blackSky && document.getElementById("chkGroove").checked && state.groove && !isHopf) {
+  if (!blackSky && !(isSky && state.minimalMode) && document.getElementById("chkGroove").checked && state.groove && !isHopf) {
     const g = state.groove;
     const gLo = state.baseSpecs.length > 0 ? (g.localLoPath || g.loPath) : g.loPath;
     const gHi = state.baseSpecs.length > 0 ? (g.localHiPath || g.hiPath) : g.hiPath;
@@ -407,9 +495,9 @@ export function draw3DOverlay() {
 
         // Truly translucent glass aperture (deep sky stays visible behind it!)
         const grad = oCtx.createRadialGradient(p.sx, p.sy, 0, p.sx, p.sy, rPx);
-        grad.addColorStop(0, "rgba(8, 17, 36, 0.36)");
-        grad.addColorStop(0.75, "rgba(18, 15, 44, 0.22)");
-        grad.addColorStop(1, "rgba(167, 139, 250, 0.20)");
+        grad.addColorStop(0, '#06070914');
+        grad.addColorStop(.75, '#dadbd909');
+        grad.addColorStop(1, '#ecece71e');
         oCtx.fillStyle = grad;
         oCtx.fillRect(p.sx - rPx, p.sy - rPx, rPx * 2, rPx * 2);
 
@@ -465,17 +553,17 @@ export function draw3DOverlay() {
             // Glow halo around inner child so it pops clearly against dark sky
             oCtx.beginPath();
             oCtx.arc(gx, gy, dotR * 2.1, 0, Math.PI * 2);
-            oCtx.fillStyle = isStar ? "rgba(52, 211, 153, 0.18)" : "rgba(196, 181, 253, 0.22)";
+            oCtx.fillStyle = '#ecece722';
             oCtx.fill();
 
             oCtx.beginPath();
             oCtx.arc(gx, gy, dotR, 0, Math.PI * 2);
-            oCtx.fillStyle = isStar ? "rgba(52, 211, 153, 0.96)" : "rgba(216, 196, 255, 0.96)";
+            oCtx.fillStyle = isStar ? '#ecece7' : '#dadbd9a8';
             oCtx.fill();
 
             if (showInnerLabels && i < 12) {
               oCtx.font = "10px ui-monospace, monospace";
-              oCtx.fillStyle = isStar ? "rgba(167, 243, 208, 0.92)" : "rgba(233, 213, 255, 0.94)";
+              oCtx.fillStyle = '#dadbd9';
               oCtx.fillText(ch.label, gx + dotR + 4, gy + 3);
             }
           }
@@ -486,24 +574,19 @@ export function draw3DOverlay() {
       // Outer aperture rim
       oCtx.beginPath();
       oCtx.arc(p.sx, p.sy, rPx, 0, Math.PI * 2);
-      const isDilating = rPx > 32;
-      oCtx.strokeStyle = pt.populated
-        ? isDilating
-          ? "rgba(56, 189, 248, 0.92)"
-          : "rgba(167, 139, 250, 0.92)"
-        : "rgba(167, 139, 250, 0.42)";
-      oCtx.lineWidth = pt.populated ? (isDilating ? 2.4 : 2.0) : 1.2;
+      oCtx.strokeStyle = pt.populated ? (isFocus ? '#8adacf99' : '#ecece752') : '#dadbd92b';
+      oCtx.lineWidth = 1;
       if (!pt.populated) oCtx.setLineDash([4, 3]);
       oCtx.stroke();
 
       // Count badge fades gently out as the portal opens into a live transparent window
       if (pt.populated && rPx < 38) {
         if (preview.length === 0) {
-          oCtx.fillStyle = "rgba(167, 139, 250, 0.16)";
+          oCtx.fillStyle = '#dadbd91a';
           oCtx.fill();
         }
         oCtx.font = "600 10px ui-monospace, monospace";
-        oCtx.fillStyle = rPx > 24 ? "rgba(230, 221, 255, 0.55)" : "#e6ddff";
+        oCtx.fillStyle = rPx > 24 ? '#dadbd98c' : '#ecece7';
         oCtx.textAlign = "center";
         oCtx.textBaseline = "middle";
         oCtx.fillText(String(pt.mintCount), p.sx, p.sy);
@@ -515,7 +598,7 @@ export function draw3DOverlay() {
         const tag = pt.populated ? `${pt.fullLabel} [${pt.mintCount}]` : pt.fullLabel;
         if (!declutter || labelPlacer.tryPlace(p.sx + rPx + 6, p.sy + 3, tag, font, pt.populated)) {
           oCtx.font = font;
-          oCtx.fillStyle = pt.populated ? "#d8c4ff" : "rgba(167, 139, 250, 0.65)";
+          oCtx.fillStyle = pt.populated ? '#dadbd9' : '#dadbd990';
           oCtx.fillText(tag, p.sx + rPx + 6, p.sy + 3);
         }
       }
@@ -684,14 +767,11 @@ export function draw3DOverlay() {
                   ? 3.5
                   : 2.6;
 
-    // Distinct visual language:
-    //   - Active container mints: crisp emerald/amber solid dot with dark rim
-    //   - Child-portal descendants: violet dot
-    //   - Outer-shell ancestors (r > r_camSphere): soft hollow violet ring (never confused with active!)
+    // In sky mode use shape/opacity for depth; reserve colour for selection and explicit lenses.
     if (isSky && isOutsideAncestor && !isPinned) {
       oCtx.beginPath();
       oCtx.arc(p.sx, p.sy, radius + 0.8, 0, Math.PI * 2);
-      oCtx.strokeStyle = match ? "rgba(167, 139, 250, 0.55)" : "rgba(142, 163, 195, 0.24)";
+      oCtx.strokeStyle = match ? '#dadbd98c' : '#dadbd93d';
       oCtx.lineWidth = 1.1;
       oCtx.stroke();
     } else {
@@ -709,7 +789,8 @@ export function draw3DOverlay() {
 
       oCtx.beginPath();
       oCtx.arc(p.sx, p.sy, radius, 0, Math.PI * 2);
-      oCtx.fillStyle = col;
+      oCtx.fillStyle = isSky && state.lensModulus === 1n
+        ? (isSel || isHov ? '#8adacf' : activeHere || isRep ? '#ecece7' : '#dadbd986') : col;
       oCtx.fill();
       if (!denseMode || isPinned) {
         oCtx.strokeStyle = isPinned ? "#ffffff" : "#070a10";
@@ -756,7 +837,7 @@ export function draw3DOverlay() {
         oCtx.fillStyle = "rgba(6, 10, 18, 0.78)";
         oCtx.fillRect(item.sx - 3, item.sy - 11, tw + 6, 15);
       }
-      oCtx.fillStyle = item.highlight ? "#ffffff" : "#d8e6ff";
+      oCtx.fillStyle = item.highlight ? '#ffffff' : '#dadbd9';
       oCtx.fillText(item.text, item.sx, item.sy);
     } else {
       hiddenLabelCount++;
@@ -774,7 +855,7 @@ export function draw3DOverlay() {
   }
 
   // 8. Chiral poles + crosshair
-  if (!isHopf && !blackSky) {
+  if (!isHopf && !blackSky && !(isSky && state.minimalMode)) {
     const markers = [
       { v: { x: 0, y: 0, z: 1 }, lbl: "+i Chiral North" },
       { v: { x: 0, y: 0, z: -1 }, lbl: "−i Chiral South" },
@@ -796,13 +877,7 @@ export function draw3DOverlay() {
     const isLoading = Boolean(state.bootLoading || state.transitionBusy);
     const cx0 = Math.round(w / 2) + 0.5;
     const cy0 = Math.round(h / 2) + 0.5;
-    oCtx.strokeStyle = isLoading
-      ? "rgba(56, 189, 248, 0.88)"
-      : locked
-        ? "rgba(245, 158, 11, 0.78)"
-        : frac > 0.78
-          ? "rgba(16, 185, 129, 0.55)"
-          : "rgba(56, 189, 248, 0.28)";
+    oCtx.strokeStyle = isLoading ? '#8adacf' : locked ? '#ffbb83' : frac > .78 ? '#8adacf88' : '#dadbd945';
     oCtx.lineWidth = 1;
     oCtx.beginPath();
     oCtx.moveTo(cx0 - 9, cy0); oCtx.lineTo(cx0 + 9, cy0);
@@ -821,7 +896,7 @@ export function draw3DOverlay() {
 
       oCtx.beginPath();
       oCtx.arc(cx0, cy0, 20, -spin * 0.75, -spin * 0.75 + Math.PI * 0.72);
-      oCtx.strokeStyle = "rgba(167, 139, 250, 0.72)";
+      oCtx.strokeStyle = '#ecece7b8';
       oCtx.lineWidth = 1.25;
       oCtx.stroke();
 
@@ -844,7 +919,7 @@ export function draw3DOverlay() {
     } else if (rFlight > 0.04) {
       oCtx.beginPath();
       oCtx.arc(cx0, cy0, 15, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
-      oCtx.strokeStyle = frac > 0.78 ? "rgba(16, 185, 129, 0.58)" : "rgba(56, 189, 248, 0.45)";
+      oCtx.strokeStyle = frac > .78 ? '#8adacfa8' : '#dadbd96c';
       oCtx.lineWidth = 1;
       oCtx.stroke();
     }

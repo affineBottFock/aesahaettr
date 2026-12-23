@@ -185,7 +185,7 @@ window.addEventListener("mousemove", (e) => {
   }
 
   if (!state.dragging) {
-    if (state.theatre) return;
+    if (state.constellation) return;
     // Hover-to-reveal decluttered mint labels + subtle contextual hover search pill
     if (
       inStage &&
@@ -294,7 +294,7 @@ dom.stage.addEventListener("wheel", (e) => {
     const norm = e.deltaMode === 1 ? e.deltaY * 28 : e.deltaY;
     const mag = Math.min(0.42, Math.max(0.05, Math.abs(norm) * 0.0024));
     const stepRho = e.deltaY < 0 ? mag : -mag;
-    if (state.theatre) state.theatre.zoom(stepRho);
+    if (state.constellation) (state.theatre ?? state.inquiry).zoom(stepRho);
     else flyHyperbolic(stepRho, e.ctrlKey);
     return;
   }
@@ -342,8 +342,8 @@ dom.stage.addEventListener("click", (e) => {
   const sx = e.clientX - rect.left;
   const sy = e.clientY - rect.top;
 
-  if (state.theatre) {
-    if (e.pointerType !== 'touch') state.theatre.pick(sx, sy);
+  if (state.theatre || state.inquiry) {
+    if (e.pointerType !== 'touch') (state.theatre ?? state.inquiry).pick(sx, sy, e.shiftKey);
     return;
   }
   const best = hitTestMint(sx, sy, 16);
@@ -364,7 +364,7 @@ dom.stage.addEventListener("click", (e) => {
 
 // Double-click any mint to smoothly fly toward it in #camSphere (or zoom in 2D)
 dom.stage.addEventListener("dblclick", (e) => {
-  if (state.theatre) return;
+  if (state.constellation) return;
   if (
     e.target.closest(".omni-bar") ||
     e.target.closest(".hud-top") ||
@@ -400,10 +400,33 @@ document.getElementById("mintText").addEventListener("keydown", (e) => {
     handleMint();
   }
 });
-document.getElementById("omniPayloadInput").addEventListener("keydown", (e) => {
+const payload = document.getElementById('omniPayloadInput');
+const sourcesButton = document.getElementById('addSources');
+const urlList = text => /^https?:\/\/\S+(?:\s+https?:\/\/\S+)*$/i.test(text.trim());
+async function openSources(text = '', files = []) {
+  if (sourcesButton.disabled || state.theatre || state.inquiry) return;
+  try {
+    const { showSources } = await import('./sky-inquiry.js');
+    if (!state.theatre && !state.inquiry) showSources(text, files);
+  } catch (err) { showToast(`Sources unavailable: ${err.message}`, 5000); }
+}
+sourcesButton.onclick = () => openSources(payload.value);
+window.addEventListener('paste', event => {
+  if (sourcesButton.disabled || state.theatre || state.inquiry || isCivicOverlayOpen() || event.defaultPrevented) return;
+  const text = event.clipboardData?.getData('text/plain') ?? '';
+  if (event.target !== payload && (event.target.isContentEditable || event.target.closest?.('input,textarea,select,dialog'))) return;
+  if (!text || (event.target === payload && (!urlList(text) || payload.value || document.getElementById('omniBaseInput').value))) return;
+  event.preventDefault();
+  openSources(text);
+});
+function submitOmni() {
+  if (urlList(payload.value) && !document.getElementById('omniBaseInput').value.trim()) return openSources(payload.value);
+  return handleOmniSubmit();
+}
+payload.addEventListener("keydown", (e) => {
   if (e.key === "Enter") {
     e.preventDefault();
-    handleOmniSubmit();
+    submitOmni();
   } else if (e.key === "Escape") {
     e.target.blur();
     dom.stage.focus();
@@ -412,7 +435,7 @@ document.getElementById("omniPayloadInput").addEventListener("keydown", (e) => {
 document.getElementById("omniBaseInput").addEventListener("keydown", (e) => {
   if (e.key === "Enter") {
     e.preventDefault();
-    handleOmniSubmit();
+    submitOmni();
   } else if (e.key === "Escape") {
     e.target.blur();
     dom.stage.focus();
@@ -918,8 +941,19 @@ function wireDropTarget(el) {
   });
   el.addEventListener("drop", async (e) => {
     e.preventDefault();
-    el.classList.remove("drag-over");
+    e.stopPropagation();
+    dom.stage.classList.remove('drag-over');
+    el.classList.remove('drag-over');
+    if (state.theatre || state.inquiry) return;
     const pointerOnly = Boolean(e.shiftKey);
+    if (!pointerOnly && el !== mediaDropzone) {
+      const files = Array.from(e.dataTransfer.files);
+      if (files.length && files.every(file => /\.(json|car|md|txt)$/i.test(file.name))) return openSources('', files);
+      if (!files.length) {
+        const text = e.dataTransfer.getData('text/plain') || e.dataTransfer.getData('text/uri-list');
+        if (text) return openSources(text);
+      }
+    }
     const entries = await collectDroppedFiles(e.dataTransfer);
     await handleBatchFileDrop(entries, { pointerOnly });
   });
@@ -1215,11 +1249,8 @@ async function init() {
   const telChk = document.getElementById("chkTelemetry");
   if (hudEl && telChk) hudEl.style.display = telChk.checked ? "block" : "none";
 
-  // Optional static site config (e.g. homepage launches directly into Minimalist Black Sky)
-  const siteCfg = (typeof window !== "undefined" && window.__AESA_CONFIG__) || {};
-  if (siteCfg.startMinimal) {
-    toggleMinimalMode(true);
-  }
+  const siteCfg = window.__AESA_CONFIG__ || {};
+  toggleMinimalMode(siteCfg.startMinimal !== false);
   if (siteCfg.startBlackSky) {
     toggleBlackSky(true);
   }
@@ -1245,6 +1276,7 @@ async function init() {
   await handleStarHashLink();
   resize();
 
+  sourcesButton.disabled = false;
   const theatreBtn = document.getElementById('hudTheatreBtn');
   if (theatreBtn) {
     let previous = '', loading = false;
@@ -1252,6 +1284,8 @@ async function init() {
     async function route() {
       if (!active()) return state.theatre?.close();
       if (state.theatre) return state.theatre.render();
+      state.inquiry?.close();
+      document.getElementById('sourcesDialog')?.close();
       if (loading) return;
       loading = true;
       try {

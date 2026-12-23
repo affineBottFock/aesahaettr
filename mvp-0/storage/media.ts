@@ -33,6 +33,7 @@ import {
   classifyMediaKind,
   dagJsonCidFromSha256,
   decodeMediaLeafPointer,
+  fetchSkyDocument,
 } from "./media-pointer.ts";
 import type { WitnessDagStore } from "./dag.ts";
 
@@ -180,47 +181,7 @@ export function loadMediaContent(
   return { manifest, bytes: out };
 }
 
-/** Extract clean title, meta description, and plain-text excerpt from raw HTML bytes. */
-export function extractHtmlSummary(html: string, fallbackUrl: string): {
-  readonly title: string;
-  readonly description?: string;
-  readonly excerpt: string;
-} {
-  const decodeEntities = (s: string): string =>
-    s
-      .replace(/&amp;/gi, "&")
-      .replace(/&lt;/gi, "<")
-      .replace(/&gt;/gi, ">")
-      .replace(/&quot;/gi, '"')
-      .replace(/&#39;|&apos;/gi, "'")
-      .replace(/&nbsp;/gi, " ");
-
-  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  const title = titleMatch
-    ? decodeEntities(titleMatch[1]!.replace(/\s+/g, " ").trim()).slice(0, 140)
-    : fallbackUrl;
-
-  const descMatch =
-    html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i) ??
-    html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["']/i) ??
-    html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i);
-  const description = descMatch ? decodeEntities(descMatch[1]!.trim()).slice(0, 260) : undefined;
-
-  const stripped = html
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  const excerpt = decodeEntities(stripped).slice(0, 480);
-
-  return {
-    title: title || fallbackUrl,
-    ...(description ? { description } : {}),
-    excerpt,
-  };
-}
+export { extractHtmlSummary } from "./media-pointer.ts";
 
 /**
  * Fetch an external `http(s)://` URL, snapshot its response body into content-addressed
@@ -232,88 +193,5 @@ export async function fetchAndStoreUrlSnapshot(
   rawUrl: string,
   opts: { readonly timeoutMs?: number; readonly maxBytes?: number; readonly fetchFn?: typeof fetch } = {},
 ): Promise<StoredMediaRecord> {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl.trim());
-  } catch {
-    throw new Error(`Invalid URL: ${rawUrl}`);
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error(`Only http:// and https:// URLs are supported (got ${parsed.protocol})`);
-  }
-
-  const maxBytes = Math.min(MAX_MEDIA_BYTES, opts.maxBytes ?? 4 * 1024 * 1024);
-  const timeoutMs = opts.timeoutMs ?? 12_000;
-  const fetchFn = opts.fetchFn ?? fetch;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const resp = await fetchFn(parsed.toString(), {
-      redirect: "follow",
-      signal: controller.signal,
-      headers: {
-        "user-agent": "Aesahaettr-Ingest/1.0 (+https://aesahaettr.com)",
-        accept: "text/html,application/xhtml+xml,text/plain,image/*,audio/*,application/json;q=0.9,*/*;q=0.5",
-      },
-    });
-    if (!resp.ok) {
-      throw new Error(`URL fetch failed with HTTP ${resp.status} ${resp.statusText}`);
-    }
-
-    const mimeType = (resp.headers.get("content-type") ?? "application/octet-stream")
-      .split(";")[0]!
-      .trim();
-
-    // Stream with hard byte bound
-    const buf = new Uint8Array(await resp.arrayBuffer());
-    if (buf.length > maxBytes) {
-      throw new Error(`Fetched URL body exceeds ${maxBytes} byte cap (got ${buf.length})`);
-    }
-
-    const finalUrl = resp.url || parsed.toString();
-    const isHtml = mimeType === "text/html" || mimeType === "application/xhtml+xml";
-    const isText = isHtml || mimeType.startsWith("text/") || mimeType === "application/json";
-
-    let title = finalUrl;
-    let description: string | undefined;
-    let excerpt = "";
-
-    if (isHtml) {
-      const summary = extractHtmlSummary(new TextDecoder("utf-8", { fatal: false }).decode(buf), finalUrl);
-      title = summary.title;
-      description = summary.description;
-      excerpt = summary.excerpt;
-    } else if (isText) {
-      const txt = new TextDecoder("utf-8", { fatal: false }).decode(buf).trim();
-      title = parsed.pathname.split("/").filter(Boolean).pop() || parsed.hostname;
-      excerpt = txt.slice(0, 480);
-    } else {
-      title = parsed.pathname.split("/").filter(Boolean).pop() || parsed.hostname;
-      excerpt = `${mimeType} (${buf.length} bytes)`;
-    }
-
-    const filename =
-      parsed.pathname.split("/").filter(Boolean).pop() ||
-      `${parsed.hostname.replace(/[^a-zA-Z0-9.-]/g, "_")}${isHtml ? ".html" : ""}`;
-
-    const urlMeta: MediaUrlSnapshotMeta = {
-      url: parsed.toString(),
-      finalUrl,
-      title,
-      ...(description ? { description } : {}),
-      excerpt,
-      fetchedAt: new Date().toISOString(),
-      httpStatus: resp.status,
-    };
-
-    return storeMediaPayload(store, {
-      bytes: buf,
-      mimeType,
-      filename,
-      urlMeta,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
+  return storeMediaPayload(store, await fetchSkyDocument(rawUrl, opts));
 }

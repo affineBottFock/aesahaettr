@@ -23,12 +23,14 @@ try {
 }
 
 // Loaded only on demand. Share the viewer's single state, camera and canvases.
-const lens = await rolldown({
-  input: join(root, 'view/theatre-sky.js'), platform: 'browser', moduleTypes: { '.html': 'text', '.css': 'text' },
-  external: ['./state.js', './ui.js', './lorentz.js'],
-});
-try {
-  await lens.write({ format: 'esm', minify: true, file: join(out, 'viewer/theatre-sky.js') });
-} finally {
-  await lens.close();
+for (const entry of ['theatre-sky.js', 'sky-inquiry.js']) {
+  const lens = await rolldown({
+    input: join(root, 'view', entry), platform: 'browser', moduleTypes: { '.html': 'text', '.css': 'text' },
+    external: ['./state.js', './ui.js', './lorentz.js', './backend.js', './sky-camera.js'],
+  });
+  try {
+    await lens.write({ format: 'esm', minify: true, file: join(out, 'viewer', entry) });
+  } finally {
+    await lens.close();
+  }
 }

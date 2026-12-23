@@ -665,6 +665,15 @@ export class BrowserWitnessDagStore {
     return { manifest, bytes: concatUint8(parts) };
   }
 
+  /** Store a content-addressed block supplied by a document lens, without moving a workspace head. */
+  async putVerifiedBlock(cid: string, bytes: Uint8Array): Promise<void> {
+    const { codec } = parseCidV1At(decodeCidV1Bytes(cid), 0);
+    if ((codec !== CODEC_RAW && codec !== CODEC_DAG_JSON) || await computeCidV1Async(bytes, codec) !== cid) {
+      throw new Error('Invalid block CID');
+    }
+    await this.putBlock(cid, bytes);
+  }
+
   private async putBlock(cid: string, bytes: Uint8Array): Promise<void> {
     if (!this.blocks.has(cid)) {
       this.blocks.set(cid, bytes);
@@ -686,6 +695,7 @@ export class BrowserWitnessDagStore {
     readonly bytes: Uint8Array;
     readonly mimeType: string;
     readonly filename: string;
+    readonly urlMeta?: NonNullable<MediaManifest['urlMeta']>;
   }): Promise<{ readonly manifestCid: string; readonly manifest: MediaManifest; readonly leafBytes: Uint8Array }> {
     if (params.bytes.length > MAX_MEDIA_BYTES) {
       throw new Error(`Media exceeds maximum size (${params.bytes.length} > ${MAX_MEDIA_BYTES})`);
@@ -710,7 +720,8 @@ export class BrowserWitnessDagStore {
     const manifest: MediaManifest = {
       version: 1,
       type: "aesa-media-manifest",
-      kind: classifyMediaKind(params.mimeType, false),
+      kind: classifyMediaKind(params.mimeType, Boolean(params.urlMeta)),
+      ...(params.urlMeta ? { urlMeta: params.urlMeta } : {}),
       mimeType: params.mimeType || "application/octet-stream",
       filename: params.filename || "file.bin",
       byteLength: params.bytes.length,

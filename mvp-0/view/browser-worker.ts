@@ -46,6 +46,9 @@ import {
 } from "./scene.ts";
 import type { CachedLandingCoords } from "./landing-cache.ts";
 import { BrowserWitnessDagStore } from "./browser-store.ts";
+import { fetchSkyDocument, MAX_MEDIA_BYTES } from '../storage/media-pointer.ts';
+import { ingestSkyBatch, type SkyBatch } from './sky-ingest.ts';
+import { SkyArchives } from './sky-archive.ts';
 import { CivicAtlasSession, type L0ActSearchHit, type L1SectionSearchHit } from "../civic/atlas-reader.ts";
 import type {
   CivicAtlasCatalog,
@@ -58,6 +61,17 @@ const DEFAULT_MAX_ACTIVE_MINTS = 1024;
 const HARD_MAX_ACTIVE_MINTS = 8192;
 
 const dagStore = new BrowserWitnessDagStore();
+const skyArchives = new SkyArchives();
+
+async function fetchBrowserDocument(url: string) {
+  try {
+    return await fetchSkyDocument(url, { maxBytes: MAX_MEDIA_BYTES });
+  } catch (err) {
+    // The browser deliberately does not distinguish CORS from a network failure.
+    if (err instanceof TypeError) throw new Error('cors_blocked or network error — drop a saved file or use the local viewer');
+    throw err;
+  }
+}
 const inMemoryCoords = new Map<string, CachedLandingCoords>();
 const coordsCache: LandingCoordsCacheLike = {
   getCoords: (k) => inMemoryCoords.get(k),
@@ -674,7 +688,7 @@ async function buildInitPayload() {
   };
 }
 
-async function handleRpc(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
+async function handleRpc(method: string, params: Record<string, unknown>, progress: (data: SkyBatch) => void): Promise<unknown> {
   await ensureInit(
     "genesisUrl" in params
       ? { genesisUrl: typeof params["genesisUrl"] === "string" ? params["genesisUrl"] : null }
@@ -856,9 +870,10 @@ async function handleRpc(method: string, params: Record<string, unknown> = {}): 
       };
     }
 
+    case 'ingest-url':
     case "ingest-file": {
       const dataBase64 = typeof params["dataBase64"] === "string" ? params["dataBase64"] : "";
-      if (!dataBase64) throw new Error("dataBase64 is required");
+      if (method === 'ingest-file' && !dataBase64) throw new Error("dataBase64 is required");
       const filename = typeof params["filename"] === "string" ? params["filename"] : "file.bin";
       const mimeType =
         typeof params["mimeType"] === "string" ? params["mimeType"] : "application/octet-stream";
@@ -868,20 +883,23 @@ async function handleRpc(method: string, params: Record<string, unknown> = {}): 
       const searchCellBits =
         typeof params["searchCellBits"] === "number" ? params["searchCellBits"] : 7;
 
-      const bytes = base64ToBytes(dataBase64);
-      const stored = await dagStore.storeMediaPayload({ bytes, mimeType, filename });
+      const payload = method === 'ingest-url' ? await fetchBrowserDocument(String(params.url ?? ''))
+        : { bytes: base64ToBytes(dataBase64), mimeType, filename };
+      const stored = await dagStore.storeMediaPayload(payload);
       const mediaInfo = toLandedMediaInfo(stored.manifestCid, stored.manifest);
       const landed = mintAndLandPlace({
         baseSpecs,
         timeline,
         mode: "bytes",
         rawBytes: stored.leafBytes,
-        labelOverride: `📎 ${filename}${baseSpecs.length > 0 ? ` @ ${formatContainerLabel(baseSpecs)}` : ""}`,
+        labelOverride: stored.manifest.urlMeta
+          ? (stored.manifest.urlMeta.title || stored.manifest.urlMeta.url).slice(0, 64)
+          : `📎 ${filename}${baseSpecs.length > 0 ? ` @ ${formatContainerLabel(baseSpecs)}` : ""}`,
         media: mediaInfo,
         pStart,
         searchCellBits,
       });
-      const persisted = await persistPackets([landed], "mint-close", `Ingested ${filename}`);
+      const persisted = await persistPackets([landed], "mint-close", `Ingested ${stored.manifest.urlMeta?.url ?? filename}`);
       return {
         ...persisted.packets[0]!,
         snapshotCid: persisted.snapshotCid,
@@ -889,10 +907,25 @@ async function handleRpc(method: string, params: Record<string, unknown> = {}): 
       };
     }
 
-    case "ingest-url":
-      throw new Error(
-        "Direct cross-origin URL snapshotting requires a local Node viewer (`npm run view`) due to browser CORS; drop a file or mint text directly!",
-      );
+    case 'sky-car':
+      return skyArchives.export(String(params.rootCid), cid => dagStore.getBlock(cid));
+
+    case 'ingest-urls': {
+      const result = await ingestSkyBatch({
+        urls: params.urls as string[], files: (params.files ?? []) as { name: string; bytes: Uint8Array }[],
+        workspace: typeof params.workspace === 'string' ? params.workspace : dagStore.getActiveWorkspace(),
+        extractLinks: params.extractLinks !== false,
+      }, {
+        putBlock: (cid, bytes) => dagStore.putVerifiedBlock(cid, bytes),
+        async fetchUrl(url) {
+          const doc = await fetchBrowserDocument(url);
+          const { manifestCid, manifest } = await dagStore.storeMediaPayload(doc);
+          return { manifestCid, manifest, bytes: doc.bytes };
+        },
+      }, progress);
+      skyArchives.remember(result);
+      return result;
+    }
 
     case "mint-rays": {
       const cid = String(params["cid"] ?? "");
@@ -1504,7 +1537,9 @@ workerSelf.addEventListener("message", async (ev) => {
   const msg = ev.data as { id: number; method: string; params?: Record<string, unknown> };
   if (!msg || typeof msg.id !== "number") return;
   try {
-    const result = await handleRpc(msg.method, msg.params ?? {});
+    const result = await handleRpc(msg.method, msg.params ?? {}, data => {
+      workerSelf.postMessage({ id: msg.id, type: 'sky-progress', data });
+    });
     workerSelf.postMessage({ id: msg.id, ok: true, data: result });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

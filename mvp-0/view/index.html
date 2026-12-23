@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-<div class="app" id="appRoot">
+<div class="app minimal-mode" id="appRoot">
   <header>
     <div class="brand">
       <button class="btn small" id="toggleDrawerBtn" title="Toggle Dev Inspector Drawer">☰ Dev</button>
@@ -574,8 +574,9 @@
         type="text"
         id="omniPayloadInput"
         class="omni-payload"
-        placeholder="type something. press enter. (Esc to dismiss)…"
+        placeholder="Mint text or paste URLs…"
       />
+      <button id="addSources" class="btn small" title="Paste URLs or drop JSON, CAR, Markdown or text files" disabled>Sources</button>
     </div>
 
     <div class="status-toast" id="toast"></div>

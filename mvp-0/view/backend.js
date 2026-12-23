@@ -36,6 +36,10 @@ function getWorker() {
       if (typeof msg.id !== "number") return;
       const entry = pending.get(msg.id);
       if (!entry) return;
+      if (msg.type === 'sky-progress') {
+        entry.progress?.(msg.data);
+        return;
+      }
       pending.delete(msg.id);
       if (msg.ok) {
         entry.resolve(msg.data);
@@ -52,10 +56,10 @@ function getWorker() {
   return workerInstance;
 }
 
-function workerCall(method, params = {}) {
+function workerCall(method, params = {}, progress) {
   return new Promise((resolve, reject) => {
     const id = ++rpcSeq;
-    pending.set(id, { resolve, reject });
+    pending.set(id, { resolve, reject, progress });
     getWorker().postMessage({ id, method, params });
   });
 }
@@ -164,6 +168,41 @@ export const backend = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
+  },
+
+  async ingestSources({ urls, files }, progress) {
+    if (isBrowserWorkerMode) return workerCall('ingest-urls', { urls, files }, progress);
+    const encoded = files.map(({ name, bytes }) => {
+      let text = '';
+      for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+      return { name, dataBase64: btoa(text) };
+    });
+    const res = await fetch('/api/ingest/urls', {
+      method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
+      body: JSON.stringify({ urls, files: encoded }),
+    });
+    if (!res.ok) throw new Error((await res.json()).error || `HTTP ${res.status}`);
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let partial = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error('Stream ended before the batch was sealed');
+      const rows = (partial + value).split('\n');
+      partial = rows.pop();
+      for (const row of rows) {
+        const data = JSON.parse(row);
+        if (data.error) throw new Error(data.error);
+        if (data.rootCid) return data;
+        progress(data);
+      }
+    }
+  },
+
+  async skyCar(rootCid) {
+    if (isBrowserWorkerMode) return workerCall('sky-car', { rootCid });
+    const res = await fetch(`/api/ingest/urls/car?root=${encodeURIComponent(rootCid)}`);
+    if (!res.ok) throw new Error((await res.json()).error || `HTTP ${res.status}`);
+    return res.arrayBuffer();
   },
 
   async ingestUrl(body) {

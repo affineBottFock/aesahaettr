@@ -69,6 +69,10 @@ import {
   storeMediaPayload,
 } from "../storage/index.ts";
 import { AesaNodeApi } from "../api/service.ts";
+import { SkyArchives } from './sky-archive.ts';
+import { ingestSkyBatch, MAX_SKY_CAR_BYTES, type SkyBatch } from './sky-ingest.ts';
+
+const skyArchives = new SkyArchives();
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const INDEX_PATH = join(__dirname, "index.html");
@@ -87,6 +91,8 @@ const STATIC_ASSETS: Readonly<Record<string, { file: string; mime: string }>> = 
   "/ui.js": { file: "ui.js", mime: "application/javascript; charset=utf-8" },
   "/app.js": { file: "app.js", mime: "application/javascript; charset=utf-8" },
   "/theatre-sky.js": { file: "../../site/viewer/theatre-sky.js", mime: "application/javascript; charset=utf-8" },
+  "/sky-inquiry.js": { file: "../../site/viewer/sky-inquiry.js", mime: "application/javascript; charset=utf-8" },
+  "/sky-camera.js": { file: "sky-camera.js", mime: "application/javascript; charset=utf-8" },
 };
 
 const WASM_BUILD_PATH = resolve(__dirname, "..", "bend", ".build", "aesa-verifier.wasm");
@@ -745,6 +751,50 @@ const server = createServer(async (req, res) => {
         snapshotCid: persisted.snapshotCid,
         dag: dagStore.getSummary(),
       });
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/ingest/urls/car') {
+      const bytes = skyArchives.export(url.searchParams.get('root') ?? '', cid => dagStore.getRawBlock(cid));
+      res.writeHead(200, { 'content-type': 'application/vnd.ipld.car', 'cache-control': 'no-store' });
+      res.end(bytes);
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/ingest/urls') {
+      if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) {
+        sendJson(res, 403, { error: 'Use the local viewer to open sources' });
+        return;
+      }
+      const body = await readJsonBody(req, Math.ceil(MAX_SKY_CAR_BYTES * 4 / 3) + 65536);
+      if (!Array.isArray(body.urls) || body.urls.some(u => typeof u !== 'string') ||
+          (body.files !== undefined && !Array.isArray(body.files)) ||
+          (body.extractLinks !== undefined && typeof body.extractLinks !== 'boolean') ||
+          (body.workspace !== undefined && typeof body.workspace !== 'string')) throw new Error('Invalid URL batch');
+      const files = (body.files ?? []).map(file => {
+        if (typeof file?.name !== 'string' || typeof file.dataBase64 !== 'string') throw new Error('Invalid document');
+        const bytes = Buffer.from(file.dataBase64, 'base64');
+        if (bytes.toString('base64') !== file.dataBase64) throw new Error('Invalid document encoding');
+        return { name: file.name, bytes: new Uint8Array(bytes) };
+      });
+      const stream = req.headers.accept === 'application/x-ndjson';
+      const write = (data: SkyBatch) => {
+        if (!res.headersSent) res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' });
+        res.write(JSON.stringify(data) + '\n');
+      };
+      const result = await ingestSkyBatch({ urls: body.urls, files,
+        workspace: body.workspace ?? dagStore.getActiveWorkspace(), extractLinks: body.extractLinks !== false }, {
+        putBlock: (cid, bytes) => dagStore.putRawBlock(cid, bytes),
+        async fetchUrl(target) {
+          const { manifestCid } = await fetchAndStoreUrlSnapshot(dagStore, target, { maxBytes: MAX_MEDIA_BYTES });
+          const verified = loadMediaContent(dagStore, manifestCid);
+          if (!verified) throw new Error('Missing URL snapshot');
+          return { manifestCid, ...verified };
+        },
+      }, stream ? write : undefined);
+      skyArchives.remember(result);
+      if (stream) { write(result); res.end(); }
+      else sendJson(res, 200, result);
       return;
     }
 
@@ -1416,7 +1466,8 @@ const server = createServer(async (req, res) => {
     sendJson(res, 404, { error: "not found" });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    sendJson(res, 400, { error: message });
+    if (res.headersSent) res.end(JSON.stringify({ error: message }) + '\n');
+    else sendJson(res, 400, { error: message });
   }
 });
 

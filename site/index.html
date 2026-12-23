@@ -755,8 +755,9 @@
         type="text"
         id="omniPayloadInput"
         class="omni-payload"
-        placeholder="type something. press enter. (Esc to dismiss)…"
+        placeholder="Mint text or paste URLs…"
       />
+      <button id="addSources" class="btn small" title="Paste URLs or drop JSON, CAR, Markdown or text files" disabled>Sources</button>
     </div>
 
     <div class="status-toast" id="toast"></div>
@@ -822,14 +823,14 @@
 <script>
   window.__AESA_CONFIG__ = {
     mode: "worker",
-    workerUrl: "./aesa-worker.js?v=20261219",
+    workerUrl: "./aesa-worker.js?v=20261223-12c",
     swarmUrl: "./aesa-swarm.js?v=20261219",
     wasmUrl: "./aesa-verifier.wasm",
     genesisUrl: "./aesa-core.car",
     defaultAtlasUrl: "https://cors.archive.org/cors/aesa-uk-law-atlas-v1/atlas-catalog.json",
     startMinimal: true,
-    startBlackSky: true,
-    autoFocusOmni: true,
+    startBlackSky: false,
+    autoFocusOmni: false,
   };
 </script>
 <script type="module">

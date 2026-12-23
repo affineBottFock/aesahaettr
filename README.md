@@ -10,7 +10,9 @@
 
 [![Characters arranged across the sky in Æsahættr’s Black Sky view](./static/sky_dome_ascii_crop.jpg)](https://aesahaettr.com)
 
-*The sky is one view of the map. Press `B` to toggle Black Sky. Changing the view leaves the addresses intact.*
+**The DB is its own interface.** In the sky, open **Theatre** and choose **Act III**. Switch from **Canonical** to **By observer**. The references to Bree’s and Dale’s decisions move into different neighbourhoods. The water survey they both read is still one record. Select a star to trace its inputs.
+
+*Press `B` outside the Theatre to toggle Black Sky. Changing the view leaves the addresses intact.*
 
 **tldr:** Core spec ([`laws.md`](./mvp-0/spec/laws.md) · [`conventions.md`](./mvp-0/spec/conventions.md) · [`glossary.md`](./mvp-0/spec/glossary.md)) · [Paper](./PAPER.md) · [Chronoscope](./CHRONOSCOPE.md) · [WASM verifier](https://aesahaettr.com/verify.html) · [Implementation](./mvp-0/README.md)
 
