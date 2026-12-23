@@ -203,6 +203,11 @@ export function draw3DOverlay() {
   oCtx.clearRect(0, 0, w, h);
   state.visiblePortals = [];
 
+  if (state.theatre) {
+    state.theatre.draw(oCtx, w, h, c => project3D(skyWorldToCamDir(state.skyLorentz, complexToS2(c.re, c.im))));
+    return;
+  }
+
   const isSky = state.viewMode === "sky";
   const isHopf = state.viewMode === "hopf";
   const anchor = isHopf ? { x: 0, y: 0, z: 0 } : state.camPos;

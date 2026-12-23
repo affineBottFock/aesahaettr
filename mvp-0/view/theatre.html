@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>The mill at Bywater · Deliberation Theatre</title>
+<meta name="description" content="Two observers recommend the same thing. Do they agree? A four-act, offline experiment about knowledge and care.">
+<style>
+:root{--paper:#f4f2eb;--dim:#b8b9b7;--line:#ffffff26;--water:#8adacf;--fire:#ffbb83;--ink:#101113;--serif:Georgia,'Times New Roman',serif}
+*{box-sizing:border-box}body{margin:0;color:var(--paper);background:radial-gradient(ellipse at 50% 18%,#1a1c1f,transparent 67%),var(--ink);font:16px/1.5 system-ui,sans-serif;min-height:100vh}
+main{max-width:1160px;margin:auto;padding:0 clamp(16px,4vw,54px) 30px}button,summary,label{cursor:pointer;touch-action:manipulation}button{font:inherit;color:inherit;background:none;border:none;padding:0;min-height:44px}button:hover,summary:hover{color:var(--water)}:focus-visible{outline:2px solid var(--water);outline-offset:4px}button:disabled{visibility:hidden}button,svg *{transition:color .35s,background-color .35s,opacity .55s,stroke .55s,fill .55s}p,h1,h2{margin:0}small,.tag,nav button,footer,dt{font:11px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.13em;color:var(--dim)}
+header,nav,.brand,.controls,footer,.tools{display:flex;align-items:center;justify-content:space-between;gap:12px}header{border-bottom:1px solid var(--line);min-height:70px}.brand{font:19px var(--serif);letter-spacing:-.03em}.brand b{font:32px var(--serif)}nav{gap:clamp(10px,2vw,30px)}nav button{position:relative;letter-spacing:.08em}nav button[aria-current]{color:var(--paper)}nav button[aria-current]::after{content:'';position:absolute;left:0;right:0;bottom:-13px;height:1px;background:var(--water)}nav span{margin-left:6px}#reset{font-size:14px;color:var(--dim)}#reset:hover{color:var(--water)}
+#story{text-align:center;margin:clamp(22px,4vh,48px) auto 12px}#act{color:var(--water)}h1{font:normal clamp(34px,4.5vw,64px)/1.1 var(--serif);letter-spacing:-.044em;margin:8px 0 10px;text-wrap:balance}#lead{color:#cececa;font-size:clamp(15px,1.6vw,18px);max-width:66ch;margin:auto;text-wrap:balance;min-height:3em}
+figure{margin:0;position:relative}svg{display:block;width:100%;height:auto;overflow:visible}.pin{position:absolute;top:9%;transform:translateX(-50%);color:#e0e0dc;letter-spacing:.18em}.left{left:23%}.right{left:77%}#flow{opacity:0;stroke:var(--water);stroke-dasharray:4 6}#basin{opacity:0}.shared #flow,.shared #basin{opacity:1}.separate #split{opacity:1}#split{opacity:0}.well{fill:white}.shared .well,.separate .well{fill:var(--water)}#wheel{transform-origin:291px 185px}
+#pair{display:grid;grid-template-columns:1fr 1fr;position:relative;margin:-8px 0 0}article{text-align:center;padding:4px 12px 12px;min-width:0}article+article{border-left:1px solid var(--line)}h2{font:normal clamp(25px,3vw,40px)/1.25 var(--serif);letter-spacing:-.035em;margin:3px 0 8px}article p{color:var(--dim);font-size:15px;text-wrap:balance}article .reason{color:var(--paper)}.different{color:var(--fire)}.lit{color:var(--water)}.controls{display:grid;grid-template-columns:1fr auto 1fr;margin:16px auto 26px;max-width:730px}.controls #back{justify-self:start;color:var(--dim);font-size:14px}.primary{font-weight:600;font-size:16px;min-height:50px;border-radius:30px;padding:11px 26px;background:var(--paper);color:var(--ink)}.primary:hover{background:var(--water);color:var(--ink)}.primary::after{content:' →';margin-left:12px}#audit{border-top:1px solid var(--line);padding:8px 0}summary{padding:12px 0;color:var(--dim);font-size:15px}summary::marker{color:var(--water)}#audit p,#audit li,#lab p{font-size:15px;color:var(--dim)}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#ffffff08;padding:14px;max-height:45vh;overflow:auto;font:13px/1.5 ui-monospace,monospace}#audit code{overflow-wrap:anywhere;color:var(--water)}.tools{justify-content:start;flex-wrap:wrap}.tools button,#restore{font-size:14px;color:var(--water);text-decoration:underline;text-underline-offset:4px}footer{font-size:10px;padding-top:15px;border-top:1px solid var(--line)}
+#lab{margin:auto;max-width:800px;border-top:1px solid var(--line);padding:18px 0 4px;text-align:center}#lab h2{font-size:28px}#options{display:grid;grid-template-columns:1fr 1fr;column-gap:30px;margin:14px 0}label{display:flex;text-align:left;align-items:center;gap:14px;font-size:15px;min-height:48px;border-bottom:1px solid var(--line);padding:7px 0}input{accent-color:var(--water);width:18px;height:18px;flex-shrink:0;margin:0}table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:7px 4px;font-weight:400}th:first-child{text-align:left}thead{color:var(--dim)}#shared{margin:12px 0}#result{font:20px var(--serif);color:var(--water)}[hidden]{display:none!important}
+#threads{max-width:740px;margin:0 auto 14px;text-align:center}#rail{position:relative;display:grid;grid-template-columns:repeat(5,1fr)}#rail svg{position:absolute;top:0;height:42px;pointer-events:none;fill:none;stroke-width:1;stroke:#b3b6b5}#rail path{vector-effect:non-scaling-stroke}#rail #lineB{stroke-dasharray:3 4}#rail button{position:relative;font:12px ui-monospace,monospace;color:var(--dim);padding:42px 0 4px}#rail button::before,#rail button::after{content:'';position:absolute;width:6px;height:6px;border-radius:50%;background:var(--paper);top:18px;left:calc(50% - 3px);transition:transform .4s}#rail button.split::before{transform:translateY(-11px);background:var(--water)}#rail button.split::after{transform:translateY(11px);background:var(--fire)}#rail button[aria-pressed=true],#rail button:hover{color:white;background:radial-gradient(ellipse closest-side,#ffffff12,transparent)}#rail button[aria-pressed=true]::before,#rail button[aria-pressed=true]::after{box-shadow:0 0 12px currentColor}#rail button[aria-pressed=true]{text-decoration:underline;text-underline-offset:5px}#caption{font-size:14px;color:#d1d1ce;margin:8px 0 0;text-wrap:balance}
+#audit #receipt{overflow-wrap:anywhere;font:12px/1.6 ui-monospace,monospace;color:var(--water);margin:12px 0}
+#enterSky{display:inline-block;color:var(--water);text-decoration:none;padding:8px;font-size:14px}#enterSky:hover{text-decoration:underline}
+article>*{transition:opacity .3s,color .3s}main[data-axis] article>*{opacity:.72}main[data-axis=Archive] .tag,main[data-axis=Survey] .tag,main[data-axis=Harm] .reason,main[data-axis=Duty] .duty,main[data-axis=Choice] h2{opacity:1;text-shadow:0 0 15px #ffffff44}
+main[data-axis=Duty] .right,main[data-axis=Choice] .left,main[data-axis=Harm] .pin,main[data-axis=Survey] .pin{color:var(--water)}main[data-axis=Duty] #flow{opacity:.4}main[data-axis=Choice] #wheel{stroke:var(--water)}main[data-axis=Survey] .well,main[data-axis=Harm] .well{filter:drop-shadow(0 0 6px var(--water))}
+@media(prefers-reduced-motion:no-preference){#wheel{animation:turn 44s linear infinite}#flow{animation:drift 7s linear infinite}@keyframes turn{to{transform:rotate(360deg)}}@keyframes drift{to{stroke-dashoffset:-80}}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}}
+@media(max-width:620px){#rail button{font-size:11px}#caption{font-size:13px}#threads{margin-bottom:8px}}
+@media(min-width:841px) and (max-height:850px){#story{margin:16px auto 0}h1{font-size:46px}#lead{font-size:16px}figure{max-width:840px;margin:auto}header{min-height:60px}nav button[aria-current]::after{bottom:-8px}.controls{margin:8px auto 14px}}
+@media(max-width:840px){nav span{display:none}nav button{min-width:28px}header{min-height:60px}nav button[aria-current]::after{bottom:-8px}#options{column-gap:18px}}
+@media(max-width:620px){.brand{font-size:16px;gap:6px}.brand b{font-size:24px}header{flex-wrap:wrap;gap:0;padding-top:4px}nav{order:3;width:100%;gap:0}nav button{flex:1;letter-spacing:0;font-size:10px}nav span{display:inline;margin-left:3px}nav button[aria-current]::after{bottom:-1px}#story{margin-top:20px}#lead{line-height:1.4}figure{margin:0 -16px;overflow:hidden}figure svg{width:132%;margin:0 -16%}.pin{font-size:9px;letter-spacing:.11em}.left{left:14.4%}.right{left:85.6%}#pair{margin-top:4px}article{padding:0 5px 6px}article p{font-size:13px}article .tag{font-size:10px;letter-spacing:.07em}.controls{margin:14px auto 18px;grid-template-columns:auto 1fr;gap:8px}.primary{font-size:15px;padding:10px 14px;justify-self:center;grid-column:1/-1;grid-row:1}.controls #back{grid-row:2;justify-self:center;grid-column:1/-1;min-height:32px}#back:disabled{display:none}#options{grid-template-columns:1fr}table,td,th{font-size:13px}.tools{gap:12px}footer{font-size:9px;letter-spacing:.06em}}
+@media(max-width:390px){nav button{font-size:9px}nav span{margin-left:1px}#lead{font-size:14px}h2{font-size:23px}}
+</style>
+</head>
+<body><main>
+<header><div class="brand"><b>Æ</b> Deliberation Theatre</div>
+<nav aria-label="Jump to an act"><button data-cue="curtain" aria-label="Act I: Agreement">I<span> Agreement</span></button><button data-cue="knowledge" aria-label="Act II: Knowledge">II<span> Knowledge</span></button><button data-cue="care" aria-label="Act III: Care">III<span> Care</span></button><button data-cue="reconcile" aria-label="Act IV: Reconciliation">IV<span> Reconcile</span></button></nav>
+<button id="reset">↺ Restart</button></header>
+<noscript>This experiment runs locally. Enable JavaScript to play it.</noscript>
+<section id="story" aria-live="polite" aria-atomic="true"><small id="act"></small><h1 id="title"></h1><p id="lead"></p></section>
+<figure aria-label="A cutaway of the valley between the mill and Bywater">
+<svg viewBox="0 0 1000 271" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<defs>
+ <radialGradient id="moonlight"><stop stop-color="#e7e8e2" stop-opacity=".16"/><stop offset="1" stop-color="#d8d8d8" stop-opacity="0"/></radialGradient>
+ <linearGradient id="fade" x2="0" y2="1"><stop offset="0" stop-color="#c6c7c3" stop-opacity=".18"/><stop offset="1" stop-color="#c6c7c3" stop-opacity="0"/></linearGradient>
+ <radialGradient id="water"><stop stop-color="#8adacf" stop-opacity=".2"/><stop offset="1" stop-color="#8adacf" stop-opacity="0"/></radialGradient>
+ <g id="pine" stroke-linejoin="round"><path fill="#17191b" stroke="currentColor" stroke-width=".9" d="M0 0v-6l-10 2 6-10-4 2 6-10-4 2 6-17 6 17-4-2 6 10-4-2 6 10-10-2"/></g>
+ <g id="house" stroke="#bebfbb" stroke-width="1.1" fill="#181a1d"><path d="M0 0v-19l12-14h24l13 14V0ZM0-19h49M24 0v-19L12-33M39-29v-9h4v13"/><path stroke="#f2efe6" stroke-width="3" d="M7-8v-5m25 5v-5m9 5v-5"/><path d="M14 0v-11h5V0"/></g>
+</defs>
+<ellipse cx="500" cy="102" rx="350" ry="104" fill="url(#moonlight)"/>
+<g id="sky" fill="#e9eae7"></g><circle cx="500" cy="65" r="22" fill="#deded8"/>
+<g id="ridge"></g>
+<g stroke="#fff" opacity=".45" stroke-width=".8"><path d="M230 54v42M770 54v42"/><path stroke-dasharray="2 7" d="M500 5v25M462 65h-32M538 65h32"/></g>
+<g stroke="#c8c8c5" stroke-width="1.25" fill="#191b1e" stroke-linejoin="round">
+ <path d="M167 193v-47l36-24 37 24v-14l31 17v44ZM167 146h73v47m0-44h31M179 138l-1-38h12l-1 31m-14-31v-5h18v5z"/>
+ <path d="M164 147l39-27 38 25m-65 48v-40h54v40m-36 0v-22h18v22m-9 0v-22M247 165h18m-18 7h18m-18 7h18m-18 7h18"/>
+ <path stroke="#eeeae0" stroke-width="4" d="M184 165v-7m10 7v-7m10 7v-7m10 7v-7m10 7v-7m27 3v-6m10 6v-6"/><circle cx="203" cy="136" r="4"/>
+ <g id="wheel"><circle cx="291" cy="185" r="23"/><circle cx="291" cy="185" r="19"/><path d="M268 185h46m-23-23v46m-16-39 32 32m0-32-32 32m-5-25 42 18m-30-30 18 42m-30-12 42-18m-30 30 18-42"/><circle cx="291" cy="185" r="4"/></g>
+ <use href="#house" transform="translate(665 196) scale(.82)"/><use href="#house" transform="translate(708 193) scale(.96)"/>
+ <path d="M761 192v-52h20v52m-23-52 13-37 13 37zm13-37V92m-5 6h10m5 52 14-10 23 18v34h-37z"/><circle cx="771" cy="151" r="3"/>
+ <use href="#house" transform="translate(793 193) scale(1.04)"/><use href="#house" transform="translate(848 191) scale(.72)"/>
+</g>
+<g id="ground"></g>
+<g id="basin"><ellipse cx="500" cy="235" rx="390" ry="38" fill="url(#water)"/></g>
+<g id="split" fill="url(#water)"><ellipse cx="230" cy="230" rx="160" ry="30"/><ellipse cx="770" cy="230" rx="160" ry="30"/></g>
+<g fill="none" stroke="#eff0ef" stroke-width="1"><path opacity=".6" d="M230 194v29m540-29v29"/><path id="flow" d="M230 226Q480 261 770 226"/></g>
+<circle class="well" cx="230" cy="226" r="4"/><circle class="well" cx="770" cy="226" r="4"/>
+</svg>
+<span class="pin left tag">The mill</span><span class="pin right tag">Bywater</span>
+</figure>
+<section id="pair" aria-label="Recommendations" aria-live="polite">
+<article id="a"><span class="tag"></span><h2></h2><p class="reason"></p><p class="duty"></p></article>
+<article id="b"><span class="tag"></span><h2></h2><p class="reason"></p><p class="duty"></p></article>
+</section>
+<section id="threads" aria-label="Compare Bree’s and Dale’s world lines" hidden>
+<div id="rail">
+<svg viewBox="0 0 1000 42" preserveAspectRatio="none" aria-hidden="true"><path id="lineA"/><path id="lineB"/></svg>
+<button>Archive</button><button>Survey</button><button>Harm</button><button>Duty</button><button>Choice</button>
+</div>
+<p id="caption" aria-live="polite"></p>
+<a id="enterSky" hidden>Trace this in the sky →</a>
+</section>
+<section id="lab" hidden>
+<h2>What can both accept?</h2><p id="shared"></p>
+<table aria-label="Permission for each proposal"><thead><tr><th>Proposal</th><th>Bree</th><th>Dale</th></tr></thead><tbody id="actions"></tbody></table>
+<div id="options">
+<label><input id="read" type="checkbox">Dale opens the survey</label>
+<label><input id="protect" type="checkbox">Dale must protect the reserve</label>
+<label><input id="connected" type="checkbox">Survey reports a shared aquifer</label>
+<label><input id="reduced" type="checkbox">Both consider reduced output</label>
+</div>
+<p id="common" aria-live="polite"></p><button id="restore">Restore Act IV</button>
+</section>
+<div class="controls"><button id="back">← Back</button><button class="primary" id="next"></button></div>
+<details id="audit"><summary>Inspect the evidence &amp; replay</summary>
+<p id="result"></p><p id="explain"></p><ol id="steps"></ol>
+<p id="receipt"></p><div id="starDetails"></div>
+<p>One fictional shift, no inflow. The mill can run. A shared supply starts at <span id="supply"></span> units. The village needs <span id="minimum"></span>. If connected, a full run leaves <span id="full"></span>, a reduced run <span id="half"></span>. Both observers prefer more production among the options they consider and permit.</p>
+<p>Comparison ID: <code id="cid"></code></p>
+<div class="tools"><button id="verify">Replay both histories</button><button id="save">Save records (.json)</button></div><p id="feedback" role="status"></p>
+<details><summary>Opened receipts, decisions &amp; comparison</summary><pre id="records" tabindex="0"></pre></details>
+<p>Replay checks the records against this simulation, not the truth of the survey or anyone’s intentions. The timestamp belongs to the story.</p>
+</details>
+<footer><span>Æsahættr · Bywater</span><span>Runs locally · No uploads</span></footer>
+</main>
+<!-- BUNDLE -->
+</body></html>

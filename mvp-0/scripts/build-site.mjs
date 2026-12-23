@@ -179,3 +179,4 @@ try {
 }
 
 await import('./build-chronoscope.mjs');
+await import('./build-theatre.mjs');

@@ -38,6 +38,7 @@ export const mmCtx = dom.minimapCanvas.getContext("2d");
 
 export const state = {
   viewMode: "sky", // Default UI: Inside-Out #camSphere ("sky" | "ball" | "2d" | "hopf")
+  theatre: null, // Temporary record lens; never part of the workspace or swarm
   minimalMode: false,
   drawerCollapsed: false,
   blackSky: false,

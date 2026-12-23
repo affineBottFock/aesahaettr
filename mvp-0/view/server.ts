@@ -86,6 +86,7 @@ const STATIC_ASSETS: Readonly<Record<string, { file: string; mime: string }>> = 
   "/civic-ui.js": { file: "civic-ui.js", mime: "application/javascript; charset=utf-8" },
   "/ui.js": { file: "ui.js", mime: "application/javascript; charset=utf-8" },
   "/app.js": { file: "app.js", mime: "application/javascript; charset=utf-8" },
+  "/theatre-sky.js": { file: "../../site/viewer/theatre-sky.js", mime: "application/javascript; charset=utf-8" },
 };
 
 const WASM_BUILD_PATH = resolve(__dirname, "..", "bend", ".build", "aesa-verifier.wasm");

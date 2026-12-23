@@ -185,6 +185,7 @@ window.addEventListener("mousemove", (e) => {
   }
 
   if (!state.dragging) {
+    if (state.theatre) return;
     // Hover-to-reveal decluttered mint labels + subtle contextual hover search pill
     if (
       inStage &&
@@ -293,7 +294,8 @@ dom.stage.addEventListener("wheel", (e) => {
     const norm = e.deltaMode === 1 ? e.deltaY * 28 : e.deltaY;
     const mag = Math.min(0.42, Math.max(0.05, Math.abs(norm) * 0.0024));
     const stepRho = e.deltaY < 0 ? mag : -mag;
-    flyHyperbolic(stepRho, e.ctrlKey);
+    if (state.theatre) state.theatre.zoom(stepRho);
+    else flyHyperbolic(stepRho, e.ctrlKey);
     return;
   }
   if (state.viewMode !== "2d") {
@@ -340,6 +342,10 @@ dom.stage.addEventListener("click", (e) => {
   const sx = e.clientX - rect.left;
   const sy = e.clientY - rect.top;
 
+  if (state.theatre) {
+    if (e.pointerType !== 'touch') state.theatre.pick(sx, sy);
+    return;
+  }
   const best = hitTestMint(sx, sy, 16);
   if (best) {
     selectMint(best.id);
@@ -358,6 +364,7 @@ dom.stage.addEventListener("click", (e) => {
 
 // Double-click any mint to smoothly fly toward it in #camSphere (or zoom in 2D)
 dom.stage.addEventListener("dblclick", (e) => {
+  if (state.theatre) return;
   if (
     e.target.closest(".omni-bar") ||
     e.target.closest(".hud-top") ||
@@ -1238,7 +1245,37 @@ async function init() {
   await handleStarHashLink();
   resize();
 
-  if (siteCfg.autoFocusOmni && !isCivicOverlayOpen()) {
+  const theatreBtn = document.getElementById('hudTheatreBtn');
+  if (theatreBtn) {
+    let previous = '', loading = false;
+    const active = () => /^#theatre(?:=|$)/.test(location.hash);
+    async function route() {
+      if (!active()) return state.theatre?.close();
+      if (state.theatre) return state.theatre.render();
+      if (loading) return;
+      loading = true;
+      try {
+        const { openTheatre } = await import('./theatre-sky.js');
+        if (active()) openTheatre(() => {
+          history.replaceState(null, '', location.pathname + location.search + previous);
+          state.theatre.close();
+        });
+      } catch (err) {
+        state.theatre?.close();
+        showToast(`Theatre unavailable: ${err.message}`, 5000);
+      } finally { loading = false; }
+    }
+    theatreBtn.disabled = false;
+    theatreBtn.onclick = () => {
+      if (active()) return route();
+      previous = location.hash;
+      location.hash = 'theatre';
+    };
+    window.addEventListener('hashchange', route);
+    await route();
+  }
+
+  if (siteCfg.autoFocusOmni && !state.theatre && !isCivicOverlayOpen()) {
     const payEl = document.getElementById("omniPayloadInput");
     if (payEl) payEl.focus({ preventScroll: true });
   }
