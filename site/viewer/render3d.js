@@ -6,15 +6,17 @@ import {
   hypBoost,
   qRot,
   skyWorldToCamDir,
-  vNorm,
 } from "./lorentz.js";
 import { createLabelPlacer, drawWorldlineViewportEdges } from "./render2d.js";
 import {
-  DESCENT_RADIUS,
+  PORTAL_ENTER_RHO,
+  PORTAL_EXIT_RHO,
+  advanceLeafApproach,
   complexToLocalBall,
   complexToS2,
   dom,
   getActiveChildPortals,
+  isAlignedPortal,
   isPrefixOf,
   oCtx,
   passesActiveLens,
@@ -204,13 +206,14 @@ function drawConstellation(layer, w, h) {
   const ctx = oCtx;
   const project = c => project3D(skyWorldToCamDir(state.skyLorentz, complexToS2(c.re, c.im)));
   ctx.save();
-  for (const sample of state.skyStars) {
+  // Theatre owns the stage. Inquiries are painted over the normal workspace.
+  if (state.theatre) for (const sample of state.skyStars) {
     const p = project({ re: sample.cr, im: sample.ci });
     if (!p || p.sx < 0 || p.sx > w || p.sy < 0 || p.sy > h) continue;
     ctx.fillStyle = sample.inside ? '#d5dbe414' : '#d5dbe434';
     ctx.fillRect(p.sx, p.sy, 1.2, 1.2);
   }
-  for (const m of state.mints) {
+  if (state.theatre) for (const m of state.mints) {
     const p = project(m.localC ?? m.c);
     if (!p) continue;
     ctx.fillStyle = '#e0e5ed42';
@@ -227,19 +230,22 @@ function drawConstellation(layer, w, h) {
     points.push({ s, x: p.sx, y: p.sy });
   }
   const ink = cid => color?.(graph.nodes.get(cid)) ?? '#ecece7';
-  for (const edge of graph.edges) {
+  if (!layer.edgesHidden) for (const edge of graph.edges) {
     const { from, to, kind } = edge;
     if (showEdge && !showEdge(edge)) continue;
     const a = positions.get(from), b = positions.get(to);
     if (!a || !b) continue;
-    const active = lit.has(from) && lit.has(to);
-    ctx.setLineDash(kind === 'membership' ? [2, 5] : []);
+    // Theatre supplies its own axis highlights. The Sources layer instead
+    // emphasizes pinned paths, even when a search replaces its star highlights.
+    const opacity = layer.edgeOpacity?.(edge);
+    const active = opacity == null ? lit.has(from) && lit.has(to) : opacity > .14;
+    ctx.setLineDash(kind === 'membership' ? [2, 5] : kind === 'subject' ? [6, 4] : []);
     if (active && kind === 'comparison') {
       const split = ctx.createLinearGradient(a.sx, a.sy, b.sx, b.sy);
       split.addColorStop(.49, '#8adacf'); split.addColorStop(.51, '#ffbb83');
       ctx.strokeStyle = split;
     } else ctx.strokeStyle = active ? ink(from) : '#e5e8e9';
-    ctx.globalAlpha = active ? .63 : .14;
+    ctx.globalAlpha = opacity ?? (active ? .63 : .14);
     ctx.lineWidth = active && kind !== 'citation' ? 1 : .7;
     ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
   }
@@ -251,7 +257,7 @@ function drawConstellation(layer, w, h) {
     const pulse = Math.max(0, ((layer.pulses?.get(s.cid) ?? 0) - performance.now()) / 750);
     const pinned = focusCid === s.cid || layer.secondaryCid === s.cid;
     const r = (pinned ? 4.5 : bright ? 3.2 : 1.9) + 3 * pulse;
-    ctx.globalAlpha = !bright && focusCid && !pulse ? .27 : 1;
+    ctx.globalAlpha = !bright && (focusCid || layer.searching) && !pulse ? .27 : 1;
     if (layer.boundary?.has(s.cid) || pulse) {
       ctx.setLineDash([]);
       ctx.strokeStyle = pulse ? '#8adacf' : '#ecece7a0';
@@ -284,13 +290,53 @@ function drawConstellation(layer, w, h) {
   ctx.restore();
 }
 
-export function draw3DOverlay() {
+// Distant stars have fixed sky directions. Apply camera orientation and the
+// usual field of view, but not the active frame's flight boost.
+function drawUpperSkies(w, h) {
+  const levels = state.skyLineage;
+  const candidates = [];
+  if (!levels.length) return candidates;
+  const occupied = new Set();
+  oCtx.save();
+  oCtx.fillStyle = '#eee7d8';
+  for (let i = levels.length - 1; i >= 0; i--) {
+    const distance = levels.length - i;
+    const points = levels[i];
+    if (!points?.length) continue;
+    const labels = [];
+    const fade = 1 / Math.sqrt(distance);
+    const pathLabel = state.baseSpecs[i]?.label;
+    for (const point of points) {
+      const p = project3D(qRot(state.camQuat, complexToS2(point.re, point.im)));
+      if (!p || p.sx < 0 || p.sx > w || p.sy < 0 || p.sy > h) continue;
+      const { sx:x, sy:y } = p;
+      const cell = Math.floor(x / 6) + ':' + Math.floor(y / 6);
+      if (occupied.has(cell)) continue;
+      occupied.add(cell);
+      const portal = point.kind === 'portal';
+      oCtx.globalAlpha = .22 + .32 * fade;
+      oCtx.beginPath();
+      oCtx.arc(x, y, (portal ? 1.6 : 1) + fade, 0, Math.PI * 2);
+      oCtx.fill();
+      if (point.label) {
+        const label = { x, y, text:`↑${distance} · ${point.label}` };
+        if (point.label === pathLabel) labels.unshift(label);
+        else if (labels.length < 12) labels.push(label);
+      }
+    }
+    candidates.push({ labels, fade });
+  }
+  oCtx.restore();
+  return candidates;
+}
+
+export function draw3DOverlay(flightStep = 0) {
   const w = dom.stage.clientWidth;
   const h = dom.stage.clientHeight;
   oCtx.clearRect(0, 0, w, h);
   state.visiblePortals = [];
 
-  if (state.constellation && state.viewMode === 'sky') {
+  if (state.theatre && state.constellation && state.viewMode === 'sky') {
     drawConstellation(state.constellation, w, h);
     return;
   }
@@ -368,29 +414,9 @@ export function draw3DOverlay() {
     }
   }
 
-  // 2b. Ghosted Parent Sky Context (subtle outer-shell continuity so entering a portal never
-  //     snaps to a stark opaque void — parent sibling stars & portals linger softly in the periphery!)
-  if (isSky && !blackSky && Array.isArray(state.parentSkyContext) && state.parentSkyContext.length > 0 && state.baseSpecs.length > 0) {
-    oCtx.save();
-    for (const ghost of state.parentSkyContext) {
-      const gv = skyWorldToCamDir(L, complexToS2(ghost.re, ghost.im));
-      const gp = project3D(gv);
-      if (!gp) continue;
-      if (gp.sx < -20 || gp.sx > w + 20 || gp.sy < -20 || gp.sy > h + 20) continue;
-      oCtx.beginPath();
-      if (ghost.kind === "portal") {
-        oCtx.arc(gp.sx, gp.sy, 4.2, 0, Math.PI * 2);
-        oCtx.strokeStyle = '#dadbd91a';
-        oCtx.lineWidth = 1;
-        oCtx.stroke();
-      } else {
-        oCtx.arc(gp.sx, gp.sy, 1.8, 0, Math.PI * 2);
-        oCtx.fillStyle = "rgba(148, 163, 184, 0.22)";
-        oCtx.fill();
-      }
-    }
-    oCtx.restore();
-  }
+  // Ancestors rotate with the head, not the child's zoom. Their labels get
+  // the space left over after placing the active frame's labels.
+  const upperLabels = isSky ? drawUpperSkies(w, h) : [];
 
   // 3. Groove wedge rays
   if (!blackSky && !(isSky && state.minimalMode) && document.getElementById("chkGroove").checked && state.groove && !isHopf) {
@@ -493,23 +519,7 @@ export function draw3DOverlay() {
         oCtx.arc(p.sx, p.sy, Math.max(2, rPx - 1), 0, Math.PI * 2);
         oCtx.clip();
 
-        // Truly translucent glass aperture (deep sky stays visible behind it!)
-        const grad = oCtx.createRadialGradient(p.sx, p.sy, 0, p.sx, p.sy, rPx);
-        grad.addColorStop(0, '#06070914');
-        grad.addColorStop(.75, '#dadbd909');
-        grad.addColorStop(1, '#ecece71e');
-        oCtx.fillStyle = grad;
-        oCtx.fillRect(p.sx - rPx, p.sy - rPx, rPx * 2, rPx * 2);
-
         if (preview.length > 0) {
-          // Subtle inner graticule ring
-          if (rPx > 26) {
-            oCtx.beginPath();
-            oCtx.arc(p.sx, p.sy, rPx * 0.56, 0, Math.PI * 2);
-            oCtx.strokeStyle = "rgba(56, 189, 248, 0.16)";
-            oCtx.lineWidth = 0.8;
-            oCtx.stroke();
-          }
           // Auto-normalize child coordinates inside the aperture so even tightly clustered
           // minibrot children fan out legibly across the entire circular window!
           let minR = Infinity, maxR = -Infinity, minI = Infinity, maxI = -Infinity;
@@ -571,20 +581,22 @@ export function draw3DOverlay() {
         oCtx.restore();
       }
 
-      // Outer aperture rim
-      oCtx.beginPath();
-      oCtx.arc(p.sx, p.sy, rPx, 0, Math.PI * 2);
-      oCtx.strokeStyle = pt.populated ? (isFocus ? '#8adacf99' : '#ecece752') : '#dadbd92b';
-      oCtx.lineWidth = 1;
-      if (!pt.populated) oCtx.setLineDash([4, 3]);
-      oCtx.stroke();
-
-      // Count badge fades gently out as the portal opens into a live transparent window
-      if (pt.populated && rPx < 38) {
-        if (preview.length === 0) {
-          oCtx.fillStyle = '#dadbd91a';
+      // The aperture is a hit area, not a visible boundary. Empty wakes still
+      // need a point to aim at when labels are disabled.
+      if (!isSky || !pt.populated || !preview.length) {
+        oCtx.beginPath();
+        oCtx.arc(p.sx, p.sy, isSky ? (pt.populated ? 3 : 1.6) : rPx, 0, Math.PI * 2);
+        if (isSky) {
+          oCtx.fillStyle = isFocus ? '#8adacf' : '#dadbd980';
           oCtx.fill();
+        } else {
+          oCtx.strokeStyle = pt.populated ? '#ecece752' : '#dadbd92b';
+          if (!pt.populated) oCtx.setLineDash([4, 3]);
+          oCtx.stroke();
         }
+      }
+
+      if (pt.populated && rPx < 38 && (!isSky || !showLabels)) {
         oCtx.font = "600 10px ui-monospace, monospace";
         oCtx.fillStyle = rPx > 24 ? '#dadbd98c' : '#ecece7';
         oCtx.textAlign = "center";
@@ -721,6 +733,10 @@ export function draw3DOverlay() {
   const occupiedCells = denseMode ? new Set() : null;
   let culledDots = 0;
   const maxLabelCandidates = 96;
+  const canApproach = isSky && !state.bootLoading && !state.transitionBusy && !state.theatre &&
+    !state.inquiry && document.getElementById('treadmillChk').checked;
+  let leaf = null;
+  let leafDistance = Infinity;
 
   for (const m of state.mints) {
     const bs = m.baseSpecs || [];
@@ -751,6 +767,17 @@ export function draw3DOverlay() {
     }
 
     const activeHere = inCurrent && match;
+    if (canApproach && activeHere && (!state.lockedTargetId || state.lockedTargetId === m.id) &&
+        (m.civicIdPath || (!m.isVisit && (m.kind === 'model-leaf' || m.kind === 'tuned-leaf')))) {
+      const distance = Math.hypot(p.sx - cx, p.sy - cy);
+      // A small initial aiming tolerance grows with magnification for the
+      // same star, so a slightly off-axis approach doesn't flicker or jump.
+      const tolerance = state.leafApproach?.mint === m ? 24 + 12 * state.leafApproach.travel : 24;
+      if (distance < tolerance && distance < leafDistance) {
+        leaf = m;
+        leafDistance = distance;
+      }
+    }
     const radius = isRep
       ? 7.5
       : isSel
@@ -854,6 +881,31 @@ export function draw3DOverlay() {
     oCtx.fillText(`LOD: ${parts.join(" · ")} (zoom in)`, w - 265, 24);
   }
 
+  if (showLabels && upperLabels.length) {
+    oCtx.save();
+    const font = '11px ui-monospace, monospace';
+    oCtx.font = font;
+    oCtx.fillStyle = '#eee7d8';
+    for (const { labels, fade } of upperLabels) {
+      let remaining = w < 600 ? 1 : 3;
+      oCtx.globalAlpha = .36 + .28 * fade;
+      for (const { x, y, text } of labels) {
+        const width = oCtx.measureText(text).width;
+        const sides = [x + 6, x - width - 6];
+        if (x > w / 2) sides.reverse();
+        if (y < 50 || y > h - 74) continue;
+        const left = sides.find(l => l >= 4 && l + width <= w - 4 && labelPlacer.tryPlace(l, y + 3, text, font));
+        if (left === undefined) continue;
+        oCtx.fillText(text, left, y + 3);
+        if (--remaining === 0) break;
+      }
+    }
+    oCtx.restore();
+  }
+
+  // Draw the flight reticle last so an inquiry cannot obscure the approach cue.
+  if (isSky && state.inquiry) drawConstellation(state.inquiry.layer, w, h);
+
   // 8. Chiral poles + crosshair
   if (!isHopf && !blackSky && !(isSky && state.minimalMode)) {
     const markers = [
@@ -871,13 +923,23 @@ export function draw3DOverlay() {
   }
 
   if (isSky) {
-    const rFlight = vNorm(state.camPos);
-    const frac = Math.min(1, rFlight / DESCENT_RADIUS);
+    // Signed flight, not |camPos|: pulling back approaches the parent, not a child.
+    const rho = state.signedFlightRho;
+    const ascending = rho < 0;
+    // Prefer a nearer portal; on a tie the readable leaf wins.
+    const portal = state.visiblePortals.find(v => v.isFocus);
+    if (leaf && portal && Math.hypot(portal.sx - cx, portal.sy - cy) < leafDistance) leaf = null;
+    state.leafApproach = advanceLeafApproach(state.leafApproach, leaf, flightStep, rho);
+    const approach = state.leafApproach;
+    const progress = ascending ? (depth ? -rho / PORTAL_EXIT_RHO : 0) : (approach?.travel ?? rho) / PORTAL_ENTER_RHO;
+    const frac = Math.min(1, progress);
+    const aligned = ascending || approach || (portal && isAlignedPortal(portal, w, h));
+    const near = frac >= .78 && aligned && document.getElementById('treadmillChk').checked;
     const locked = Boolean(state.lockedTargetId);
     const isLoading = Boolean(state.bootLoading || state.transitionBusy);
     const cx0 = Math.round(w / 2) + 0.5;
     const cy0 = Math.round(h / 2) + 0.5;
-    oCtx.strokeStyle = isLoading ? '#8adacf' : locked ? '#ffbb83' : frac > .78 ? '#8adacf88' : '#dadbd945';
+    oCtx.strokeStyle = isLoading ? '#8adacf' : locked ? '#ffbb83' : near ? '#61e5b9' : '#dadbd978';
     oCtx.lineWidth = 1;
     oCtx.beginPath();
     oCtx.moveTo(cx0 - 9, cy0); oCtx.lineTo(cx0 + 9, cy0);
@@ -916,38 +978,24 @@ export function draw3DOverlay() {
       oCtx.setLineDash([3, 3]);
       oCtx.stroke();
       oCtx.setLineDash([]);
-    } else if (rFlight > 0.04) {
-      oCtx.beginPath();
-      oCtx.arc(cx0, cy0, 15, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
-      oCtx.strokeStyle = frac > .78 ? '#8adacfa8' : '#dadbd96c';
-      oCtx.lineWidth = 1;
-      oCtx.stroke();
     }
-  }
-
-  // 9. Seamless Horizonless Portal Transit Aperture Bloom (smooth iris expand / recede across frame rebase)
-  if (state.portalTransit) {
-    const tr = state.portalTransit;
-    const elapsed = performance.now() - tr.startedAt;
-    const t = Math.min(1, Math.max(0, elapsed / tr.durationMs));
-    const ease = 1 - Math.pow(1 - t, 3);
-    const maxR = Math.hypot(w, h) * 0.62;
-    const ringR =
-      tr.kind === "enter"
-        ? 24 + ease * maxR
-        : Math.max(12, (1 - ease) * maxR * 0.65);
-    const alpha = Math.max(0, (1 - ease) * 0.62);
-    if (alpha > 0.01) {
-      oCtx.save();
+    if (!isLoading && !approach?.opened && frac > .02) {
+      const start = -Math.PI / 2;
       oCtx.beginPath();
-      oCtx.arc(w * 0.5, h * 0.5, ringR, 0, Math.PI * 2);
-      oCtx.strokeStyle =
-        tr.kind === "enter"
-          ? `rgba(56, 189, 248, ${alpha})`
-          : `rgba(167, 139, 250, ${alpha})`;
-      oCtx.lineWidth = Math.max(1.2, 4.5 * (1 - ease));
+      oCtx.arc(cx0, cy0, 17, start, start + (ascending ? -1 : 1) * frac * Math.PI * 2, ascending);
+      oCtx.strokeStyle = approach ? (near ? '#86efac' : '#10b981') : near ? '#61e5b9' : '#9eced3b0';
+      oCtx.lineWidth = near ? 2.5 : 1.5;
       oCtx.stroke();
-      oCtx.restore();
+      if (approach && frac >= .4) {
+        oCtx.save();
+        oCtx.font = '11px ui-monospace, monospace';
+        oCtx.textAlign = 'center';
+        oCtx.fillStyle = '#ecece7';
+        oCtx.shadowColor = '#000';
+        oCtx.shadowBlur = 4;
+        oCtx.fillText('Zoom to read', cx0, cy0 + 36);
+        oCtx.restore();
+      }
     }
   }
 }

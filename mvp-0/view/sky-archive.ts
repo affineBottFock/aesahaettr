@@ -6,10 +6,13 @@ import type { SkyBatch } from './sky-ingest.ts';
 export class SkyArchives {
   private recent = new Map<string, string[]>();
 
-  remember({ rootCid, blockCids }: SkyBatch) {
+  remember({ rootCid, blockCids, inquiryCids = [] }: SkyBatch) {
     if (!rootCid) return;
+    // Two visitors may have different private threads over the same base.
+    // Only the original batch may ever be retrieved by its root alone.
+    const notes = new Set(inquiryCids);
     this.recent.delete(rootCid);
-    this.recent.set(rootCid, [...new Set([rootCid, ...blockCids])]);
+    this.recent.set(rootCid, [...new Set([rootCid, ...blockCids.filter(cid => !notes.has(cid))])]);
     if (this.recent.size > 32) this.recent.delete(this.recent.keys().next().value!);
   }
 

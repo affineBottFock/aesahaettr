@@ -21,6 +21,8 @@ import {
   vNormalize,
 } from "./lorentz.js";
 
+export const PORTAL_ENTER_RHO = 2;
+export const PORTAL_EXIT_RHO = 1.25;
 export const DESCENT_RADIUS = 0.72; // |a| threshold in B³ for Ctrl+Zoom lineage handoff
 export const MAX_IN_BASE_RHO = 32.0; // e^32 ≈ 7.9×10¹³× conformal magnification in SL(2, C) f64
 
@@ -73,8 +75,9 @@ export const state = {
   transitionBusy: false,
   lastHandoffAt: 0,
   visiblePortals: [],
-  portalTransit: null, // Seamless horizonless portal transition state ({ kind, startedAt, durationMs, ... })
-  parentSkyContext: [], // Ghosted outer-shell stars/portals from parent base so entering a portal never feels like an opaque void!
+  leafApproach: null, // Per-target travel, not the zoom already accumulated elsewhere.
+  skyLineage: [], // Lightweight upper-level projections, never active mints or hit targets.
+  cubeHovered: false,
   cubeFaceHits: [],
   minimap2DCache: null,
 
@@ -307,6 +310,53 @@ export function getMintDrawRays(m) {
     return m.localRayPaths || [];
   }
   return m.rayPaths || [];
+}
+
+// Keep a bounded, presentation-only sample per level. In particular don't
+// retain wire data, rays, or the recursively nested child previews.
+export function skyLevel(portals, mints) {
+  const points = [];
+  function add(c, label, kind) {
+    if (Number.isFinite(c?.re) && Number.isFinite(c?.im)) {
+      points.push({ re:c.re, im:c.im, label:truncateMiddle(label, 24), kind });
+    }
+  }
+  for (const p of portals.slice(0, 48)) add(p.localCenter, p.step?.label || p.fullLabel, 'portal');
+  for (const m of mints.filter(passesActiveLens).slice(0, 48)) add(m.localC ?? m.c, m.label, 'star');
+  return points;
+}
+
+// Keep only strict ancestors of the new address. Civic branches can share
+// coordinates, so a labelled step is not interchangeable with its namesake.
+export function nextSkyLineage(previous, next, levels, portals, mints) {
+  let shared = 0;
+  while (shared < Math.min(previous.length, next.length)) {
+    const a = previous[shared], b = next[shared];
+    if (a.B0 !== b.B0 || a.B1 !== b.B1 || a.label !== b.label) break;
+    shared++;
+  }
+  const kept = levels.slice(0, Math.min(shared + 1, next.length));
+  if (shared === previous.length && shared < next.length) kept[shared] = skyLevel(portals, mints);
+  kept.length = next.length;
+  return kept;
+}
+
+// Only user flight counts. A redraw, camera snap or zoom accumulated on a
+// different target must never open a reader. Latch a completed approach until
+// the observer backs away or changes target (including a frame replacement).
+export function advanceLeafApproach(previous, mint, step, rho) {
+  if (!mint || rho <= 0) return null;
+  const same = previous?.mint === mint;
+  let travel = Math.min(PORTAL_ENTER_RHO, rho, (same ? previous.travel : 0) + step);
+  if (PORTAL_ENTER_RHO - travel < 1e-9) travel = PORTAL_ENTER_RHO;
+  if (travel <= 0) return null;
+  const opened = same && previous.opened && travel > PORTAL_ENTER_RHO * .5;
+  return { mint, travel, opened, prefetched: same && previous.prefetched };
+}
+
+export function isAlignedPortal(v, w, h) {
+  return v.isFocus && v.portal.populated && v.align > .94 && v.aperturePx >= 64 &&
+    Math.hypot(v.sx - w / 2, v.sy - h / 2) < Math.max(56, v.aperturePx * .72);
 }
 
 export function getActiveChildPortals() {

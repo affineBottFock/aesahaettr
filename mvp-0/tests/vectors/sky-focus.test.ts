@@ -48,6 +48,22 @@ describe('Sky focus and structural comparison', () => {
     expect(fork).toEqual(before);
   });
 
+  it('keeps unpinned edges quiet and emphasizes direct links without treating subjects as evidence', () => {
+    const graph = fixture(['a','parent'], ['parent','ancestor','citation'], ['later','a'], ['later2','later'],
+      ['a','unread','subject'], ['archive','a','membership'], ['parent','ancestor','subject'],
+      ['archive','b','membership'], ['b','other'], ['other','ancestor']);
+    const quiet = focusConstellation(graph, '');
+    expect(graph.edges.map(quiet.edgeOpacity)).toEqual(graph.edges.map(() => .14));
+    const single = focusConstellation(graph, 'a');
+    expect(graph.edges.map(single.edgeOpacity)).toEqual([.75,.28,.75,.28,.75,.75,.10,.10,.10,.10]);
+    expect(single.lit.has('unread')).toBe(false);
+    expect(single.lit.has('archive')).toBe(false);
+    const pair = focusConstellation(graph, 'a', 'b');
+    expect(graph.edges.map(pair.edgeOpacity)).toEqual([.75,.28,.75,.10,.75,.75,.10,.75,.75,.28]);
+    expect(graph.edges.map(focusConstellation(graph, 'b', 'a').edgeOpacity)).toEqual(graph.edges.map(pair.edgeOpacity));
+    expect(graph.edges.map(focusConstellation(graph, 'missing').edgeOpacity)).toEqual(graph.edges.map(quiet.edgeOpacity));
+  });
+
   it('handles citation cycles, self-links, duplicate edges and pins inside the same cycle', () => {
     const graph = fixture(['a', 'x', 'citation'], ['b', 'y', 'citation'], ['x', 'y', 'citation'],
       ['y', 'x', 'citation'], ['x', 'x', 'citation'], ['x', 'y', 'citation'], ['y', 'leaf']);

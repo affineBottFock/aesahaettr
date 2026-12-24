@@ -92,6 +92,28 @@ export async function resolveMediaContentUrl(manifestCid) {
   return url;
 }
 
+// One speculative read at a time. The reader can claim it while in flight
+// or shortly after completion. Failed guesses never suppress a real retry.
+let warmAct = null;
+export function prefetchCivicAct(id) {
+  if (warmAct?.pending || (warmAct?.id === id && performance.now() < warmAct.until)) return;
+  const entry = { id, pending:true, promise:backend.civicAct(id) };
+  warmAct = entry;
+  entry.promise.then(() => {
+    entry.pending = false;
+    entry.until = performance.now() + 30000;
+  }, () => {
+    if (warmAct === entry) warmAct = null;
+  });
+}
+
+export function readCivicAct(id) {
+  if (warmAct?.id !== id || (!warmAct.pending && performance.now() >= warmAct.until)) return backend.civicAct(id);
+  const { promise } = warmAct;
+  warmAct = null;
+  return promise;
+}
+
 export const backend = {
   isWorker: isBrowserWorkerMode,
 

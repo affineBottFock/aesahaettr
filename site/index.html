@@ -702,7 +702,6 @@
 
     <!-- Subtle Hover-Anchored Contextual Search Pill next to hovered base/mint in `#camSphere` -->
     <div class="sky-hover-search" id="skyHoverSearch" aria-hidden="true">
-      <span class="sky-hover-scope" id="skyHoverScope">uk</span>
       <input
         type="text"
         id="skyHoverInput"
@@ -736,11 +735,12 @@
 
     <!-- Floating omnifield: type any UTF-8 text + Enter to mint directly into your live sky -->
     <div class="omni-bar" id="omniBar">
+      <nav id="omniLineage" aria-label="Current lineage">Root M</nav>
       <input
         type="text"
         id="omniBaseInput"
         class="omni-base"
-        placeholder="base (empty = current)"
+        placeholder="base"
         title="Optional base label / preset (e.g. root, p2, p3-rabbit). Leave empty to mint in current container."
       />
       <select id="omniProfileSelect" class="omni-profile" title="CutProfile v1 for omnifield minting">

@@ -644,17 +644,17 @@ function buildMinimap2DCache() {
 }
 
 const CUBE_FACES = [
-  { id: "front", label: "M",   n: { x: -1, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 },  color: "#0e4a6f", stroke: "#38bdf8",
+  { id: "front", label: "M",   n: { x: -1, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 },  color: "#80b6ca",
     verts: [{ x: -1, y: -1, z: -1 }, { x: -1, y: 1, z: -1 }, { x: -1, y: 1, z: 1 }, { x: -1, y: -1, z: 1 }] },
-  { id: "inf",   label: "∞",   n: { x: 1, y: 0, z: 0 },  up: { x: 0, y: 0, z: 1 },  color: "#1e1b38", stroke: "#a78bfa",
+  { id: "inf",   label: "∞",   n: { x: 1, y: 0, z: 0 },  up: { x: 0, y: 0, z: 1 },  color: "#b3a1cf",
     verts: [{ x: 1, y: -1, z: -1 }, { x: 1, y: -1, z: 1 }, { x: 1, y: 1, z: 1 }, { x: 1, y: 1, z: -1 }] },
-  { id: "north", label: "+i",  n: { x: 0, y: 0, z: 1 },  up: { x: 1, y: 0, z: 0 },  color: "#133a2d", stroke: "#10b981",
+  { id: "north", label: "+i",  n: { x: 0, y: 0, z: 1 },  up: { x: 1, y: 0, z: 0 },  color: "#8ab9a6",
     verts: [{ x: -1, y: -1, z: 1 }, { x: -1, y: 1, z: 1 }, { x: 1, y: 1, z: 1 }, { x: 1, y: -1, z: 1 }] },
-  { id: "south", label: "−i",  n: { x: 0, y: 0, z: -1 }, up: { x: -1, y: 0, z: 0 }, color: "#2d1a26", stroke: "#fb7185",
+  { id: "south", label: "−i",  n: { x: 0, y: 0, z: -1 }, up: { x: -1, y: 0, z: 0 }, color: "#d4999e",
     verts: [{ x: -1, y: -1, z: -1 }, { x: 1, y: -1, z: -1 }, { x: 1, y: 1, z: -1 }, { x: -1, y: 1, z: -1 }] },
-  { id: "east",  label: "+Re", n: { x: 0, y: 1, z: 0 },  up: { x: 0, y: 0, z: 1 },  color: "#2b2110", stroke: "#f59e0b",
+  { id: "east",  label: "+Re", n: { x: 0, y: 1, z: 0 },  up: { x: 0, y: 0, z: 1 },  color: "#d3b782",
     verts: [{ x: -1, y: 1, z: -1 }, { x: 1, y: 1, z: -1 }, { x: 1, y: 1, z: 1 }, { x: -1, y: 1, z: 1 }] },
-  { id: "west",  label: "−Re", n: { x: 0, y: -1, z: 0 }, up: { x: 0, y: 0, z: 1 },  color: "#152338", stroke: "#60a5fa",
+  { id: "west",  label: "−Re", n: { x: 0, y: -1, z: 0 }, up: { x: 0, y: 0, z: 1 },  color: "#8da8cc",
     verts: [{ x: -1, y: -1, z: -1 }, { x: -1, y: -1, z: 1 }, { x: 1, y: -1, z: 1 }, { x: 1, y: -1, z: -1 }] },
 ];
 
@@ -664,6 +664,8 @@ export function drawMinimap() {
   state.cubeFaceHits = [];
 
   const mmTitle = document.getElementById("minimapTitle");
+  const name = state.viewMode === '2d' ? 'M-Plane Map' : 'Orientation cube';
+  if (dom.minimapCanvas.getAttribute('aria-label') !== name) dom.minimapCanvas.setAttribute('aria-label', name);
   if (state.viewMode === "2d") {
     if (mmTitle) mmTitle.textContent = "M-Plane Map";
     if (!state.minimap2DCache) buildMinimap2DCache();
@@ -703,16 +705,21 @@ export function drawMinimap() {
     return { f, rn, pts, avgZ };
   }).sort((a, b) => a.avgZ - b.avgZ);
 
+  const hovering = state.cubeHovered;
   for (const item of faces) {
-    if (item.rn.z < -0.08) continue;
+    // Perspective camera at z=4.4; only faces towards the eye are snap targets.
+    const front = item.rn.z * 4.4 > 1;
     mmCtx.beginPath();
     item.pts.forEach((p, idx) => (idx === 0 ? mmCtx.moveTo(p.x, p.y) : mmCtx.lineTo(p.x, p.y)));
     mmCtx.closePath();
-    mmCtx.fillStyle = item.f.color;
-    mmCtx.fill();
-    mmCtx.strokeStyle = item.f.stroke;
-    mmCtx.lineWidth = 1.3;
+    if (front && hovering) {
+      mmCtx.fillStyle = item.f.color + '45';
+      mmCtx.fill();
+    }
+    mmCtx.strokeStyle = front ? (hovering ? item.f.color + 'be' : '#f4efdf8c') : '#f4efdf22';
+    mmCtx.lineWidth = 1;
     mmCtx.stroke();
+    if (!front) continue;
 
     const midX = item.pts.reduce((s, p) => s + p.x, 0) / 4;
     const midY = item.pts.reduce((s, p) => s + p.y, 0) / 4;

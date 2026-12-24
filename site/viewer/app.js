@@ -10,6 +10,7 @@ import {
   quatLookAt,
 } from "./lorentz.js";
 import {
+  drawMinimap,
   pointInPoly,
   renderMain,
   scheduleFullRender,
@@ -85,6 +86,7 @@ import {
   toggleBlackSky,
   toggleDrawer,
   toggleMinimalMode,
+  updateSkyLineage,
   toggleWorldlines,
   updateHud,
 } from "./ui.js";
@@ -141,7 +143,7 @@ document.getElementById("flipControlsChk").addEventListener("change", (e) => {
   showToast(state.flipControls ? "Controls flipped (inverted look/pan)" : "Controls normal");
 });
 document.getElementById("chkOmniBar").addEventListener("change", (e) => {
-  document.getElementById("omniBar").style.display = e.target.checked ? "flex" : "none";
+  document.getElementById('omniBar').classList.toggle('lineage-only', !e.target.checked);
 });
 document.getElementById("chkTelemetry").addEventListener("change", (e) => {
   document.getElementById("hud").style.display = e.target.checked ? "block" : "none";
@@ -185,7 +187,7 @@ window.addEventListener("mousemove", (e) => {
   }
 
   if (!state.dragging) {
-    if (state.constellation) return;
+    if (state.theatre) return;
     // Hover-to-reveal decluttered mint labels + subtle contextual hover search pill
     if (
       inStage &&
@@ -294,7 +296,7 @@ dom.stage.addEventListener("wheel", (e) => {
     const norm = e.deltaMode === 1 ? e.deltaY * 28 : e.deltaY;
     const mag = Math.min(0.42, Math.max(0.05, Math.abs(norm) * 0.0024));
     const stepRho = e.deltaY < 0 ? mag : -mag;
-    if (state.constellation) (state.theatre ?? state.inquiry).zoom(stepRho);
+    if (state.theatre) state.theatre.zoom(stepRho);
     else flyHyperbolic(stepRho, e.ctrlKey);
     return;
   }
@@ -342,10 +344,11 @@ dom.stage.addEventListener("click", (e) => {
   const sx = e.clientX - rect.left;
   const sy = e.clientY - rect.top;
 
-  if (state.theatre || state.inquiry) {
-    if (e.pointerType !== 'touch') (state.theatre ?? state.inquiry).pick(sx, sy, e.shiftKey);
+  if (state.theatre) {
+    if (e.pointerType !== 'touch') state.theatre.pick(sx, sy, e.shiftKey);
     return;
   }
+  if (state.viewMode === 'sky' && state.inquiry?.pick(sx, sy, e.shiftKey)) return;
   const best = hitTestMint(sx, sy, 16);
   if (best) {
     selectMint(best.id);
@@ -364,7 +367,7 @@ dom.stage.addEventListener("click", (e) => {
 
 // Double-click any mint to smoothly fly toward it in #camSphere (or zoom in 2D)
 dom.stage.addEventListener("dblclick", (e) => {
-  if (state.constellation) return;
+  if (state.theatre) return;
   if (
     e.target.closest(".omni-bar") ||
     e.target.closest(".hud-top") ||
@@ -410,7 +413,7 @@ async function openSources(text = '', files = []) {
     if (!state.theatre && !state.inquiry) showSources(text, files);
   } catch (err) { showToast(`Sources unavailable: ${err.message}`, 5000); }
 }
-sourcesButton.onclick = () => openSources(payload.value);
+sourcesButton.onclick = () => state.inquiry ? state.inquiry.toggle() : openSources(payload.value);
 window.addEventListener('paste', event => {
   if (sourcesButton.disabled || state.theatre || state.inquiry || isCivicOverlayOpen() || event.defaultPrevented) return;
   const text = event.clipboardData?.getData('text/plain') ?? '';
@@ -944,9 +947,12 @@ function wireDropTarget(el) {
     e.stopPropagation();
     dom.stage.classList.remove('drag-over');
     el.classList.remove('drag-over');
-    if (state.theatre || state.inquiry) return;
+    if (state.theatre) return;
     const pointerOnly = Boolean(e.shiftKey);
-    if (!pointerOnly && el !== mediaDropzone) {
+    if (state.inquiry && !pointerOnly && el !== mediaDropzone && e.dataTransfer.files.length === 1 && /\.car$/i.test(e.dataTransfer.files[0].name)) {
+      return state.inquiry.receiveCar(e.dataTransfer.files[0]);
+    }
+    if (!state.inquiry && !pointerOnly && el !== mediaDropzone) {
       const files = Array.from(e.dataTransfer.files);
       if (files.length && files.every(file => /\.(json|car|md|txt)$/i.test(file.name))) return openSources('', files);
       if (!files.length) {
@@ -1078,6 +1084,12 @@ document.getElementById("minimapResetBtn").addEventListener("click", () => {
   }
 });
 
+for (const event of ['pointerenter', 'pointerleave']) {
+  dom.minimapCanvas.addEventListener(event, () => {
+    state.cubeHovered = event === 'pointerenter';
+    drawMinimap();
+  });
+}
 dom.minimapCanvas.addEventListener("click", (e) => {
   const rect = dom.minimapCanvas.getBoundingClientRect();
   const px = ((e.clientX - rect.left) / rect.width) * dom.minimapCanvas.width;
@@ -1161,6 +1173,7 @@ async function handleStarHashLink() {
     if (!res || !res.mint) return;
     if (res.dag) state.dagSummary = res.dag;
     if (res.frame) {
+      updateSkyLineage(res.mint.baseSpecs || []);
       const fr = res.frame;
       if (Array.isArray(fr.mints)) state.mints = fr.mints;
       if (fr.plan) state.projectionPlan = fr.plan;
@@ -1284,7 +1297,10 @@ async function init() {
     async function route() {
       if (!active()) return state.theatre?.close();
       if (state.theatre) return state.theatre.render();
-      state.inquiry?.close();
+      if (state.inquiry && !state.inquiry.close()) {
+        history.replaceState(null, '', location.pathname + location.search + previous);
+        return;
+      }
       document.getElementById('sourcesDialog')?.close();
       if (loading) return;
       loading = true;

@@ -1,6 +1,7 @@
 import { computeDagJsonCid } from '../chronoscope/deliberation.ts';
 import { CODEC_DAG_JSON, CODEC_RAW, cidV1BytesFromDigest, decodeCidV1Bytes, encodeCidV1String, sha256Sync } from '../storage/cid-codec.ts';
 import type { MediaManifest } from '../storage/media-pointer.ts';
+import { INQUIRY_TYPE, inquiryNode } from './sky-inquiry-record.ts';
 
 export interface ConstellationNode {
   cid: string;
@@ -12,10 +13,11 @@ export interface ConstellationNode {
   members?: string[];
   citations?: string[];
   comparisons?: string[];
+  subjects?: string[];
   meta?: Record<string, unknown>;
   record: unknown;
 }
-export type ConstellationEdgeKind = 'causal' | 'membership' | 'citation' | 'comparison';
+export type ConstellationEdgeKind = 'causal' | 'membership' | 'citation' | 'comparison' | 'subject';
 export interface ConstellationEdge { from: string; to: string; kind: ConstellationEdgeKind }
 export interface Constellation<N extends ConstellationNode = ConstellationNode> {
   id: string;
@@ -66,6 +68,7 @@ export function buildConstellation<N extends ConstellationNode>(title: string, n
     link('membership', node.members);
     link('citation', node.citations);
     link('comparison', compared);
+    link('subject', node.subjects);
   }
   // Identity covers topology, not transient focus, labels or camera state.
   const id = computeDagJsonCid({ type: 'aesa-constellation-v1', cids, edges, unresolved });
@@ -118,6 +121,7 @@ function refs(...values: unknown[]): string[] {
 function dagNode(cid: string, record: unknown): ConstellationNode {
   const r = object(record);
   const kind = typeof r.type === 'string' ? r.type : 'dag-json';
+  if (kind === INQUIRY_TYPE) return inquiryNode(cid, record);
   const label = [r.title, r.label, r.filename, r.subjectKey].find(v => typeof v === 'string');
   const inputs = refs(r.inputs, r.sources, r.prevCIDs, r.evidenceCid, r.factsCid, r.profileCid,
     r.traceCid, r.archiveCid, r.decisionCids, r.supersedesCid, r.supersedesDecisionCid, r.supersedesConclusionCid,
@@ -232,7 +236,7 @@ export function extractUrlConstellation(snapshots: readonly UrlSnapshot[]) {
 }
 
 /**
- * Follow resolved causal, citation and comparison links, never membership.
+ * Follow resolved causal, citation and comparison links, never membership or subjects.
  * A single pin lights both directions independently (no turn at a common
  * dependent). Two pins light only their provenance, not later comparisons.
  * Upstream/downstream counts and shared ancestors exclude the pins themselves.
@@ -253,7 +257,7 @@ export function focusConstellation(graph: Pick<Constellation, 'nodes' | 'edges'>
     index.set(from, next);
   }
   if (first) for (const { from, to, kind } of edges) {
-    if (kind === 'membership' || !nodes.has(from) || !nodes.has(to)) continue;
+    if (kind === 'membership' || kind === 'subject' || !nodes.has(from) || !nodes.has(to)) continue;
     link(inputs, from, to);
     link(uses, to, from);
   }
@@ -285,5 +289,13 @@ export function focusConstellation(graph: Pick<Constellation, 'nodes' | 'edges'>
     if (!lit.has(cid)) return '#dadbd9';
     return b.has(cid) ? '#ffbb83' : '#8adacf';
   }
-  return { lit, upstream, downstream, shared, boundary, color };
+  // Edge emphasis follows the pinned trace, not search hits. A direct subject
+  // or membership link is visible without becoming a step in that trace.
+  function edgeOpacity({ from, to, kind }: ConstellationEdge) {
+    if (!first) return .14;
+    if (from === first || to === first || from === second || to === second) return .75;
+    if (kind !== 'membership' && kind !== 'subject' && lit.has(from) && lit.has(to)) return .28;
+    return .10;
+  }
+  return { lit, upstream, downstream, shared, boundary, color, edgeOpacity };
 }

@@ -3,7 +3,8 @@ import {
   decodeUvarint, encodeCidV1String, encodeDagJsonBlockAsync, parseCidV1At, sha256Async,
 } from '../storage/cid-codec.ts';
 import { inspectSkyHtml, MAX_MEDIA_BYTES, snapshotUrl, UrlCredentialsError, type MediaManifest } from '../storage/media-pointer.ts';
-import { decodeCarV1Async } from './browser-store.ts';
+import { decodeCarV1Async, encodeCarV1Sync } from './browser-store.ts';
+import { INQUIRY_TYPE, inquiryNode, resolvePassage, type InquiryNote } from './sky-inquiry-record.ts';
 import { landRecord } from './composition.ts';
 import {
   buildConstellation, extractDagConstellation, extractUrlConstellation,
@@ -20,6 +21,8 @@ export interface SkyBatch {
   landings: Record<string, ReturnType<typeof landRecord>>;
   failures: { source: string; error: string }[];
   blockCids: string[];
+  /** Additional CAR roots, outside the immutable base batch. */
+  inquiryCids?: string[];
 }
 
 type FileSource = { name: string; bytes: Uint8Array };
@@ -184,12 +187,17 @@ async function readFile({ name, bytes }: FileSource, links: boolean, standalone:
   // A standalone sealed CAR is a replay, not an inquiry about that inquiry.
   // Check the exact closure before trusting its root; still derive citations
   // from the payloads below, never from untrusted descriptive metadata.
-  const root = roots.length === 1 ? graph.nodes.get(roots[0]!) : undefined;
-  let replay: { root: ConstellationNode; failures: SkyBatch['failures'] } | undefined;
+  const root = graph.nodes.get(roots[0]!);
+  let replay: { root: ConstellationNode; failures: SkyBatch['failures']; inquiryCids: string[] } | undefined;
   if (standalone && root?.kind === BATCH_TYPE) {
+    for (const n of graph.nodes.values()) if (n.kind === INQUIRY_TYPE) resolvePassage(graph, n.record as InquiryNote);
     const record = root.record as Record<string, unknown>;
+    const notes = new Set(roots.slice(1));
+    if (notes.size !== roots.length - 1 || [...notes].some(id => graph.nodes.get(id)?.kind !== INQUIRY_TYPE)) {
+      throw new Error('Expected unique inquiry roots alongside the batch');
+    }
     const matches = (field: unknown, cids: Iterable<string>) => Array.isArray(field) &&
-      JSON.stringify(field) === JSON.stringify([...cids].filter(cid => cid !== root.cid).sort());
+      JSON.stringify(field) === JSON.stringify([...cids].filter(cid => cid !== root.cid && !notes.has(cid)).sort());
     if (!matches(record.members, graph.nodes.keys()) || !matches(record.blockCids, byCid.keys()) ||
         typeof record.extractLinks !== 'boolean' || !Array.isArray(record.failures) ||
         record.failures.some(f => typeof f?.source !== 'string' || typeof f?.error !== 'string')) {
@@ -197,7 +205,7 @@ async function readFile({ name, bytes }: FileSource, links: boolean, standalone:
     }
     links = record.extractLinks;
     root.label = typeof record.workspace === 'string' && record.workspace || 'Sky batch';
-    replay = { root, failures: record.failures };
+    replay = { root, failures: record.failures, inquiryCids: [...notes].sort() };
     graph.nodes.delete(root.cid);
   }
   let expanded = 0;
@@ -220,7 +228,7 @@ async function readFile({ name, bytes }: FileSource, links: boolean, standalone:
       const result = await inspectSnapshot({ manifestCid: cid, manifest, bytes: payload }, links);
       graph.nodes.set(cid, result.node);
       snapshots.push(result.snapshot);
-    } else if (node.kind !== BATCH_TYPE) {
+    } else if (node.kind !== BATCH_TYPE && node.kind !== INQUIRY_TYPE) {
       const isText = node.kind === 'aesa-sky-document-v1' && typeof r?.text === 'string';
       const contentType = isText && r?.contentType === 'text/markdown' ? 'text/markdown' : isText ? 'text/plain' : 'application/json';
       const text = isText ? String(r!.text) : new TextDecoder().decode(byCid.get(cid)!);
@@ -232,6 +240,74 @@ async function readFile({ name, bytes }: FileSource, links: boolean, standalone:
   }
   return { blocks, nodes: [...graph.nodes.values()], snapshots, replay,
     blockCids: [...byCid.keys()].filter(cid => cid !== replay?.root.cid) };
+}
+
+/** Add a local note without changing the receipt or any existing star. */
+export function appendInquiry(batch: SkyBatch, note: { cid: string; record: InquiryNote }): SkyBatch {
+  if (!batch.rootCid) throw new Error('Wait for the batch to seal');
+  const node = inquiryNode(note.cid, note.record);
+  const nodes = new Map(batch.nodes.map(n => [n.cid, n]));
+  if (nodes.has(node.cid)) return batch;
+  const parent = note.record.inReplyToCid;
+  if (parent && nodes.get(parent)?.kind !== INQUIRY_TYPE) throw new Error('Select a parent inquiry');
+  if (!parent && note.record.subjectCids.some(id => !nodes.has(id))) throw new Error('Subject record not loaded');
+  if (note.record.passage && resolvePassage({ nodes }, note.record) === undefined) throw new Error('Passage document not loaded');
+  for (const id of note.record.consultedCids) if (!nodes.has(id)) throw new Error('Consulted record not loaded');
+  return mergeInquiryUpdate(batch, { rootCid: batch.rootCid, notes: [node] });
+}
+
+/** Read locally without importing other collections into the workspace store. */
+export async function readInquiryUpdate(bytes: Uint8Array, rootCid: string) {
+  if (bytes.length > MAX_SKY_CAR_BYTES) throw new Error('Exchange exceeds replay limit');
+  const { nodes, replay } = await readFile({ name: 'update.car', bytes }, false, true);
+  if (!replay || replay.root.cid !== rootCid) return null;
+  const roots = new Set(replay.inquiryCids);
+  const notes = nodes.filter(n => roots.has(n.cid));
+  // A re-import of our own export adds nothing, but still confirms which
+  // notes made it into that file. Never infer this from the merged session.
+  const apply = (batch: SkyBatch) => mergeInquiryUpdate(batch, { rootCid, notes });
+  return Object.assign(apply, { inquiryCids: replay.inquiryCids });
+}
+
+/** Merge against the *current* session after asynchronous verification. CAR roots
+ * are CID-sorted, not chronological: a child may arrive before its parent. */
+function mergeInquiryUpdate(batch: SkyBatch, update: { rootCid: string; notes: ConstellationNode[] }): SkyBatch {
+  if (batch.rootCid !== update.rootCid) throw new Error('Different sky collection');
+  const nodes = new Map(batch.nodes.map(n => [n.cid, n]));
+  const added = update.notes.filter(n => !nodes.has(n.cid));
+  if (!added.length) return batch;
+  if (batch.blockCids.length + added.length > MAX_CAR_BLOCKS ||
+      batch.blockCids.filter(id => id.startsWith('baguqee')).length + added.length > MAX_NODES + 1) {
+    throw new Error('Not enough room to merge this exchange');
+  }
+  const landings = { ...batch.landings };
+  for (const node of added) {
+    nodes.set(node.cid, node);
+    landings[node.cid] = landRecord(node.cid);
+  }
+  // A detached selector may only become checkable when its subject arrives.
+  for (const node of nodes.values()) if (node.kind === INQUIRY_TYPE) resolvePassage({ nodes }, node.record as InquiryNote);
+  const { edges, unresolved } = buildConstellation('Sky batch', nodes);
+  const ids = added.map(n => n.cid);
+  return { ...batch, nodes: [...nodes.values()], edges, unresolved, landings,
+    blockCids: [update.rootCid, ...[...batch.blockCids.slice(1), ...ids].sort()],
+    inquiryCids: [...(batch.inquiryCids ?? []), ...ids].sort() };
+}
+
+/** The first root remains the sealed source collection. Additional roots are
+ * explicit, session-local notes; never ask the store for arbitrary note CIDs. */
+export async function exportInquiryCar(batch: SkyBatch, base: Uint8Array) {
+  const ids = batch.inquiryCids ?? [];
+  const { roots, blocks } = await readCar(base);
+  if (!batch.rootCid || roots.length !== 1 || roots[0] !== batch.rootCid) throw new Error('Wrong base CAR');
+  const notes = await Promise.all(ids.map(async id => {
+    const node = batch.nodes.find(n => n.cid === id);
+    if (node?.kind !== INQUIRY_TYPE) throw new Error('Missing inquiry');
+    return encodeDagJsonBlockAsync(inquiryNode(id, node.record).record);
+  }));
+  const bytes = encodeCarV1Sync([batch.rootCid, ...ids], [...blocks, ...notes]);
+  if (bytes.length > MAX_SKY_CAR_BYTES) throw new Error('Exchange exceeds replay limit');
+  return bytes;
 }
 
 /** Caller persists fetched manifests/chunks. Only complete, verified sources contribute stars. */
@@ -251,6 +327,7 @@ export async function ingestSkyBatch(
   let fileBytes = 0, payloadBytes = 0;
   const acceptedBlocks = new Set<string>();
   let replayRoot: ConstellationNode | undefined;
+  let inquiryCids: string[] = [];
   const results: Source[] = [], errors: SkyBatch['failures'] = [];
   const landings = new Map<string, ReturnType<typeof landRecord>>();
   function accept(i: number, result: Source) {
@@ -319,6 +396,7 @@ export async function ingestSkyBatch(
         accept(i, result);
         if (result.replay) {
           replayRoot = result.replay.root;
+          inquiryCids = result.replay.inquiryCids;
           errors.push(...result.replay.failures);
         }
         fileBytes += size;
@@ -338,8 +416,21 @@ export async function ingestSkyBatch(
 
   if (replayRoot) {
     landings.set(replayRoot.cid, landRecord(replayRoot.cid));
-    return render(replayRoot);
+    return { ...render(replayRoot), ...(inquiryCids.length ? { inquiryCids } : {}) };
   }
+  // Notes and their sources may arrive in separate files, in either order.
+  // Reject the file carrying an invalid selector, not the document it names.
+  const nodes = new Map(results.flatMap(r => r.nodes).map(n => [n.cid, n]));
+  results.forEach((result, i) => {
+    try {
+      for (const n of result.nodes) if (n.kind === INQUIRY_TYPE) resolvePassage({ nodes }, n.record as InquiryNote);
+    } catch (error) {
+      delete results[i];
+      errors[i] = { source: sources[i]!, error: (error as Error).message };
+      const kept = new Set(results.flatMap(r => r.nodes.map(n => n.cid)));
+      for (const n of result.nodes) if (!kept.has(n.cid)) landings.delete(n.cid);
+    }
+  });
   const batch = render();
   const members = batch.nodes.map(node => node.cid).sort();
   const record = { type: BATCH_TYPE, ...(workspace !== undefined ? { workspace } : {}), extractLinks,

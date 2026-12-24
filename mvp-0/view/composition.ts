@@ -1,6 +1,7 @@
 import { computeDagJsonCid } from '../chronoscope/deliberation.ts';
 import { canonicalJson } from '../storage/cid-codec.ts';
-import { COMPOSITION_TYPE, recordDigest, type Constellation } from './constellation.ts';
+import { buildConstellation, COMPOSITION_TYPE, recordDigest, type Constellation } from './constellation.ts';
+import { INQUIRY_TYPE } from './sky-inquiry-record.ts';
 import { mintAndLandPlace, resolvePreset } from './scene.ts';
 
 // The first palette is deliberately finite. Commit to the actual alphabet,
@@ -42,6 +43,23 @@ export function replayComposition(graph: Constellation, { cid, manifest }: Retur
   }
   if (compose(graph, manifest.composer, assignments).cid !== cid) throw new Error('Noncanonical composition');
   return assignments;
+}
+
+/** A question about a layout necessarily postdates that layout. Reconstruct
+ * exactly the earlier graph, omitting only additional CAR note roots. Never
+ * loosen replayComposition's binding or silently discard an original source. */
+export function replayInquiryLayout(graph: Constellation, extraNotes: readonly string[], saved: ReturnType<typeof compose>) {
+  const visible = new Set(saved.manifest.references.map(ref => ref.cid));
+  const nodes = new Map(graph.nodes);
+  const later: string[] = [];
+  for (const id of extraNotes) {
+    if (visible.has(id)) continue;
+    if (nodes.get(id)?.kind !== INQUIRY_TYPE) throw new Error('Expected an appended inquiry');
+    nodes.delete(id);
+    later.push(id);
+  }
+  const original = buildConstellation(graph.title, nodes);
+  return { assignments: replayComposition(original, saved), later };
 }
 
 // A separate question with two explicit subjects. This result describes

@@ -3,6 +3,7 @@ import styles from './theatre-sky.css';
 import { mountTheatre } from './theatre.js';
 import { extractDeliberationConstellation } from './theatre-graph.ts';
 import { focusConstellation, traceConstellation } from './constellation.ts';
+import { compareSkyRecords } from './sky-inspect.ts';
 import { compareCompositions, compose, landRecord, replayComposition } from './composition.ts';
 import { dom, state } from './state.js';
 import { borrowSkyCamera } from './sky-camera.js';
@@ -148,7 +149,10 @@ export function openTheatre(exit) {
         const frontier = [...select.options].filter(o => trace.boundary.has(o.value)).map(o => o.text);
         const split = frontier.length ? `Rings mark where branches reach a common record: ${frontier.join(', ')}.`
           : trace.shared.size ? 'No distinct branches.' : 'No common inputs.';
-        status.textContent = `${primary} vs ${compare.selectedOptions[0].text} · ${trace.shared.size} shared upstream. ${split}`;
+        const pair = compareSkyRecords(graph, focus, graph.nodes.get(layer.secondaryCid));
+        const verdict = pair.kind === 'history' ? ` First divergence: ${pair.result.firstDivergenceStage}.`
+          : pair.kind === 'decision' ? ` ${pair.result.primaryKinds.join(', ').replaceAll('_', ' ')}.` : '';
+        status.textContent = `${primary} vs ${compare.selectedOptions[0].text} · ${trace.shared.size} shared upstream. ${split}${verdict}`;
       } else {
         status.textContent = `${primary} · ${trace.upstream.size} upstream · ${trace.downstream.size} downstream. Shift-click or choose a second star to compare.`;
       }

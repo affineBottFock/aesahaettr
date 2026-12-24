@@ -1,8 +1,10 @@
 import { focusConstellation } from './constellation.ts';
 import { backend } from './backend.js';
-import { dom, state } from './state.js';
-import { drawOverlay, resize } from './ui.js';
-import { borrowSkyCamera } from './sky-camera.js';
+import { exportInquiryCar, MAX_SKY_CAR_BYTES, readInquiryUpdate } from './sky-ingest.ts';
+import { mountSkyInspector, downloadSky } from './sky-inspector.js';
+import { state } from './state.js';
+import { drawOverlay, setViewMode, centerCameraOnMint } from './ui.js';
+import { skyOutbox } from './sky-outbox.js';
 
 // Pasting never makes a network request. Only an explicit list of URLs is
 // opened; links found in prose, JSON, CARs or downloaded pages stay inert.
@@ -13,7 +15,8 @@ export function showSources(text, files) {
   dialog.className = 'sky-panel';
   dialog.setAttribute('aria-labelledby', 'sourcesTitle');
   dialog.innerHTML = `<form>
-    <div class="sky-row"><strong id="sourcesTitle">New constellation</strong><button type="button" class="btn">Cancel</button></div>
+    <div class="sky-row"><strong id="sourcesTitle">Add sources to this sky</strong><button type="button" class="btn">Cancel</button></div>
+    <p>To follow a conversation, land one exchange CAR first, then choose Watch folder.</p>
     <p>Paste HTTP(S) URLs, one per line, or a single JSON or text document. Only listed URLs will be fetched.</p>
     <textarea rows="6" aria-label="URLs or document" placeholder="Paste here, or drop files…" autofocus></textarea>
     <p>Drop JSON, CAR, Markdown or text files here. Up to 32 sources. 4 MiB per local document, 16 MiB each for files and URL payloads. A single replay CAR can be up to 40 MiB.</p>
@@ -74,26 +77,169 @@ export function showSources(text, files) {
   dialog.showModal();
 }
 
+async function encodeExchange(snapshot) {
+  const base = new Uint8Array(await backend.skyCar(snapshot.rootCid));
+  return snapshot.inquiryCids?.length ? exportInquiryCar(snapshot, base) : base;
+}
+
+// Watching and writing are separate permissions. Only verified note roots merge.
+function liveExchange(panel, signal, getBatch, land, select, outbox) {
+  const watch = panel.querySelector('#watchSky'), pick = panel.querySelector('#refreshSky');
+  const status = panel.querySelector('#liveStatus'), fresh = panel.querySelector('#newNotes');
+  const pending = new Set();
+  let watcher;
+  function showCount() {
+    fresh.hidden = !pending.size;
+    fresh.textContent = `${pending.size} new · View next`;
+  }
+  fresh.onclick = () => select(pending.values().next().value);
+  const stopped = token => signal.aborted || (token && token !== watcher);
+  async function receive(file, token) {
+    if (!/\.car$/i.test(file.name) || file.size > MAX_SKY_CAR_BYTES) throw new Error('Choose a CAR up to 40 MiB');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (stopped(token)) return;
+    const apply = await readInquiryUpdate(bytes, getBatch().rootCid);
+    if (stopped(token)) return;
+    if (!apply) {
+      if (!token) throw new Error('This CAR belongs to a different collection');
+      return;
+    }
+    const before = getBatch(), after = apply(before);
+    outbox.confirmed(apply.inquiryCids);
+    if (before === after) return;
+    const known = new Set(before.inquiryCids);
+    for (const id of after.inquiryCids) if (!known.has(id)) pending.add(id);
+    land(after, true);
+    showCount();
+  }
+  async function manual(file) {
+    if (!file || !getBatch()?.rootCid) return;
+    try {
+      await receive(file);
+      status.textContent = `Checked ${file.name}`;
+    } catch (err) { status.textContent = err.message; }
+  }
+  pick.onchange = () => { manual(pick.files[0]); pick.value = ''; };
+  panel.querySelector('#chooseUpdate').onclick = () => pick.click();
+  panel.ondragover = e => e.preventDefault();
+  panel.ondrop = e => { e.preventDefault(); manual(e.dataTransfer.files[0]); };
+  function stop() {
+    clearTimeout(watcher?.timer);
+    watcher = null;
+    outbox.attach(null);
+    watch.textContent = 'Watch folder';
+    status.textContent = 'Live reload off';
+  }
+  signal.addEventListener('abort', stop, { once:true });
+  async function poll(token) {
+    if (stopped(token)) return;
+    if (!document.hidden) {
+      try {
+        const next = new Map();
+        let failed = 0;
+        for await (const entry of token.folder.values()) {
+          if (stopped(token)) return;
+          if (entry.kind !== 'file' || !/\.car$/i.test(entry.name)) continue;
+          if (next.size >= 512) throw new Error('Archive older files; watch at most 512 CARs');
+          try {
+            const file = await entry.getFile();
+            if (stopped(token)) return;
+            const stamp = `${file.lastModified}:${file.size}`;
+            const cached = token.seen.get(file.name);
+            if (cached?.stamp === stamp && !cached.failed) { next.set(file.name, cached); continue; }
+            const state = { stamp, failed:false };
+            next.set(file.name, state);
+            // Give a partial write one retry. A changed stamp always retries.
+            if (cached?.stamp === stamp && cached.retried) {
+              next.set(file.name, cached); failed++; continue;
+            }
+            state.retried = cached?.stamp === stamp;
+            await receive(file, token);
+          } catch (err) {
+            if (err.name === 'NotAllowedError') throw err;
+            const state = next.get(entry.name);
+            if (state) state.failed = true;
+            failed++;
+          }
+        }
+        if (stopped(token)) return;
+        token.seen = next;
+        const label = `Watching ${token.folder.name} · matching CARs only` + (failed ? ` · ${failed} unreadable` : '');
+        if (status.textContent !== label) status.textContent = label;
+      } catch (err) {
+        if (!stopped(token)) { stop(); status.textContent = `Watch stopped: ${err.message}`; }
+        return;
+      }
+    }
+    if (!stopped(token)) token.timer = setTimeout(() => poll(token), 2000);
+  }
+  watch.disabled = typeof window.showDirectoryPicker !== 'function';
+  if (watch.disabled) status.textContent = window.isSecureContext
+    ? 'Folder access unavailable in this browser. Use Load update or drop a CAR.'
+    : 'Folder access needs localhost or HTTPS. Use Load update or drop a CAR.';
+  watch.onclick = async () => {
+    if (watcher) return stop();
+    try {
+      const folder = await window.showDirectoryPicker({ mode:'read' });
+      if (signal.aborted) return;
+      watch.textContent = 'Stop watching';
+      watcher = { folder, seen:new Map() };
+      outbox.attach(folder);
+      poll(watcher);
+    } catch (err) { if (err.name !== 'AbortError') status.textContent = err.message; }
+  };
+  return { seen(id) { if (pending.delete(id)) showCount(); }, manual };
+}
+
 async function openBatch(urls, docs) {
   const panel = document.createElement('section');
   panel.id = 'skyBatch';
   panel.className = 'sky-panel';
   panel.setAttribute('aria-label', 'Source constellation');
-  panel.innerHTML = `<div class="sky-row"><strong>Landing…</strong><button class="btn" id="frameBatch">Recenter</button>
-    <button class="btn" id="exportBatch" disabled>Save CAR</button><button class="btn" id="leaveBatch">Back</button></div>
-    <div class="sky-row"><label>A<select aria-label="Trace a source"></select></label>
+  panel.innerHTML = `<div class="sky-row"><strong id="batchCount">Landing…</strong>
+    <button class="btn primary" id="newNotes" hidden></button><button class="btn" id="resumeDraft" hidden>Resume draft</button>
+    <button class="btn" id="toggleEdges" aria-pressed="true" title="Show or hide source and inquiry edges">Edges</button>
+    <button class="btn" id="toggleBatch">Minimize</button><button class="btn" id="leaveBatch">Close sources</button></div>
+    <small aria-live="polite" id="writeStatus"></small>
+    <div id="liveSky" hidden><div class="sky-row">
+      <button class="btn" id="watchSky" title="Read local CARs in a dedicated exchange folder every two seconds">Watch folder</button>
+      <button class="btn" id="chooseUpdate">Load update</button><input id="refreshSky" type="file" accept=".car" hidden>
+      <button class="btn" id="exportBatch" disabled>Save CAR</button></div>
+      <small aria-live="polite" id="liveStatus">Watch read-only or load a matching CAR.</small>
+      <div class="sky-row"><button class="btn" id="writeSky" hidden aria-pressed="false">Auto-save on land</button>
+      <button class="btn" id="retrySky" hidden>Save pending</button></div>
+      <small>Each save includes all source files, filenames, failures and landed notes. No drafts or private marks.</small></div>
+    <div class="sky-row" id="pins"><label>A<select aria-label="Trace a source"></select></label>
     <label>B<select aria-label="Compare with" disabled></select></label></div>
-    <p role="status"></p><p class="warning" role="alert"></p>
-    <details><summary>Record and batch root</summary><pre tabindex="0"></pre></details>`;
+    <p class="warning" role="alert"></p>
+    <details id="raw"><summary>Trace details and raw JSON</summary><p role="status"></p><pre tabindex="0"></pre></details>`;
   const el = selector => panel.querySelector(selector);
   const [a, b] = panel.querySelectorAll('select');
   const warning = el('[role=alert]');
   const save = el('#exportBatch');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const layer = { points: [], graph: { nodes:new Map(), edges:[] }, landings:new Map(), lit:new Set(),
+  const layer = { points: [], graph: { nodes:new Map(), edges:[], unresolved:[] }, landings:new Map(), lit:new Set(),
     pulses:new Map(), label: s => s.label.length > 46 ? s.label.slice(0, 45) + '…' : s.label };
-  let rootCid, animation;
-  function select(first = '', second = '') {
+  let rootCid, animation, current;
+  const events = new AbortController();
+  const { signal } = events;
+  const outbox = skyOutbox(panel, signal, encodeExchange);
+  const inspector = mountSkyInspector(panel, layer, {
+    select, signal, redraw:drawOverlay,
+    selectedMint: () => state.mints.find(m => m.id === state.selectedMintId),
+    goTo(cid) {
+      const c = layer.landings.get(cid)?.c;
+      if (!c) return;
+      if (state.viewMode !== 'sky') setViewMode('sky');
+      centerCameraOnMint({ c, baseSpecs:state.baseSpecs });
+    },
+    land(snapshot, cid) {
+      land(snapshot);
+      outbox.landed(snapshot, cid);
+    },
+  });
+  function select(first = '', second = '', live = false) {
+    updates.seen(first); updates.seen(second);
     a.value = layer.focusCid = first;
     b.disabled = !first;
     b.value = layer.secondaryCid = first && first !== second ? second : '';
@@ -102,15 +248,15 @@ async function openBatch(urls, docs) {
     Object.assign(layer, focus);
     el('[role=status]').textContent = !first ? 'Pick a star, then Shift+click another to compare.' : b.value
       ? `Shared ancestors: ${focus.shared.size} · divergence rings: ${focus.boundary.size}`
-      : `${focus.upstream.size} upstream · ${focus.downstream.size} downstream · dotted lines show membership`;
-    const details = el('details');
+      : `${focus.upstream.size} upstream · ${focus.downstream.size} downstream · dotted membership, dashed subjects`;
+    inspector.focus(focus, live);
+    const details = el('#raw');
     details.ontoggle = () => {
       if (!details.open) return;
       const selected = [a.value, b.value].filter(Boolean).map(cid => ({ ...layer.graph.nodes.get(cid), landing: layer.landings.get(cid) }));
       el('pre').textContent = JSON.stringify({ rootCid, selected, ...(b.value ? { boundary: [...focus.boundary] } : {}) }, null, 2);
     };
     if (details.open) details.ontoggle();
-    drawOverlay();
   }
   const lens = {
     pick(x, y, compare) {
@@ -119,41 +265,55 @@ async function openBatch(urls, docs) {
         const d = Math.hypot(point.x - x, point.y - y);
         if (d < distance) { nearest = point.s.cid; distance = d; }
       }
-      if (compare && a.value && nearest) select(a.value, nearest);
+      if (!nearest) return false;
+      if (compare && a.value) select(a.value, nearest);
       else select(nearest === a.value ? '' : nearest);
+      return true;
+    },
+    layer,
+    toggle() {
+      const compact = panel.classList.toggle('compact');
+      el('#toggleBatch').textContent = compact ? 'Sources' : 'Minimize';
     },
     close() {
+      if (dirty() && !confirm('A draft or local note is not confirmed saved. Close sources anyway?')) return false;
+      events.abort();
       cancelAnimationFrame(animation);
       panel.remove();
-      dom.appRoot.classList.remove('inquiry-open');
       state.inquiry = null;
-      camera.restore();
+      drawOverlay();
       document.getElementById('addSources').focus({ preventScroll:true });
+      return true;
     },
   };
-  const camera = borrowSkyCamera(lens);
+  const updates = liveExchange(panel, signal, () => current, land, select, outbox);
+  const dirty = () => outbox.dirty || !!el('textarea[name=body]').value;
+  window.addEventListener('beforeunload', e => {
+    if (dirty()) { e.preventDefault(); e.returnValue = true; }
+  }, { signal });
+  lens.receiveCar = updates.manual;
   state.inquiry = lens;
-  state.constellation = layer;
-  dom.appRoot.classList.add('inquiry-open');
   document.body.append(panel);
-  resize(); camera.frame();
+  if (state.viewMode !== 'sky') setViewMode('sky');
   a.onchange = () => select(a.value);
   b.onchange = () => select(a.value, b.value);
-  el('#frameBatch').onclick = camera.frame;
+  const edges = el('#toggleEdges');
+  edges.onclick = () => {
+    layer.edgesHidden = !layer.edgesHidden;
+    edges.setAttribute('aria-pressed', String(!layer.edgesHidden));
+    drawOverlay();
+  };
+  el('#toggleBatch').onclick = lens.toggle;
   el('#leaveBatch').onclick = lens.close;
-  el('#leaveBatch').focus({ preventScroll:true });
-  window.addEventListener('keydown', e => {
-    e.stopImmediatePropagation();
-    if (e.key === 'Escape') lens.close();
-  }, { capture:true, signal:camera.signal });
+  panel.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.key === 'Escape' && !e.target.closest('input,textarea,select')) lens.toggle();
+  });
   save.onclick = async () => {
     try {
-      const bytes = await backend.skyCar(rootCid);
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(new Blob([bytes], { type:'application/vnd.ipld.car' }));
-      link.download = `${rootCid}.car`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      const snapshot = current;
+      const bytes = await encodeExchange(snapshot);
+      downloadSky(bytes, 'application/vnd.ipld.car', `${rootCid}${snapshot.inquiryCids?.length ? '.exchange' : ''}.car`);
     } catch (err) { warning.hidden = false; warning.textContent = err.message; }
   };
   function animate(now) {
@@ -161,8 +321,8 @@ async function openBatch(urls, docs) {
     drawOverlay();
     animation = layer.pulses.size ? requestAnimationFrame(animate) : null;
   }
-  function land(batch) {
-    if (camera.signal.aborted) return;
+  function land(batch, live = false) {
+    if (signal.aborted) return;
     const { nodes, edges, failures, landings } = batch;
     rootCid = batch.rootCid;
     const first = a.value, second = b.value;
@@ -170,23 +330,28 @@ async function openBatch(urls, docs) {
     if (!reduced) for (const cid of next.keys()) {
       if (!layer.graph.nodes.has(cid)) layer.pulses.set(cid, performance.now() + 750);
     }
-    layer.graph = { nodes:next, edges };
+    current = batch;
+    layer.graph = { nodes:next, edges, unresolved:batch.unresolved };
     layer.landings = new Map(Object.entries(landings));
+    inspector.update(batch);
     for (const input of [a,b]) {
       input.replaceChildren(new Option(input === a ? 'All stars' : 'Compare with…', ''));
       for (const s of nodes) input.add(new Option(`${layer.label(s)} · ${s.cid.slice(-6)}`, s.cid));
     }
     const landed = nodes.length - Number(!!rootCid);
-    el('strong').textContent = `${rootCid ? 'Sealed' : 'Landing…'} · ${landed} record${landed === 1 ? '' : 's'}`;
+    const notes = batch.inquiryCids?.length ?? 0;
+    el('strong').textContent = `${rootCid ? 'Sealed' : 'Landing…'} · ${landed - notes} source${landed - notes === 1 ? '' : 's'}`
+      + (notes ? ` + ${notes} note${notes === 1 ? '' : 's'}` : '');
     warning.textContent = failures.map(f => `${f.source}: ${f.error}`).join('\n');
     warning.hidden = !failures.length;
     save.disabled = !rootCid;
-    select(next.has(first) ? first : '', next.has(second) ? second : '');
+    el('#liveSky').hidden = !rootCid;
+    select(next.has(first) ? first : '', next.has(second) ? second : '', live);
     if (!animation && layer.pulses.size) animation = requestAnimationFrame(animate);
   }
   try {
     const files = await Promise.all(docs.map(async f => ({ name:f.name, bytes:new Uint8Array(await f.arrayBuffer()) })));
-    if (!camera.signal.aborted) land(await backend.ingestSources({ urls, files }, land));
+    if (!signal.aborted) land(await backend.ingestSources({ urls, files }, land));
   } catch (err) {
     el('strong').textContent = 'Not sealed';
     warning.hidden = false;

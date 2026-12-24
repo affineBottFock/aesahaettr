@@ -23,7 +23,7 @@ export function borrowSkyCamera(lens) {
   window.addEventListener('resize', frame, { signal });
   let touch;
   dom.stage.addEventListener('pointerdown', e => {
-    if (e.pointerType !== 'touch' || !e.target.matches('canvas, .stage')) return;
+    if (e.pointerType !== 'touch' || !e.target.matches('#overlayCanvas, #mandelCanvas, .stage')) return;
     touch = { x:e.clientX, y:e.clientY, moved:false };
     e.preventDefault();
   }, { signal });

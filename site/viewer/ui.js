@@ -1,6 +1,6 @@
 // UI Panels, HUD, Inspector, Breadcrumbs, Populated Bases, Mint/API Actions & Replay
 
-import { backend, resolveMediaContentUrl } from "./backend.js";
+import { backend, prefetchCivicAct, resolveMediaContentUrl } from "./backend.js";
 import {
   getBrowserWasmVerifier,
   hexToBytes,
@@ -38,6 +38,8 @@ import {
 } from "./render3d.js";
 import {
   DESCENT_RADIUS,
+  PORTAL_ENTER_RHO,
+  PORTAL_EXIT_RHO,
   MAX_IN_BASE_RHO,
   aimCameraAtCamDir,
   aimCameraAtDir,
@@ -51,7 +53,10 @@ import {
   formatLensLabel,
   getActiveChildPortals,
   getMintDrawCoord,
+  isAlignedPortal,
   isLocalRebaseMode,
+  nextSkyLineage,
+  skyLevel,
   passesActiveLens,
   resetSkyLorentz,
   showToast,
@@ -59,9 +64,10 @@ import {
   truncateMiddle,
 } from "./state.js";
 
-export function drawOverlay() {
+export function drawOverlay(flightStep = 0) {
+  if (state.viewMode !== "sky") state.leafApproach = null;
   if (state.viewMode !== "2d") {
-    draw3DOverlay();
+    draw3DOverlay(typeof flightStep === 'number' ? flightStep : 0);
     drawMinimap();
     return;
   }
@@ -87,7 +93,7 @@ export function resize() {
 // Seamless Horizonless Portal Transit + Hyperbolic Flight
 // ---------------------------------------------------------------------------
 
-/** Run a short rAF aperture bloom + continuous H³ settle after entering or ascending a base. */
+/** Settle the camera after entering or ascending a base. */
 export function triggerPortalTransitAnimation(kind = "enter", opts = {}) {
   if (state.viewMode !== "sky") return;
   if (state.flyAnimRafId) {
@@ -96,7 +102,6 @@ export function triggerPortalTransitAnimation(kind = "enter", opts = {}) {
   }
   const durationMs = opts.durationMs ?? 360;
   const startedAt = performance.now();
-  state.portalTransit = { kind, startedAt, durationMs };
 
   // Compute gentle arrival glide: entering settles softly from slight pullback into panoramic view;
   // ascending glides softly outward from the portal just exited.
@@ -116,7 +121,6 @@ export function triggerPortalTransitAnimation(kind = "enter", opts = {}) {
     if (t < 1) {
       state.flyAnimRafId = requestAnimationFrame(tick);
     } else {
-      state.portalTransit = null;
       state.flyAnimRafId = null;
       drawOverlay();
     }
@@ -191,6 +195,10 @@ export async function flyHyperbolic(stepRho, allowDiscovery = false) {
   const discoveryEnabled = allowDiscovery && treadmillOn;
 
   if (stepRho > 0) {
+    // Ignore trackpad momentum after arrival; pulling back or turning re-arms flight.
+    if (treadmillOn && !discoveryEnabled && state.leafApproach?.opened &&
+        state.leafApproach.travel >= PORTAL_ENTER_RHO) return;
+    if (discoveryEnabled) state.leafApproach = null;
     if (state.flightRho < MAX_IN_BASE_RHO || state.signedFlightRho < 0) {
       const clampedStep =
         state.signedFlightRho < 0
@@ -201,23 +209,40 @@ export async function flyHyperbolic(stepRho, allowDiscovery = false) {
       showToast("f64 horizon in active base (ρ=32) — zoom through a portal or hold Ctrl+Zoom", 1800);
     }
 
-    // Seamless Horizonless Zoom-Through: ONLY when genuinely flying FORWARD (`signedFlightRho >= 2.0`)
-    // straight into the single crosshair-focused dilated portal aperture!
-    if (treadmillOn && state.viewMode === "sky" && state.signedFlightRho >= 2.0 && now - state.lastHandoffAt > 560) {
+    // Resolve both kinds of target from the freshly projected frame. An Act
+    // star can share the exact coordinates of its underlying child portal.
+    keepLockedTargetCentered();
+    drawOverlay(discoveryEnabled ? 0 : stepRho);
+    updateHud();
+    const approach = state.leafApproach;
+    if (approach && !discoveryEnabled) {
+      const { mint, travel } = approach;
+      if (approach.opened) return;
+      if (travel >= PORTAL_ENTER_RHO && now - state.lastHandoffAt > 560) {
+        approach.opened = true;
+        state.lastHandoffAt = now;
+        state.keysDown.clear();
+        if (mint.civicIdPath) {
+          drawOverlay(); // Clear the approach hint even with reader camera sync off.
+          window.dispatchEvent(new CustomEvent('aesa:open-civic-act', { detail: { idPath: mint.civicIdPath } }));
+        } else {
+          selectMint(mint.id);
+          toggleBaseDocumentMinimized(false);
+          toggleBaseDocumentOverlay(true);
+          document.querySelector('#docBody .active-star')?.scrollIntoView({ block:'center' });
+        }
+      } else if (mint.civicIdPath && travel >= PORTAL_ENTER_RHO * .4 && !approach.prefetched) {
+        approach.prefetched = true;
+        prefetchCivicAct(mint.civicIdPath);
+      }
+      return;
+    }
+
+    // Seamless portal transit only on genuine forward flight.
+    if (treadmillOn && state.viewMode === "sky" && state.signedFlightRho >= PORTAL_ENTER_RHO && now - state.lastHandoffAt > 560) {
       const w = dom.stage.clientWidth;
       const h = dom.stage.clientHeight;
-      const cx0 = w * 0.5;
-      const cy0 = h * 0.5;
-      let centeredPortal = null;
-      let bestDist = Infinity;
-      for (const vp of state.visiblePortals || []) {
-        if (!vp.portal?.populated || !vp.isFocus) continue;
-        const d = Math.hypot(vp.sx - cx0, vp.sy - cy0);
-        if ((vp.align ?? 0) > 0.94 && (vp.aperturePx || 0) >= 64 && d < Math.max(56, (vp.aperturePx || 24) * 0.72) && d < bestDist) {
-          bestDist = d;
-          centeredPortal = vp.portal;
-        }
-      }
+      const centeredPortal = state.visiblePortals.find(v => isAlignedPortal(v, w, h))?.portal;
       if (centeredPortal) {
         state.transitionBusy = true;
         state.lastHandoffAt = now;
@@ -237,8 +262,8 @@ export async function flyHyperbolic(stepRho, allowDiscovery = false) {
 
     if (discoveryEnabled && state.signedFlightRho > 0 && r >= DESCENT_RADIUS && now - state.lastHandoffAt > 420) {
       await attemptLineageDescent();
-      return;
     }
+    return;
   } else if (stepRho < 0) {
     // True signed hyperbolic pull-back:
     //   - When flying forward (`signedFlightRho > 0`), zoom-out smoothly unwinds forward flight.
@@ -256,7 +281,7 @@ export async function flyHyperbolic(stepRho, allowDiscovery = false) {
 
     if (
       !atRoot &&
-      state.signedFlightRho <= -1.25 &&
+      state.signedFlightRho <= -PORTAL_EXIT_RHO &&
       (discoveryEnabled || treadmillOn) &&
       now - state.lastHandoffAt > 560
     ) {
@@ -265,7 +290,7 @@ export async function flyHyperbolic(stepRho, allowDiscovery = false) {
     }
   }
   keepLockedTargetCentered();
-  drawOverlay();
+  drawOverlay(stepRho);
   updateHud();
 }
 
@@ -944,53 +969,69 @@ export function updateHud() {
 export function renderBreadcrumbs() {
   const el = document.getElementById("breadcrumbs");
   el.innerHTML = "";
-  const rootCrumb = document.createElement("span");
-  rootCrumb.className = "crumb";
-  rootCrumb.textContent = "Root M";
-  rootCrumb.addEventListener("click", () => setContainerStack([], "force", { resetFlight: true }));
-  el.appendChild(rootCrumb);
-
-  state.baseSpecs.forEach((spec, idx) => {
-    const sep = document.createElement("span");
-    sep.className = "crumb-sep";
-    sep.textContent = "→";
-    el.appendChild(sep);
-
-    const c = document.createElement("span");
-    c.className = "crumb";
-    c.textContent = spec.label || `P${spec.B0.length}(${spec.B0})`;
-    c.addEventListener("click", () => setContainerStack(state.baseSpecs.slice(0, idx + 1), "force", { resetFlight: true }));
-    el.appendChild(c);
+  const lineage = document.getElementById('omniLineage');
+  lineage.replaceChildren();
+  const labels = ['Root M', ...state.baseSpecs.map(s => s.label || `P${s.B0.length}(${s.B0})`)];
+  labels.forEach((label, depth) => {
+    const go = () => setContainerStack(state.baseSpecs.slice(0, depth), 'force', { resetFlight:true });
+    if (depth) {
+      const sep = document.createElement('span');
+      sep.className = 'crumb-sep';
+      sep.textContent = '→';
+      el.append(sep);
+      lineage.append(' → ');
+    }
+    const crumb = document.createElement('span');
+    crumb.className = 'crumb';
+    crumb.textContent = label;
+    crumb.onclick = go;
+    el.append(crumb);
+    const current = depth === state.baseSpecs.length;
+    const step = document.createElement(current ? 'span' : 'button');
+    step.textContent = label;
+    if (current) step.setAttribute('aria-current', 'location');
+    else step.onclick = go;
+    lineage.append(step);
   });
-
-  document.getElementById("stepOutBtn").disabled = state.baseSpecs.length === 0;
+  lineage.scrollLeft = lineage.scrollWidth;
+  document.getElementById('stepOutBtn').disabled = state.baseSpecs.length === 0;
   state.containerLabel = formatContainerLabel(state.baseSpecs);
-  document.getElementById("omniBaseInput").placeholder = `base (empty = ${state.containerLabel})`;
   updateHud();
 }
 
-export async function setContainerStack(newSpecs, focusCamera = true, opts = {}) {
-  const prevDepth = state.baseSpecs.length;
-  // Snapshot outgoing outer-shell stars/portals when descending so the parent sky stays
-  // softly visible in the periphery instead of snapping into an opaque black void!
-  if (newSpecs.length > prevDepth) {
-    const ghosts = [];
-    for (const pt of (state.planPortals || []).slice(0, 32)) {
-      if (pt.localCenter && Number.isFinite(pt.localCenter.re) && Number.isFinite(pt.localCenter.im)) {
-        ghosts.push({ re: pt.localCenter.re, im: pt.localCenter.im, kind: "portal" });
-      }
+export function updateSkyLineage(next, refresh = false) {
+  const levels = refresh ? new Array(next.length) : nextSkyLineage(
+    state.baseSpecs, next, state.skyLineage, state.planPortals, state.mints,
+  );
+  state.skyLineage = levels;
+  // Hover belongs to the outgoing projection, never to its replacement.
+  const hoverSearch = document.getElementById('skyHoverSearch');
+  hoverSearch.classList.remove('open');
+  hoverSearch.setAttribute('aria-hidden', 'true');
+  // Direct jumps (including Atlas and mint links) can skip several frames.
+  // Fill only missing prefixes, without changing the active page or emitting visits.
+  // Bound background reads even for arbitrarily deep repeated χ steps.
+  async function fillMissing() {
+    const depths = [0];
+    for (let i = next.length - 1; i > 0 && depths.length < 8; i--) depths.push(i);
+    for (const depth of depths) {
+      if (state.skyLineage !== levels) return;
+      if (levels[depth]) continue;
+      try {
+        const frame = await backend.frame({ baseSpecs:next.slice(0, depth), maxActiveMints:48,
+          timelineModulus:String(state.lensModulus), timelineResidue:String(state.lensResidue) });
+        if (state.skyLineage !== levels) return;
+        levels[depth] = skyLevel(frame.portals, frame.mints);
+        drawOverlay();
+      } catch { /* A missing backdrop must not interrupt navigation. */ }
     }
-    for (const m of (state.mints || []).slice(0, 48)) {
-      const c = getMintDrawCoord(m);
-      if (c && Number.isFinite(c.re) && Number.isFinite(c.im)) {
-        ghosts.push({ re: c.re, im: c.im, kind: "star" });
-      }
-    }
-    state.parentSkyContext = ghosts;
-  } else if (newSpecs.length === 0) {
-    state.parentSkyContext = [];
   }
+  // Queue the destination read first; never hold up the active sky for context.
+  if (next.length && levels.includes(undefined)) queueMicrotask(fillMissing);
+}
 
+export async function setContainerStack(newSpecs, focusCamera = true, opts = {}) {
+  updateSkyLineage(newSpecs);
   state.baseSpecs = newSpecs;
   state.highPrecReStr = null;
   state.highPrecImStr = null;
@@ -2631,6 +2672,7 @@ export function applyPruferLens(modStr, resStr, color = "#f59e0b") {
     state.lensModulus = q;
     state.lensResidue = r;
     state.lensColor = color;
+    updateSkyLineage(state.baseSpecs, true);
     document.getElementById("lensModulus").value = q.toString();
     document.getElementById("lensResidue").value = r.toString();
     // Refresh the active frame's ProjectionPlan under the new Prüfer lens (portal counts/open-chi)

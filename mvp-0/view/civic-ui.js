@@ -14,7 +14,7 @@
 //         Bundle CID, Section CID), bidirectional Citation/Amendment Graph (Cites / Cited By),
 //         and "Pin to #camSphere Sky" button (lands the Act's real Layer-0 mints in the sky!)
 
-import { backend } from "./backend.js";
+import { backend, readCivicAct } from "./backend.js";
 import { baseSpecsKey, showToast, state } from "./state.js";
 import {
   centerCameraOnMint,
@@ -451,6 +451,7 @@ export async function openCivicAct(idPath, targetSectionUri = null, pushHistory 
     }
     setReaderOpen(true);
     civicState.hudVisible.doc = true;
+    civicState.hudShaded.doc = false;
     clearStaleReaderPanelsForLoad(idPath);
 
     civicState.loadingActId = idPath;
@@ -464,7 +465,7 @@ export async function openCivicAct(idPath, targetSectionUri = null, pushHistory 
     }, 350);
     updateCivicLoadingDisplay();
 
-    const data = await backend.civicAct(idPath);
+    const data = await readCivicAct(idPath);
     if (civicState.loadingSeq !== seq) return; // superseded by a newer click
 
     stopCivicLoadingIndicator();
@@ -876,7 +877,6 @@ async function syncSkyToActBeingRead(idPath, yearBaseSpecs) {
     if (state.flyAnimRafId) {
       cancelAnimationFrame(state.flyAnimRafId);
       state.flyAnimRafId = null;
-      state.portalTransit = null;
     }
     const star = state.mints.find((m) => m.civicIdPath === idPath);
     if (star) {
@@ -949,10 +949,9 @@ let hoverHideTimer = null;
 
 export function updateSkyHoverSearch(target, screenX, screenY) {
   const pill = document.getElementById("skyHoverSearch");
-  const scopeEl = document.getElementById("skyHoverScope");
   const inputEl = document.getElementById("skyHoverInput");
   const resEl = document.getElementById("skyHoverResults");
-  if (!pill || !scopeEl || !inputEl || !resEl) return;
+  if (!pill || !inputEl || !resEl) return;
 
   // Keep pill pinned while user is actively typing or hovering over the pill itself
   if (pill.matches(":hover") || document.activeElement === inputEl) return;
@@ -979,9 +978,9 @@ export function updateSkyHoverSearch(target, screenX, screenY) {
     pill.classList.remove("open");
     return;
   }
-  const changed = !civicState.hoverScope || civicState.hoverScope.key !== scope.key;
+  const changed = !pill.classList.contains('open') || civicState.hoverScope?.key !== scope.key;
   civicState.hoverScope = scope;
-  scopeEl.textContent = `⌕ ${scope.label}`;
+  inputEl.setAttribute('aria-label', `Search ${scope.label}`);
   inputEl.placeholder = scope.placeholder;
   if (changed) {
     resEl.innerHTML = "";
@@ -993,7 +992,7 @@ export function updateSkyHoverSearch(target, screenX, screenY) {
   const sw = stage ? stage.clientWidth : window.innerWidth;
   const sh = stage ? stage.clientHeight : window.innerHeight;
   const left = Math.min(Math.max(12, screenX + 20), Math.max(12, sw - 260));
-  const top = Math.min(Math.max(54, screenY - 18), Math.max(54, sh - 120));
+  const top = Math.min(Math.max(54, screenY + 8), Math.max(54, sh - 120));
   pill.style.left = `${Math.round(left)}px`;
   pill.style.top = `${Math.round(top)}px`;
   pill.classList.add("open");
@@ -1059,6 +1058,7 @@ async function runSkyHoverSearch() {
       ...(scope.yearMin ? { yearMin: scope.yearMin } : {}),
       ...(scope.yearMax ? { yearMax: scope.yearMax } : {}),
     });
+    if (scope.key !== civicState.hoverScope?.key || inputEl.value.trim() !== q) return;
     const hits = res.hits || [];
     if (hits.length === 0) {
       resEl.innerHTML = `<div class="civic-muted" style="padding:6px;font-size:11px;">No matches in ${escHtml(scope.label)}</div>`;
@@ -1093,16 +1093,7 @@ async function handlePinCurrentActToSky() {
   try {
     const res = await backend.civicPinAct(act.entry.idPath);
     if (res.dag) state.dagSummary = res.dag;
-    if (res.frame) {
-      const fr = res.frame;
-      if (Array.isArray(fr.mints)) state.mints = fr.mints;
-      if (fr.plan) state.projectionPlan = fr.plan;
-      if (Array.isArray(fr.portals)) state.planPortals = fr.portals;
-      if (Array.isArray(fr.containers)) state.workspaceContainers = fr.containers;
-      if (typeof fr.totalActiveMints === "number") state.totalActiveMints = fr.totalActiveMints;
-      if (typeof fr.totalWorkspaceMints === "number") state.totalWorkspaceMints = fr.totalWorkspaceMints;
-      if (typeof fr.totalWorkspaceWireBytes === "number") state.totalWorkspaceWireBytes = fr.totalWorkspaceWireBytes;
-    }
+    // Keep the outgoing frame intact until setContainerStack captures it.
     setReaderOpen(false);
     await setContainerStack(res.baseSpecs || [], "force", { resetFlight: true, skipVisitEmit: true });
     renderBreadcrumbs();
