@@ -10,7 +10,7 @@
 
 [![Characters arranged across the sky in Æsahættr’s Black Sky view](./static/sky_dome_ascii_crop.jpg)](https://aesahaettr.com)
 
-**The DB is its own interface.** In the sky, open **Theatre** and choose **Act III**. Switch from **Canonical** to **By observer**. The references to Bree’s and Dale’s decisions move into different neighbourhoods. The water survey they both read is still one record. Select a star to trace its inputs.
+**The DB is its own interface.** In the sky, open **Theatre** ([standalone](https://aesahaettr.com/theatre.html) or inside `#camSphere`) and choose **Act III**. Switch from **Canonical** to **By observer**. The references to Bree’s and Dale’s decisions move into different neighbourhoods. The water survey they both read is still one record. Select a star to trace its inputs, or open **Sources** to drop local files, CARs, or URLs into the same sky, compare two stars, select exact passages, and exchange portable offline inquiry notes (`aesa-sky-inquiry-v1`).
 
 *Press `B` outside the Theatre to toggle Black Sky. Changing the view leaves the addresses intact.*
 
@@ -80,6 +80,7 @@ bash mvp-0/scripts/demo-chronoscope-offline.sh
 Built on the same frozen core (`core/` v0.4) and Layer-1 CAR witness format — usable on their own:
 
 - **Zero-import WASM Verifier** ([`verify.html`](https://aesahaettr.com/verify.html) · [`site/verify.html`](./site/verify.html)) — standalone browser and Node checker compiled from formally checked Bend 2 modules (`aesa-verifier.wasm`, 32 KiB Brotli, zero libc/WASI).
+- **Deliberation Theatre** ([`theatre.html`](https://aesahaettr.com/theatre.html) · [`site/theatre.html`](./site/theatre.html)) — self-contained offline replay of *The mill at Bywater*, separating evidence possession, bounded inspection, acknowledgement, and care across two observer histories.
 - **Chronoscope** ([`CHRONOSCOPE.md`](./CHRONOSCOPE.md)) — offline evidence packaging, cross-shard inquiry replay, and observer-owned selective re-evaluation for the supported legislative and repository examples.
 - **Blind Witness Relay (BWR)** ([`docs/04-api-and-cli.md`](./docs/04-api-and-cli.md#3-blind-witness-relay-bwr--encrypted-folder-sync-relay)) — ciphertext-only CAR v1 relay with zero-KYC HTTP `402` rails (`L402`/`XMR402`) and two-way encrypted folder sync (`aesa watch`).
 

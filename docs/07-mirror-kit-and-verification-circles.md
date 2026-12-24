@@ -17,7 +17,7 @@
 
 ## 2. Single-Page Mirror Kit (Mirror `site/` in 1 Command)
 
-The entire static bundle in `site/` (~1.2 MiB uncompressed, including the 250 KiB zero-import `aesa-verifier.wasm`, the 183 KiB self-hosting `aesa-core.car` kernel quine, the Web Worker, and the `$0` WebRTC/Nostr swarm client) runs offline or from any static file server.
+The entire static bundle in `site/` (~2.0 MiB uncompressed, including `site/index.html`, `site/chronoscope.html`, `site/theatre.html`, `site/verify.html`, the 251 KiB zero-import `aesa-verifier.wasm`, the 183 KiB self-hosting `aesa-core.car` kernel quine, the Web Worker, and the `$0` WebRTC/Nostr swarm client) runs offline or from any static file server.
 
 ### Rebuild `site/` from source (optional)
 ```bash

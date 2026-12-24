@@ -18,7 +18,8 @@ Check the exit status first. Success requires `ok: true`. Progress goes to stder
 - `node scripts/seal-identity.mjs --verify` checks the bundled signed statements against the bundled public keys. This does **not** sign or authenticate the checkout.
 - `bash scripts/demo-chronoscope-offline.sh` exercises comparison, discovery, full and delta replay, then repository observation. The release check expects seven mapped capabilities and review counts of 1, 0, 0, 1 for a relevant, repeated, unrelated and contradictory observation respectively. Mapping a dependency does not execute its test.
 - `node scripts/probe-distinction.mjs --json` emits the observations, minimal witnesses and recovery costs below.
-- `npm test` runs TypeScript, the frozen-core import boundary check and Vitest. The release command requires a nonempty suite with every test passing. The JSON counts come from this run, not a stored total.
+- `npm test` runs TypeScript, the frozen-core import boundary check, the Markdown math delimiter check (`check:math`), and Vitest. The release command requires a nonempty suite with every test passing. The JSON counts come from this run, not a stored total.
+- `npm run check:bend` (when the Bend 2 toolchain is installed) runs `bend --check-only` across all 16 Bend 2 modules (53 law declarations, including `observation.bend`, `community_loss.bend`, `deliberation.bend`, and `inspection.bend`).
 - `npm run --silent bench:replay` rebuilds the evidence and measures replay. The broader `npm run bench` is separate and is not a release gate.
 
 ## What is exhaustive?

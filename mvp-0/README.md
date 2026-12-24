@@ -44,7 +44,7 @@ core/          Layer 0 — 13 pure-bigint files, zero numerics/external imports
 numerics/      Derived geometry (directed-rounding interval arithmetic, Krawczyk certifier, ray landing, Green potential, FrameStack, perturbation, H³/S³)
 storage/       Layer 1 — atomic CIDv1 IPLD blockstore, CAR v1, batched WitnessDagStore, CrossProfileIndexer, SpectralBroker, DFT wave headers, AESA media
 civic/         Statutory shard reader, raw/normalized clause diff, reciprocal-delta probe, multi-shard inquiry resolver & deduplicated CAR evidence packages
-chronoscope/   Observer-owned premise → dependent selective re-evaluation ledger & Corpus Two repository capability graph (`repo-aesa`)
+chronoscope/   Observer-owned premise → dependent selective re-evaluation ledger, deliberation & bounded-inspection kernels (`deliberation.ts`, `inspection.ts`), & Corpus Two repository capability graph (`repo-aesa`)
 fixtures/      Committed offline fixtures (`chronoscope-uk-mini/` 92 KB fixture + pinned roots)
 transport/     Live libp2p mesh (TCP/Noise/Yamux/GossipSub/mDNS + /aesa/v1/car-sync/1.0.0) & Kubo/IPFS gateway bridge
 relay/         Multi-tenant Blind Witness Relay (HTTP 402 L402/XMR402 rails, strict AENC blind mode, quotas) & encrypted folder sync (`aesa watch`)
@@ -52,10 +52,10 @@ session/       Bounded pagination (`bounds.ts`), frame `ProjectionPlan` (`open-c
 userland/      Deterministic `CutProfile` v1 (`cut.ts`), self-hosting mathematical quine (`self-quine.ts`), AEAD payload encryption (`crypto.ts`: AES-256-GCM + scrypt), & envelopes (Ed25519, ML-DSA-44/65, SLH-DSA)
 api/           Versioned REST v1 + JSON-RPC 2.0 + `0x84` & CAR v1 streams + broker/indexer/certify routes + incremental delta sync
 cli/           Headless scriptable `aesa` CLI (`npm run aesa`)
-view/          Dual-runtime #camSphere SO⁺(3,1) sky-dome & 2D explorer (`backend.js` over Node HTTP OR zero-server Web Worker + IndexedDB `browser-worker.ts`/`browser-store.ts`) + $0 serverless WebRTC/Nostr P2P swarm (`swarm-client.ts`/`swarm-protocol.ts`/`nostr-sign.ts`) + pointer/checksum inspector & Base Document Reader (`pointer-utils.js`) + browser WASM verifier + broker discovery + disposable landing cache
-scripts/       Offline demo (`demo-chronoscope-offline.sh`), Chronoscope CLIs (`query-uk.mjs`, `probe-parallels.mjs`, `resolve-inquiry.mjs`, `chronoscope-repo.mjs`), site & quine builders (`build-site.mjs`, `mint-self.mjs`), `bench.ts`, `check-boundary.mjs`, `seal-identity.mjs`
-bend/          11 formally checked Bend 2 modules (`ALL PROOFS CHECK`), freestanding zero-import `wasm/aesa-verifier.wasm` (32 KiB Brotli) & TS loader (`wasm-verifier.ts`)
-tests/vectors/ Verification test suites covering Layer 0, numerics, Layer 1, relay, P2P, WASM, and Chronoscope §1–§4
+view/          Dual-runtime #camSphere SO⁺(3,1) sky-dome & 2D explorer (`backend.js` over Node HTTP OR zero-server Web Worker + IndexedDB `browser-worker.ts`/`browser-store.ts`) + universal record constellations, authored neighbourhood compositions, Deliberation Theatre (`theatre-sky.js`), Sources overlay & portable inquiry CARs (`constellation.ts`, `composition.ts`, `sky-ingest.ts`, `sky-inquiry-record.ts`, `sky-inspect.ts`, `sky-inspector.js`, `sky-outbox.js`) + $0 serverless WebRTC/Nostr P2P swarm (`swarm-client.ts`/`swarm-protocol.ts`/`nostr-sign.ts`) + pointer/checksum inspector & Base Document Reader (`pointer-utils.js`) + browser WASM verifier + broker discovery + disposable landing cache
+scripts/       Offline demo (`demo-chronoscope-offline.sh`), Chronoscope CLIs (`query-uk.mjs`, `probe-parallels.mjs`, `resolve-inquiry.mjs`, `chronoscope-repo.mjs`), site, Chronoscope, Theatre & quine builders (`build-site.mjs`, `build-chronoscope.mjs`, `build-theatre.mjs`, `mint-self.mjs`), `bench.ts`, `check-boundary.mjs`, `check-bend.mjs`, `fix-math-md.mjs`, `seal-identity.mjs`
+bend/          16 formally checked Bend 2 modules (53 laws, `ALL PROOFS CHECK`), freestanding zero-import `wasm/aesa-verifier.wasm` (32 KiB Brotli) & TS loader (`wasm-verifier.ts`)
+tests/vectors/ Verification test suites covering Layer 0, numerics, Layer 1, relay, P2P, WASM, Chronoscope §1–§4, deliberation/inspection, Theatre, and sky constellations/inquiries
 ```
 
 ## Commands
@@ -72,7 +72,9 @@ npm run --silent bench:replay           # only the mini-fixture benchmark (no in
 node scripts/probe-distinction.mjs      # 256 evidence subsets × 9 checks; add --json for all states
 npm run typecheck                       # strict TypeScript check across all layers
 npm run check:boundary                  # enforces core/ purity (zero numerics/external imports)
-npm test                                # runs all verification suites
+npm run check:math                      # verifies Markdown math delimiters across docs
+npm run check:bend                      # checks all 16 Bend 2 modules / 53 laws (requires bend)
+npm test                                # runs pretest checks and all verification suites
 npm run bench                           # end-to-end storage, AEAD, 0x84, Krawczyk, indexer, CAR v1, HTTP & libp2p benchmark
 ```
 
@@ -92,7 +94,8 @@ npm run aesa -- --help                  # headless CLI (mint, cut, verify, certi
 npm run mint:self                       # writes ../site/aesa-core.car (all 13 frozen core/ files + SHA-256 round-trip check)
 npm run build:wasm                      # rebuilds bend/wasm/aesa-verifier.wasm from Bend 2 (requires bend, clang, wasm-ld)
 npm run build:chronoscope               # rebuild only ../site/chronoscope.html, including the offline UK example
-npm run build:site                      # build the viewer and Chronoscope; also regenerates ../site/genesis.car
+npm run build:theatre                   # rebuild ../site/theatre.html plus viewer Theatre and Sources lenses
+npm run build:site                      # build the viewer, Chronoscope, and Theatre; also regenerates ../site/genesis.car
 ```
 
 ## Embedding in an App
