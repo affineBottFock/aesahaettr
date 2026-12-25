@@ -60,7 +60,7 @@ function sourceCheck(recipe, car, cache) {
   });
 }
 
-async function coverage(opts) {
+export async function coverage(opts, onPage) {
   if (!opts.shift || !opts.inventory || !opts['inventory-sha256'] || !!opts.manifest !== !!opts['manifest-sha256']) throw Error(usage);
   if (opts.manifest) pinnedReadings(opts.manifest, opts['manifest-sha256']);
   const path = name => join(opts.shift, name);
@@ -174,6 +174,7 @@ async function coverage(opts) {
         groups.set(row.id, { status:row.status, kind:row.need.kind, blockCids:row.blockCids });
         for (const sub of row.subscribers) corpora.get(sub.origin.corpusId).subscriptions++;
       }
+      onPage?.(page);
     }
   }
   const totals = bucket();

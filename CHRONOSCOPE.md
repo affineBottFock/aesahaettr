@@ -51,7 +51,29 @@ In ~1.5 seconds against the committed 92 KB offline fixture (`mvp-0/fixtures/chr
    - Scans this repository as Corpus Two (`cap:0a-graph` through `cap:4-observer-ledger`, connecting each documented capability anchor below → implementation module → CLI script → regression test).
    - Seeds file-presence chains honestly as `mapped` (reserving `verified` for scoped execution runs) and demonstrates `relevant` (prompts **1/7** affected capability, skips 6), `duplicate` (prompts **0/7**), `unrelated` (prompts **0/7**), and `contradictory` (prompts **1/7**, preserving every historical conclusion revision via `supersedesConclusionCid`). Revert handling (`A -> B -> B -> A`) is covered in `tests/vectors/chronoscope-observer.test.ts`.
 
-### Full UK Atlas Measurements (Requires Separate Local Corpus)
+### UK audit replay
+
+**[What can we reconstruct from the UK Law Atlas?](./docs/uk-audit/report.md)** The 15 December 2026 snapshot yielded 3,888 within-slice questions across 746 slices. The report separates what replay verified from what remains unexplained. It includes the original Scotland / Northern Ireland discrepancy, eight dated readings and a Welsh case where the reader abstained. Unlike the miniature above, these are real archive receipts.
+
+From `mvp-0/` with Node.js 24+ and dependencies installed (`npm ci` once), run `npm run replay:audit` offline. It checks the pinned report manifest, both original inquiries against inventory roots, and the dated XML extracts against the saved readings. No atlas, model or live publisher is needed. Verify the release pin independently if you do not trust the checkout. The SHA-256 of `docs/uk-audit/SHA256SUMS` is `6e5e5a61a14124c7e3bd743ab3040603b899791dc9d90c75dcd1f74ae4c1d2f4`.
+
+**Full reproduction** needs the separate pinned atlas, several GiB of free disk and new output paths. From the same directory, set `ATLAS` to the directory containing `atlas-catalog.json`. The revision argument is the original experiment label; the scripts also bind source hashes. A change to the pinned experiment must not silently replace the report.
+
+```sh
+set -eu
+out=$(mktemp -d)
+set -- --atlas "$ATLAS" --pins fixtures/uk-2026-12-15.pins.json --revision cb543c4
+node scripts/inventory-uk.mjs "$@" --out "$out/inventory"
+inv=$out/inventory/coverage.json
+node scripts/shift-uk.mjs "$@" --inventory "$inv" --seed 12F.4-within-v1 \
+  --inventory-sha256 270ca870901f8b59280e1364c9f1d38cc81688dec6d1ae92866f931116db07d9 --out "$out/within"
+node scripts/audit-uk.mjs --inventory "$inv" --shift "$out/within" --out "$out/report"
+diff -r ../docs/uk-audit "$out/report"
+```
+
+The generator accepts only this completed run. It rechecks all case acknowledgements and evidence, uses the public eight-source manifest in `fixtures/uk-audit-dates/`, and omits bulk case archives and machine-specific logs. The original atlas-only outcome and later dated supplement remain separate. For publication, the human maintainer should review the scope, attribution, source metadata and exceptions, then record approval of the manifest digest in the release commit.
+
+### Earlier two-corpus measurements (requires separate local corpus)
 
 The demo above runs offline from a fresh checkout using the bundled fixture. The measurements below were recorded against a separate local full UK legislation atlas (`../data/uk/atlas`, `uk-ukpga` + `uk-uksi`, not included in this repository; full published archive and WebSeed `.torrent` hosted at [Internet Archive (`aesa-uk-law-atlas-v1`)](https://archive.org/details/aesa-uk-law-atlas-v1)):
 

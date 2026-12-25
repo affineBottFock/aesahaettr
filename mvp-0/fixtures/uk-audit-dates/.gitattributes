@@ -1,0 +1,2 @@
+# Preserve exact compressed bytes; decompression still verifies original XML SHA-256.
+sources/*.xml.gz binary

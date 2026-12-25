@@ -47,7 +47,9 @@
     "inventory:uk": "node scripts/inventory-uk.mjs",
     "shift:uk": "node scripts/shift-uk.mjs",
     "needs:uk": "node scripts/needs-uk.mjs",
-    "coverage:uk": "node scripts/coverage-uk.mjs"
+    "coverage:uk": "node scripts/coverage-uk.mjs",
+    "audit:uk": "node scripts/audit-uk.mjs",
+    "replay:audit": "node scripts/replay-audit.mjs"
   },
   "bin": {
     "aesa": "./cli/aesa.ts"

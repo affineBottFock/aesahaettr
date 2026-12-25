@@ -1,0 +1,116 @@
+{
+  "sources": [
+    {
+      "path": "sources/scotland-2011-04-21.xml.gz",
+      "sourceUrl": "https://www.legislation.gov.uk/ukpga/1998/46/section/57/2011-04-21/data.xml",
+      "retrievedAt": "2026-12-25T00:46:40Z",
+      "sha256": "76a17d715b5f5a45adbcfe2aa52e3a19204d5ec22279e76a48c8c31be89c06d8",
+      "byteCount": 12840,
+      "mediaType": "application/xml",
+      "xmlIds": [
+        "section-57-2"
+      ],
+      "evidenceClasses": [
+        "published_provision_text"
+      ]
+    },
+    {
+      "path": "sources/scotland-2011-04-22.xml.gz",
+      "sourceUrl": "https://www.legislation.gov.uk/ukpga/1998/46/section/57/2011-04-22/data.xml",
+      "retrievedAt": "2026-12-25T00:46:40Z",
+      "sha256": "76713878c3a3c8837e14e5be5847f4815d0eb71a420a556ff815b621748d973e",
+      "byteCount": 13966,
+      "mediaType": "application/xml",
+      "xmlIds": [
+        "section-57-2"
+      ],
+      "evidenceClasses": [
+        "published_provision_text"
+      ]
+    },
+    {
+      "path": "sources/scotland-2020-12-30.xml.gz",
+      "sourceUrl": "https://www.legislation.gov.uk/ukpga/1998/46/section/57/2020-12-30/data.xml",
+      "retrievedAt": "2026-12-25T00:46:42Z",
+      "sha256": "7748293acca5a4754a786ca998be8f2ec216b06ae1888c7568b980a22b31a891",
+      "byteCount": 45581,
+      "mediaType": "application/xml",
+      "xmlIds": [
+        "section-57-2"
+      ],
+      "evidenceClasses": [
+        "published_provision_text"
+      ]
+    },
+    {
+      "path": "sources/scotland-2020-12-31.xml.gz",
+      "sourceUrl": "https://www.legislation.gov.uk/ukpga/1998/46/section/57/2020-12-31/data.xml",
+      "retrievedAt": "2026-12-25T00:46:42Z",
+      "sha256": "e51f7a1706b44eb43bd444c3d2d17a0d7e6a58ae2ff5e2cc8e8a052b6381c28e",
+      "byteCount": 59347,
+      "mediaType": "application/xml",
+      "xmlIds": [
+        "section-57-2"
+      ],
+      "evidenceClasses": [
+        "published_provision_text"
+      ]
+    },
+    {
+      "path": "sources/ni-2011-04-21.xml.gz",
+      "sourceUrl": "https://www.legislation.gov.uk/ukpga/1998/47/section/24/2011-04-21/data.xml",
+      "retrievedAt": "2026-12-25T00:46:43Z",
+      "sha256": "90e84f45d49f59b9af81a352cb6e9385fba2c27581c90b801a3ad4591bbe697e",
+      "byteCount": 23115,
+      "mediaType": "application/xml",
+      "xmlIds": [
+        "section-24-1-b"
+      ],
+      "evidenceClasses": [
+        "published_provision_text"
+      ]
+    },
+    {
+      "path": "sources/ni-2011-04-22.xml.gz",
+      "sourceUrl": "https://www.legislation.gov.uk/ukpga/1998/47/section/24/2011-04-22/data.xml",
+      "retrievedAt": "2026-12-25T00:46:43Z",
+      "sha256": "b0baeea335d2ccbfc0024a58aa7ff419fd36e66b9954fdcd9b5ac7a01b2db926",
+      "byteCount": 25290,
+      "mediaType": "application/xml",
+      "xmlIds": [
+        "section-24-1-b"
+      ],
+      "evidenceClasses": [
+        "published_provision_text"
+      ]
+    },
+    {
+      "path": "sources/ni-2020-12-30.xml.gz",
+      "sourceUrl": "https://www.legislation.gov.uk/ukpga/1998/47/section/24/2020-12-30/data.xml",
+      "retrievedAt": "2026-12-25T00:46:44Z",
+      "sha256": "17575a1195f01ae22d6fa63124a0ac6afa762957ebd640c7ac6328c21a2cc925",
+      "byteCount": 58335,
+      "mediaType": "application/xml",
+      "xmlIds": [
+        "section-24-1-b"
+      ],
+      "evidenceClasses": [
+        "published_provision_text"
+      ]
+    },
+    {
+      "path": "sources/ni-2020-12-31.xml.gz",
+      "sourceUrl": "https://www.legislation.gov.uk/ukpga/1998/47/section/24/2020-12-31/data.xml",
+      "retrievedAt": "2026-12-25T00:46:44Z",
+      "sha256": "44d97de83d3b9652341747c68f127b63110f388b6dac6a6bb560f1745106544e",
+      "byteCount": 71595,
+      "mediaType": "application/xml",
+      "xmlIds": [
+        "section-24-1-b"
+      ],
+      "evidenceClasses": [
+        "published_provision_text"
+      ]
+    }
+  ]
+}

@@ -69,7 +69,7 @@ bash mvp-0/scripts/demo-chronoscope-offline.sh
 - **Two Acts of Parliament.** In the synthetic teaching example both say “Community law”. A later instruction removes “or with EU law” from Scotland’s text; a different one removes Northern Ireland’s whole §24(1)(b). Look for `discrepancy_found`: the replay checks both instructions, but the example lacks the intermediate editions.
 - **This repository.** A simulated edit to one source file flags one of seven documented capabilities for review. Repeating the observation flags none. The demo identifies what to recheck; it doesn’t run those tests.
 
-[Inspect the evidence and the limits of the check](./CHRONOSCOPE.md) · [Browse the live UK Law Atlas](https://aesahaettr.com) via **Law Atlas** inside the viewer. The live atlas fetches data; the demo uses bundled excerpts.
+[Read the UK audit and replay two real cases](./docs/uk-audit/report.md) · [Inspect the evidence and the limits of the check](./CHRONOSCOPE.md) · [Browse the live UK Law Atlas](https://aesahaettr.com) via **Law Atlas** inside the viewer. The live atlas fetches data; the demo uses bundled excerpts.
 
 **Check the implementation.** From `mvp-0/`, run `npm ci` followed by `npm run --silent verify:substrate`. The [conformance guide](./docs/08-conformance.md) explains the finite experiments, raw benchmark samples and what a passing run cannot establish.
 

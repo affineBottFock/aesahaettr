@@ -1,0 +1,112 @@
+{
+  "recipe": "clml-running-text-v1",
+  "packageCid": "baguqeerazsjph6omwi7pl7n7wi7tnjz32rbz43pp5rlqr5ep65xfill5dplq",
+  "manifestSha256": "1536a984069e63cf3bf1a457e781e51f166688de6c7fa068eafc1066b7418168",
+  "complete": true,
+  "rows": [
+    {
+      "subject": "ukpga/1998/46#section-57-2",
+      "version": "2011-04-21",
+      "sourceUrl": "https://www.legislation.gov.uk/ukpga/1998/46/section/57/2011-04-21/data.xml",
+      "retrievedAt": "2026-12-25T00:46:40Z",
+      "sha256": "76a17d715b5f5a45adbcfe2aa52e3a19204d5ec22279e76a48c8c31be89c06d8",
+      "byteCount": 12840,
+      "status": "observed",
+      "evidenceClass": "published_provision_text",
+      "text": "A member of the Scottish Executive has no power to make any subordinate legislation, or to do any other act, so far as the legislation or act is incompatible with any of the Convention rights or with Community law.",
+      "textSha256": "a0de9b3cb25138b131c44b825eebfafb80285e59ba6c9b1243d465bbea005151",
+      "omissionMarkerOnly": false
+    },
+    {
+      "subject": "ukpga/1998/46#section-57-2",
+      "version": "2011-04-22",
+      "sourceUrl": "https://www.legislation.gov.uk/ukpga/1998/46/section/57/2011-04-22/data.xml",
+      "retrievedAt": "2026-12-25T00:46:40Z",
+      "sha256": "76713878c3a3c8837e14e5be5847f4815d0eb71a420a556ff815b621748d973e",
+      "byteCount": 13966,
+      "status": "observed",
+      "evidenceClass": "published_provision_text",
+      "text": "A member of the Scottish Executive has no power to make any subordinate legislation, or to do any other act, so far as the legislation or act is incompatible with any of the Convention rights or with EU law.",
+      "textSha256": "2e39e0f24571a6e61ea20928316bf779403e0e035175dc54bb7c70030474c699",
+      "omissionMarkerOnly": false
+    },
+    {
+      "subject": "ukpga/1998/46#section-57-2",
+      "version": "2020-12-30",
+      "sourceUrl": "https://www.legislation.gov.uk/ukpga/1998/46/section/57/2020-12-30/data.xml",
+      "retrievedAt": "2026-12-25T00:46:42Z",
+      "sha256": "7748293acca5a4754a786ca998be8f2ec216b06ae1888c7568b980a22b31a891",
+      "byteCount": 45581,
+      "status": "observed",
+      "evidenceClass": "published_provision_text",
+      "text": "A member of the Scottish Government has no power to make any subordinate legislation, or to do any other act, so far as the legislation or act is incompatible with any of the Convention rights or with EU law.",
+      "textSha256": "d44dcc7e8a46029b2a352b4d0220b2e4e324857f469c27b5398ab7a86ec40df5",
+      "omissionMarkerOnly": false
+    },
+    {
+      "subject": "ukpga/1998/46#section-57-2",
+      "version": "2020-12-31",
+      "sourceUrl": "https://www.legislation.gov.uk/ukpga/1998/46/section/57/2020-12-31/data.xml",
+      "retrievedAt": "2026-12-25T00:46:42Z",
+      "sha256": "e51f7a1706b44eb43bd444c3d2d17a0d7e6a58ae2ff5e2cc8e8a052b6381c28e",
+      "byteCount": 59347,
+      "status": "observed",
+      "evidenceClass": "published_provision_text",
+      "text": "A member of the Scottish Government has no power to make any subordinate legislation, or to do any other act, so far as the legislation or act is incompatible with any of the Convention rights ....",
+      "textSha256": "537157f07e1ca2e57c2166cec258ea4143be126b733e542e78196cecb2ce91b1",
+      "omissionMarkerOnly": false
+    },
+    {
+      "subject": "ukpga/1998/47#section-24-1-b",
+      "version": "2011-04-21",
+      "sourceUrl": "https://www.legislation.gov.uk/ukpga/1998/47/section/24/2011-04-21/data.xml",
+      "retrievedAt": "2026-12-25T00:46:43Z",
+      "sha256": "90e84f45d49f59b9af81a352cb6e9385fba2c27581c90b801a3ad4591bbe697e",
+      "byteCount": 23115,
+      "status": "observed",
+      "evidenceClass": "published_provision_text",
+      "text": "is incompatible with Community law;",
+      "textSha256": "3d2e3409ef99005a76085d37b449b6dffb01726446133f81acba2e0622349abc",
+      "omissionMarkerOnly": false
+    },
+    {
+      "subject": "ukpga/1998/47#section-24-1-b",
+      "version": "2011-04-22",
+      "sourceUrl": "https://www.legislation.gov.uk/ukpga/1998/47/section/24/2011-04-22/data.xml",
+      "retrievedAt": "2026-12-25T00:46:43Z",
+      "sha256": "b0baeea335d2ccbfc0024a58aa7ff419fd36e66b9954fdcd9b5ac7a01b2db926",
+      "byteCount": 25290,
+      "status": "observed",
+      "evidenceClass": "published_provision_text",
+      "text": "is incompatible with EU law;",
+      "textSha256": "edfa406f6e99f1652ed2a3b622455d156c7da7c859ecac64421ade10985adfd2",
+      "omissionMarkerOnly": false
+    },
+    {
+      "subject": "ukpga/1998/47#section-24-1-b",
+      "version": "2020-12-30",
+      "sourceUrl": "https://www.legislation.gov.uk/ukpga/1998/47/section/24/2020-12-30/data.xml",
+      "retrievedAt": "2026-12-25T00:46:44Z",
+      "sha256": "17575a1195f01ae22d6fa63124a0ac6afa762957ebd640c7ac6328c21a2cc925",
+      "byteCount": 58335,
+      "status": "observed",
+      "evidenceClass": "published_provision_text",
+      "text": "is incompatible with EU law;",
+      "textSha256": "edfa406f6e99f1652ed2a3b622455d156c7da7c859ecac64421ade10985adfd2",
+      "omissionMarkerOnly": false
+    },
+    {
+      "subject": "ukpga/1998/47#section-24-1-b",
+      "version": "2020-12-31",
+      "sourceUrl": "https://www.legislation.gov.uk/ukpga/1998/47/section/24/2020-12-31/data.xml",
+      "retrievedAt": "2026-12-25T00:46:44Z",
+      "sha256": "44d97de83d3b9652341747c68f127b63110f388b6dac6a6bb560f1745106544e",
+      "byteCount": 71595,
+      "status": "observed",
+      "evidenceClass": "published_provision_text",
+      "text": ". . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .",
+      "textSha256": "4104160301d5ce1896907f4922bf36c39c58e1470d0815fb69d617cf87f0fdde",
+      "omissionMarkerOnly": true
+    }
+  ]
+}

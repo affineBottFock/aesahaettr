@@ -3,15 +3,17 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { DOMParser } from '@xmldom/xmldom';
 import { clmlText } from '../view/sky-clml.js';
 import { pairedDates, sectionSource } from '../civic/acquisition.ts';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const parser = new DOMParser({ onError(_level, message) { throw Error(message); } });
+const MAX_SOURCE_BYTES = 1024 * 1024;
 function bounded(path) {
   const stat = statSync(path);
-  if (!stat.isFile() || stat.size > 1024 * 1024) throw Error('Expected a regular file up to 1 MiB');
+  if (!stat.isFile() || stat.size > MAX_SOURCE_BYTES) throw Error('Expected a regular file up to 1 MiB');
   return readFileSync(path);
 }
 
@@ -29,7 +31,7 @@ export function pinnedReadings(path, pin) {
     const matches = sources.filter(s => s.sourceUrl === sourceUrl);
     if (!matches.length) return { ...row, status:'pending', reason:'not_in_manifest' };
     const s = matches[0];
-    if (matches.length !== 1 || !/^sources\/[a-zA-Z0-9_-]+\.xml$/.test(s.path) ||
+    if (matches.length !== 1 || !/^sources\/[a-zA-Z0-9_-]+\.xml(?:\.gz)?$/.test(s.path) ||
         !Array.isArray(s.xmlIds) || !s.xmlIds.includes(subject.split('#')[1]) || s.mediaType !== 'application/xml' ||
         !Array.isArray(s.evidenceClasses) || !s.evidenceClasses.includes('published_provision_text') ||
         typeof s.retrievedAt !== 'string' || !Number.isFinite(Date.parse(s.retrievedAt)))
@@ -44,6 +46,7 @@ export function pinnedReadings(path, pin) {
       if (err.code !== 'ENOENT') throw err;
       return { ...row, status:'pending', reason:'missing_source' };
     }
+    if (s.path.endsWith('.gz')) bytes = gunzipSync(bytes, { maxOutputLength: MAX_SOURCE_BYTES });
     if (bytes.length !== s.byteCount || digest(bytes) !== s.sha256) throw Error(`Source mismatch for ${subject} @ ${version}`);
     return { ...row, raw:new TextDecoder('utf-8', { fatal:true, ignoreBOM:true }).decode(bytes) };
   };
