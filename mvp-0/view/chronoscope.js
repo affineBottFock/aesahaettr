@@ -141,7 +141,9 @@ async function check() {
     const { blocks } = await decodeCarV1BrowserSafe(carBytes);
     showReadings(r.verifiedProvisions, new Map(blocks.map(b => [b.cid, b.bytes])));
     $('report').textContent = `${r.verifiedProvisions.length}/${inputs.recipe.provisions.length} provisions verified · ${r.exactTextChecks.length} quotes checked · ${r.discrepancyChecks.length} wording discrepancy reproduced.`;
-    $('gap').textContent = `${r.inferredSequenceCount} possible explanation: a 2011 order changed terminology. ${r.missingPremises.length} missing piece: the intermediate text that would show whether it explains this change.`;
+    const [scotland, ni] = r.discrepancyChecks[0].operations;
+    if (scotland?.operation !== 'omit_words' || ni?.operation !== 'omit_provision') throw Error('Missing target-specific instructions.');
+    $('gap').textContent = `Schedule 3, paragraph 1(a): omit “${scotland.operand}” from Scotland §57(2). Paragraph 3(a): omit Northern Ireland §24(1)(b) itself. The 2011 terminology order is a lead. This archive contains no dated intermediate readings.`;
     $('verified').hidden = false;
   } catch (error) {
     $('report').textContent = `Could not verify this example. ${error.message}`;

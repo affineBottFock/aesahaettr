@@ -11,6 +11,7 @@ import { CivicAtlasSession } from '../civic/atlas-reader.ts';
 import { normalizeSectionMarkdownV1 } from '../civic/compare.ts';
 import { buildDeduplicatedEvidenceCar, encodeMultiRootCarV1 } from '../civic/evidence-package.ts';
 import { verifySectionReceiptCar } from '../civic/receipt.ts';
+import { targetedOmissions, scheduleUri } from '../civic/targeted-omissions.ts';
 import { decodeCarV1 } from '../storage/car.ts';
 
 const read = name => readFileSync(new URL(`../fixtures/chronoscope-uk-mini/${name}`, import.meta.url));
@@ -118,9 +119,9 @@ function probe({ S0, S1, N0, N1, M, A2, A3, A6 }) {
   // Alternative instruments for the *same* raw-inequality claim. Each partial
   // test can refute equality but a match is inconclusive, not a proof.
   const compareScot = fn => S0 === undefined || S1 === undefined ? null : fn(S0, S1);
-  const scheduleNamesBoth = every(check(M, 'section 57 of the Scotland Act 1998'),
-    check(M, 'section 24 of the Northern Ireland Act 1998'));
-  const discrepancy = every(scot, northern, scheduleNamesBoth, check(M, 'or with EU law'), not(community(M)));
+  const operations = M === undefined ? [] : targetedOmissions(scheduleUri, 'enacted', M);
+  const scoped = operations.length === 2 ? operations[0].operand === 'or with EU law' : null;
+  const discrepancy = every(scot, northern, scoped);
   return {
     scotDifferentByNormalization: compareScot((a, b) => normalized(a) !== normalized(b) || null),
     scotDifferentByOmission: compareScot((a, b) => omissions(a) !== omissions(b) || null),

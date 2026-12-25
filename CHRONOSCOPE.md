@@ -1,8 +1,10 @@
 # Chronoscope
 
-**Two Acts say “Community law”. A later amendment says to omit “or with EU law”. What happened in between?**
+**Two Acts lose “Community law”. Did the same instruction remove it from both?**
 
-The Scotland Act 1998 (§57) and the Northern Ireland Act 1998 (§24) share a puzzle. If you start with the wording as enacted, the 2018 amendment tells you to remove words that aren’t there.
+No. The European Union (Withdrawal) Act 2018, Schedule 3 paragraph 1(a), tells the reader to omit “or with EU law” from Scotland Act 1998 §57(2). Those words aren’t in the enacted text. Paragraph 3(a) omits Northern Ireland Act 1998 §24(1)(b) itself. It quotes no words to delete. A common change of terminology could explain the readings without making the two operations the same.
+
+The bundled passages are a **synthetic teaching fixture**, not publisher XML. Replay checks the two specific paragraph forms. A mention elsewhere in the schedule is only a lead.
 
 Chronoscope lets one reader send another the question, the passages and the steps needed to check a comparison. The second reader can reproduce the discrepancy without downloading the full atlas. They can also see where the evidence runs out.
 
@@ -43,8 +45,8 @@ In ~1.5 seconds against the committed 92 KB offline fixture (`mvp-0/fixtures/chr
 2. **§2 Role A — single-shard discovery (`scripts/probe-parallels.mjs`)**:
    - Runs frozen `reciprocal-delta-v1` on `ukpga-1998` alone; discovers the uncited parallel pair Scotland Act 1998 §57 ↔ Northern Ireland Act 1998 §24 losing `"community law"` and emits a non-executing (`authority: "none"`) `aesa-civic-inquiry-v1` referencing out-of-shard `ukpga/2018/16`.
 3. **§3 Role B — multi-shard resolution + Role C — offline replay (`scripts/resolve-inquiry.mjs`)**:
-   - **Role B** verifies that its loaded shard matches A's inquiry root and section CIDs, resolves across `ukpga-1998`, `ukpga-2018`, and `uksi-2011`, detects that `ukpga/2018/16#schedule-3` omits `"or with EU law"` rather than `"Community law"`, surfaces `uksi/2011/1043` arts 2, 3, 6 as a `plausible_unwitnessed_intermediate` candidate explanation (keeping intermediate versions explicitly unwitnessed), and exports ONE deduplicated CAR (`19,403 B` / 22 blocks vs `34,322 B` / 43 naive single-clause receipt blocks).
-   - **Role C** verifies and replays the CAR + recipe in a clean process with **zero atlas access** against caller-pinned `pinned-roots.json` and A's original inquiry (`--inquiry`), checking inquiry-to-package binding, inclusion, literal quotes, and discrepancy reproduction (8/8 provisions, 7/7 quotes, 1/1 discrepancy reproduced in ~15 ms). Also demonstrates delta transfer (`--have-car` / `--local-car`: `13,432 B` when C can reuse five blocks from the six-block Scotland §57 receipt; the display anchor is separate).
+   - **Role B** verifies that its loaded shard matches A's inquiry root and section CIDs, resolves across `ukpga-1998`, `ukpga-2018`, and `uksi-2011`, distinguishes Scotland’s quoted operand from Northern Ireland’s whole-provision omission in `ukpga/2018/16#schedule-3`, surfaces `uksi/2011/1043` arts 2, 3, 6 as an explanation to check, and exports one deduplicated CAR (`19,440 B` / 22 blocks vs `34,359 B` / 43 naive single-clause receipt blocks).
+   - **Role C** verifies and replays the CAR + recipe in a clean process with **zero atlas access** against caller-pinned `pinned-roots.json` and A's original inquiry (`--inquiry`), checking inquiry-to-package binding, inclusion, literal quotes, and discrepancy reproduction (8/8 provisions, 7/7 quotes, 1/1 discrepancy reproduced in ~15 ms). Also demonstrates delta transfer (`--have-car` / `--local-car`: `13,469 B` when C can reuse five blocks from the six-block Scotland §57 receipt; the display anchor is separate).
 4. **§4 Corpus Two (`repo-aesa`) + Observer-Owned Selective Re-Evaluation (`scripts/chronoscope-repo.mjs`)**:
    - Scans this repository as Corpus Two (`cap:0a-graph` through `cap:4-observer-ledger`, connecting each documented capability anchor below → implementation module → CLI script → regression test).
    - Seeds file-presence chains honestly as `mapped` (reserving `verified` for scoped execution runs) and demonstrates `relevant` (prompts **1/7** affected capability, skips 6), `duplicate` (prompts **0/7**), `unrelated` (prompts **0/7**), and `contradictory` (prompts **1/7**, preserving every historical conclusion revision via `supersedesConclusionCid`). Revert handling (`A -> B -> B -> A`) is covered in `tests/vectors/chronoscope-observer.test.ts`.

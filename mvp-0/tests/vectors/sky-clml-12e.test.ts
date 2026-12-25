@@ -31,7 +31,9 @@ describe('12E.5 CLML verification boundary', () => {
       xml.replace('<Body>', '<Body Status="Prospective">'), xml.replace('<P2 ', '<P2 Match="false" '),
       xml.replace('<Text>', '<Text Status="Prospective">'), xml.replace('law', '<Repeal>law</Repeal>'),
       xml.replace('law', '<BlockAmendment>law</BlockAmendment>'), xml.replace('<Text>', '<Text id="section-57-2">'),
-      xml.replace('/2/2011', '/2/2012')]) expect(() => extract(bad)).toThrow();
+      xml.replace('/2/2011', '/2/2012'), xml.replace('id="section-57"', 'id="section-58"'),
+      xml.replaceAll('P2', 'P3'), xml.replace('/id/ukpga/1998/46','/id/ukpga/1998/47'),
+      xml.replace('<Text>', '<Commentary><Text>').replace('</Text>', '</Text></Commentary>')]) expect(() => extract(bad)).toThrow();
   });
   it('imports eligible parent and leaf anchors and reports unsupported parents without losing the leaf', async () => {
     const skipped: string[] = [];

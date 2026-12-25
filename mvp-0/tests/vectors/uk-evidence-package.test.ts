@@ -1,6 +1,8 @@
 /**
  * Chronoscope §3 Vector Tests (`tests/vectors/uk-evidence-package.test.ts`):
  *
+ * Legacy synthetic regression: the flattened NI wording here is deliberately
+ * retained, not a published edition or the corrected public teaching fixture.
  * Uses the real `emitUkShardedAtlas` emitter to build a self-contained federated
  * two-corpus (`ukpga` + `uksi`), three-slice (`ukpga-1998`, `ukpga-2018`, `uksi-2011`)
  * UK atlas and tests the complete 3-agent Chronoscope §3 loop (both programmatic API
@@ -37,6 +39,7 @@ import {
   type ShardLoader,
 } from "../../civic/evidence-package.ts";
 import { runReciprocalDeltaV1 } from "../../civic/reciprocal-delta.ts";
+import { targetedOmissions, scheduleUri } from "../../civic/targeted-omissions.ts";
 import { computeDagJsonCid } from "../../chronoscope/observer.ts";
 
 const probeCli = fileURLToPath(new URL("../../scripts/probe-parallels.mjs", import.meta.url));
@@ -457,6 +460,43 @@ describe("Chronoscope §3: Agent B multi-shard inquiry resolution & Agent C offl
     },
   );
 
+  it("does not borrow an instruction from another paragraph, edition, instrument or commentary", () => {
+    const one = "1\nIn section 57 of the Scotland Act 1998 (EU law)—\n (a)\nin subsection (2) omit “or with EU law”, and\n (b)\nafter subsection (3) insert—";
+    const three = "3In section 24 of the Northern Ireland Act 1998 (EU law)— (a) omit subsection (1)(b).";
+    const md = `${one}\n${three}`;
+    expect(targetedOmissions(scheduleUri, "enacted", md)).toHaveLength(2);
+    expect(targetedOmissions(scheduleUri, "revised", md)).toEqual([]);
+    expect(targetedOmissions("ukpga/2018/16#schedule-8", "enacted", md)).toEqual([]);
+    for (const invalid of [one, three, `${md}\n${three}`, md.replace("(2)", "(4)"), md.replace("(1)(b)", "(1)(c)"),
+      md.replace("Scotland Act", "Unrelated Act"), md.replace("3In", "13In"), md.replace("(a)", "(b)"),
+      md.replace("omit “", "insert “"), md.replace("omit “", "see commentary\n (b) omit “"),
+      md.replace("omit subsection (1)(b)", "omit “or with EU law”")]) {
+      expect(targetedOmissions(scheduleUri, "enacted", invalid)).toEqual([]);
+    }
+  });
+
+  fixture("rejects re-addressed operations even after the sender recomputes the package CID", async ({ fed }) => {
+    const inquiry = runReciprocalDeltaV1(fed.ukpgaSession, "ukpga-1998").inquiries[0]!;
+    const { recipe, carBytes } = await resolveInquiryWithLocalShards({ inquiry, loader: fed.loader });
+    const { packageCid: _cid, ...body } = recipe;
+    const d = body.discrepancies[0]!;
+    const [scot, ni] = d.operations!;
+    expect(scot).toMatchObject({ target: "ukpga/1998/46#section-57-2", operation: "omit_words", operand: "or with EU law" });
+    expect(ni).toMatchObject({ target: "ukpga/1998/47#section-24-1-b", operation: "omit_provision", operand: null });
+    if (scot?.operation !== "omit_words" || ni?.operation !== "omit_provision") throw Error("Unexpected operation pair");
+    for (const discrepancies of [[], [{ ...d, operations: [] }],
+      [{ ...d, operations: [{ ...scot!, target: ni!.target }, { ...ni!, target: scot!.target }] }],
+      [{ ...d, operations: [{ ...scot!, operand: "Community law" }, ni!] }],
+      [{ ...d, amendingVariant: "revised" as const }], [{ ...d, amendingUri: "ukpga/2018/16#schedule-8" }]]) {
+      const changed = { ...body, discrepancies };
+      const replay = await verifyAndReplayEvidencePackageOffline({ carBytes, expectedInquiry: inquiry,
+        expectedSliceRoots: recipe.sliceRoots, recipe: { ...changed, packageCid: computeDagJsonCid(changed) } });
+      expect(replay.allProvisionsVerified).toBe(true);
+      expect(replay.allDiscrepanciesReproduced).toBe(false);
+      expect(replay.inquiryOutcome).toBe("abstained_unanswered");
+    }
+  });
+
   fixture(
     "Agent C rejects forged/mismatched caller roots and tampered recipes",
     async ({ fed }) => {
@@ -524,7 +564,8 @@ describe("Chronoscope §3: Agent B multi-shard inquiry resolution & Agent C offl
   );
 
   fixture(
-    "3-process CLI loop: probe-parallels.mjs -> resolve-inquiry.mjs resolve -> resolve-inquiry.mjs replay",
+    "CLI loop: probe, resolve, replay and independently pinned dated supplements",
+    { timeout: 20_000 },
     async ({ fed }) => {
       const inqPath = join(fed.tmp, "agent-a-inquiries.jsonl");
       const carPath = join(fed.tmp, "agent-b-evidence.car");
@@ -590,6 +631,43 @@ describe("Chronoscope §3: Agent B multi-shard inquiry resolution & Agent C offl
       expect(report.exactTextChecksStatus).toBe("verified");
       expect(report.discrepancyChecksStatus).toBe("verified");
       expect(report.metrics.bytesSavedVsNaiveReceipts).toBeGreaterThan(0);
+
+      // A supplement must not fill an absent date from an instruction or an F-note.
+      const sourceDir = join(fed.tmp, "sources");
+      mkdirSync(sourceDir);
+      const manifest = join(fed.tmp, "manifest.json");
+      const rawPath = join(sourceDir, "s.xml");
+      const host = "http://www.legislation.gov.uk";
+      const uri = `${host}/ukpga/1998/46/section/57`;
+      const version = "2011-04-22";
+      const raw = `<Legislation xmlns="${host}/namespaces/legislation" IdURI="${host}/id/ukpga/1998/46">
+        <dc:identifier xmlns:dc="http://purl.org/dc/elements/1.1/">${uri}/${version}</dc:identifier>
+        <Body><P1 id="section-57" DocumentURI="${uri}/${version}"><P2 id="section-57-2" DocumentURI="${uri}/2/${version}">
+        <Text>Unexpected <Substitution>reading</Substitution><Footnote>EU law</Footnote></Text></P2></P1></Body></Legislation>`;
+      const hash = (s: string) => createHash("sha256").update(s).digest("hex");
+      const record = { path:"sources/s.xml", sourceUrl:`${uri.replace("http:","https:")}/${version}/data.xml`,
+        retrievedAt:"2026-12-25T01:00:00Z", byteCount:Buffer.byteLength(raw), sha256:hash(raw), mediaType:"application/xml",
+        evidenceClasses:["published_provision_text"], xmlIds:["section-57-2"] };
+      function supplement(s = record, pin?: string) {
+        const body = JSON.stringify({ sources:[s] });
+        writeFileSync(manifest, body);
+        return spawnSync(process.execPath, [resolveCli, "replay", "--car", carPath, "--recipe", recipePath, "--roots", rootsPath,
+          "--inquiry", inqPath, "--dated-manifest", manifest, "--manifest-sha256", pin ?? hash(body), "--json"], { encoding:"utf8" });
+      }
+      expect(supplement().status).toBe(2);
+      writeFileSync(rawPath, raw);
+      const observed = supplement();
+      expect(observed.status, observed.stderr).toBe(2);
+      const result = JSON.parse(observed.stdout);
+      expect(result.missingPremises).toEqual(report.missingPremises);
+      expect(result.datedReadings.rows).toHaveLength(8);
+      expect(result.datedReadings.rows[1]).toMatchObject({ version, status:"observed", text:"Unexpected reading", sha256:hash(raw) });
+      expect(result.datedReadings.rows[5].status).toBe("pending");
+      expect(supplement(record, "0".repeat(64)).status).toBe(1);
+      expect(supplement({ ...record, evidenceClasses:["editorial_annotation"] }).status).toBe(1);
+      writeFileSync(rawPath, "or with EU law");
+      expect(supplement().status).toBe(1);
+      expect(supplement({ ...record, byteCount:14, sha256:hash("or with EU law") }).status).toBe(1);
     },
   );
 

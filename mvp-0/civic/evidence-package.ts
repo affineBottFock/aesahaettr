@@ -42,12 +42,14 @@ import { SNAPSHOT_SCHEMA_VERSION, type WitnessSnapshot } from "../storage/dag.ts
 import { decodeMediaLeafPointer } from "../storage/media-pointer.ts";
 import { decodeCarV1BrowserSafe, type CivicAtlasSession } from "./atlas-reader.ts";
 import type { CivicActBundleBlock, CivicSectionBlock } from "./atlas-types.ts";
-import type { CivicInquiryV1 } from "./reciprocal-delta.ts";
+import { extractHeadinglessAsciiBigramsV1, type CivicInquiryV1 } from "./reciprocal-delta.ts";
+import { targetedOmissions, scotland, northernIreland, scheduleUri, type TargetedOmission } from "./targeted-omissions.ts";
 import { resolveActVersion, resolveSection, type CivicVariant } from "./versions.ts";
 
 export const EVIDENCE_PACKAGE_TYPE = "aesa-civic-evidence-package-v1" as const;
 export const EVIDENCE_REPLAY_REPORT_TYPE = "aesa-civic-evidence-replay-v1" as const;
 export const RESOLVER_RECIPE_V1 = "civic-inquiry-resolve-v1" as const;
+export const RESOLVER_RECIPE_V2 = "civic-inquiry-resolve-v2" as const;
 
 export type ProvisionRole =
   | "subject_a_enacted"
@@ -87,6 +89,8 @@ export interface TerminologyDiscrepancyFinding {
   readonly expectedPhrases: readonly string[];
   readonly missingFromAmendingText: readonly string[];
   readonly observedSubstitutePhrases: readonly string[];
+  /** Absent on legacy receipts: those support a text lead, not an attribution. */
+  readonly operations?: readonly TargetedOmission[];
   readonly detail: string;
 }
 
@@ -132,7 +136,7 @@ export interface InquiryBindingCheckResult {
 export interface EvidencePackageRecipeV1 {
   readonly version: 1;
   readonly type: typeof EVIDENCE_PACKAGE_TYPE;
-  readonly recipeId: typeof RESOLVER_RECIPE_V1;
+  readonly recipeId: typeof RESOLVER_RECIPE_V1 | typeof RESOLVER_RECIPE_V2;
   readonly inquiryCid: string;
   readonly inquiryPrompt: string;
   readonly inquiryInputs: CivicInquiryV1["inputs"];
@@ -197,6 +201,7 @@ export interface OfflineReplayReportV1 {
     readonly missingFromAmendingText: readonly string[];
     readonly observedSubstitutePhrases: readonly string[];
     readonly reproducedInBlock: boolean;
+    readonly operations: readonly TargetedOmission[];
   }[];
   readonly inferredSequenceCount: number;
   readonly missingPremises: readonly MissingPremiseRecord[];
@@ -416,11 +421,11 @@ function parseActTitleAndSectionNumber(bundle: CivicActBundleBlock, canonicalUri
   readonly actTitle: string;
   readonly secNum: string;
 } {
-  const localId = canonicalUri.split("#")[1] ?? "";
-  const ref = bundle.sections.find((s) => s.canonicalUri === canonicalUri || s.localId === localId);
+  const refs = bundle.sections.filter(s => s.canonicalUri === canonicalUri);
+  if (refs.length !== 1) throw Error(`Expected one subject reference: ${canonicalUri}`);
   return {
     actTitle: bundle.title,
-    secNum: ref?.number ?? localId.replace(/^[a-z]+-/i, ""),
+    secNum: refs[0]!.number,
   };
 }
 
@@ -432,32 +437,30 @@ function extractWindow(markdown: string, needle: string, radius = 160): string |
   return markdown.slice(start, end).replace(/\s+/g, " ").trim();
 }
 
-function extractSubstitutePhrasesForLoss(
-  amendingText: string,
-  sectionHint: string,
-  lostBigrams: readonly string[],
-): string[] {
-  const found = new Set<string>();
-  const lower = amendingText.toLowerCase();
-  const hintIdx = lower.indexOf(sectionHint.toLowerCase());
-  const window = hintIdx >= 0 ? amendingText.slice(hintIdx, hintIdx + 900) : amendingText;
-
-  // Extract quoted omit/substitute targets like `omit “or with EU law”` or `for “Community” substitute “EU”`
-  const quoted = window.matchAll(/[“"]([^”"]{2,60})[”"]/g);
-  for (const m of quoted) {
-    const phrase = m[1]!.replace(/\s+/g, " ").trim();
-    if (!phrase) continue;
-    const pLow = phrase.toLowerCase();
-    // Keep phrases that share a meaningful tail word with a lost bigram (e.g. "law" from "community law")
-    // or explicitly name "EU law" / "Community".
-    for (const bg of lostBigrams) {
-      const words = bg.split(" ");
-      if (words.some((w) => w.length >= 3 && pLow.includes(w)) && !pLow.includes(bg)) {
-        found.add(phrase);
-      }
-    }
+// Reconstruct only from address-bound section bytes, never from the recipe's
+// explanation, an F-note or an arbitrary quotation elsewhere in the schedule.
+function deriveDiscrepancy(
+  inputs: CivicInquiryV1["inputs"], variant: CivicVariant, cid: string, schedule: CivicSectionBlock,
+  lookup: (uri: string, variant: CivicVariant) => CivicSectionBlock | undefined,
+): TerminologyDiscrepancyFinding | null {
+  const subjects = [inputs.sectionA.canonicalUri, inputs.sectionB.canonicalUri];
+  if (!subjects.includes(scotland) || !subjects.includes(northernIreland) ||
+      !inputs.sharedLosses.includes("community law") || schedule.kind !== "schedule") return null;
+  const operations = targetedOmissions(schedule.canonicalUri, variant, schedule.markdown);
+  const words = operations[0];
+  if (words?.operand !== "or with EU law") return null;
+  for (const subject of subjects) {
+    const before = lookup(subject, "enacted"), after = lookup(subject, "revised");
+    if (!before || !after || !extractHeadinglessAsciiBigramsV1(before.markdown).has("community law") ||
+        extractHeadinglessAsciiBigramsV1(after.markdown).has("community law")) return null;
   }
-  return [...found].sort();
+  return {
+    kind: "terminology_discrepancy", amendingUri: scheduleUri, amendingVariant: variant,
+    amendingSectionBlockCid: cid, expectedPhrases: ["community law"],
+    missingFromAmendingText: ["community law"], observedSubstitutePhrases: [words.operand], operations,
+    detail: "Schedule 3 para 1(a) tells Scotland Act s.57(2) to omit “or with EU law”, not the enacted “Community law”. " +
+      "Para 3(a) omits Northern Ireland Act s.24(1)(b) itself; it has no quoted operand. Neither instruction is a dated reading.",
+  };
 }
 
 function collectActLevelTerminologyCandidates(bundles: readonly CivicActBundleBlock[]): Array<{
@@ -713,25 +716,16 @@ export async function resolveInquiryWithLocalShards(params: {
         });
       }
 
-      // Check whether the amending provision uses the exact lost bigram(s) or a different term!
-      const missingFromAmendingText = trackedLosses.filter(
-        (bg) => !md.toLowerCase().includes(bg.toLowerCase()),
-      );
-      if (missingFromAmendingText.length > 0 && mentionsA && mentionsB) {
-        const subA = extractSubstitutePhrasesForLoss(md, infoA.actTitle, missingFromAmendingText);
-        const subB = extractSubstitutePhrasesForLoss(md, infoB.actTitle, missingFromAmendingText);
-        const observedSubstitutePhrases = [...new Set([...subA, ...subB])].sort();
-        if (observedSubstitutePhrases.length > 0) {
-          discrepancies.push({
-            kind: "terminology_discrepancy",
-            amendingUri: uri,
-            amendingVariant: preferredVariant,
-            amendingSectionBlockCid: sec.sectionBlockCid,
-            expectedPhrases: trackedLosses,
-            missingFromAmendingText,
-            observedSubstitutePhrases,
-            detail: `${uri} (${preferredVariant}) omits wording involving [${observedSubstitutePhrases.join(", ")}] rather than the enacted phrase(s) [${missingFromAmendingText.join(", ")}], indicating an unwitnessed intermediate textual change between enactment and ${cand.targetIdPath}.`,
-          });
+      if (mentionsA && mentionsB) {
+        const finding = deriveDiscrepancy(inquiry.inputs, preferredVariant, sec.sectionBlockCid, sec.section,
+          (subject, variant) => [secAEn, secARev, secBEn, secBRev].find(s =>
+            s.section.canonicalUri === subject && s.variant === variant)?.section);
+        if (finding && finding.operations!.every(op => cand.targetSubRefs.includes(op.paragraph))) {
+          discrepancies.push(finding);
+        } else {
+          missingPremises.push({ kind: "missing_premise",
+            statement: `${uri} mentions both subjects but the cited operations have not been bound to both targets.`,
+            requiredToProve: "Localise each operative instruction and its target; a joint mention is only a lead." });
         }
       }
     }
@@ -893,7 +887,7 @@ export async function resolveInquiryWithLocalShards(params: {
       kind: "missing_premise",
       statement: `No intermediate point-in-time snapshot of ${inquiry.inputs.sectionA.canonicalUri} or ${inquiry.inputs.sectionB.canonicalUri} between enacted and revised states is locally witnessed.`,
       requiredToProve:
-        "Complete unbroken historical sequence showing enacted 'Community law' -> intermediate 'EU law' -> omitted by Withdrawal Act 2018.",
+        "Read dated text of each target independently. Samples cannot establish an unbroken history or an hour of legal effect.",
     });
   }
 
@@ -926,7 +920,7 @@ export async function resolveInquiryWithLocalShards(params: {
   const unsignedRecipe = {
     version: 1 as const,
     type: EVIDENCE_PACKAGE_TYPE,
-    recipeId: RESOLVER_RECIPE_V1,
+    recipeId: RESOLVER_RECIPE_V2,
     inquiryCid: inquiry.inquiryCid,
     inquiryPrompt: inquiry.prompt,
     inquiryInputs: inquiry.inputs,
@@ -1118,11 +1112,17 @@ export async function verifyAndReplayEvidencePackageOffline(params: {
     }
   }
 
-  // Re-check every claimed exact-text quote directly against the verified section bytes.
+  const legacy = recipe.recipeId === RESOLVER_RECIPE_V1;
+  if (!legacy && recipe.recipeId !== RESOLVER_RECIPE_V2) throw new Error("Unsupported resolver recipe");
+  function verifiedAt(uri: string, variant: CivicVariant, cid: string, role?: ProvisionRole) {
+    if (!verifiedProvisions.some(p => p.verified && p.canonicalUri === uri && p.variant === variant &&
+        p.sectionBlockCid === cid && (!role || p.role === role))) return undefined;
+    return verifiedSectionByCid.get(cid);
+  }
   const exactTextChecks = recipe.exactTextFindings.map((f) => {
-    const sec = verifiedSectionByCid.get(f.sectionBlockCid);
+    const sec = verifiedAt(f.canonicalUri, f.variant, f.sectionBlockCid);
     const verifiedInBlock = Boolean(
-      sec && sec.markdown.toLowerCase().includes(f.quote.toLowerCase()),
+      sec && f.quote.trim() && sec.markdown.toLowerCase().includes(f.quote.toLowerCase()),
     );
     return {
       canonicalUri: f.canonicalUri,
@@ -1134,18 +1134,28 @@ export async function verifyAndReplayEvidencePackageOffline(params: {
 
   // Re-check every claimed terminology discrepancy directly against the verified amending section bytes.
   const discrepancyChecks = recipe.discrepancies.map((d) => {
-    const sec = verifiedSectionByCid.get(d.amendingSectionBlockCid);
-    const mdLow = sec ? sec.markdown.toLowerCase() : "";
-    const missingConfirmed =
-      sec !== undefined && d.missingFromAmendingText.every((p) => !mdLow.includes(p.toLowerCase()));
-    const subsConfirmed =
-      sec !== undefined &&
-      d.observedSubstitutePhrases.every((p) => mdLow.includes(p.toLowerCase()));
+    const sec = verifiedAt(d.amendingUri, d.amendingVariant, d.amendingSectionBlockCid, "amending_instrument");
+    const inputs = expectedInquiry?.inputs ?? recipe.inquiryInputs;
+    const derived = sec && deriveDiscrepancy(inputs, d.amendingVariant, d.amendingSectionBlockCid, sec, (uri, variant) => {
+      const isA = inputs.sectionA.canonicalUri === uri;
+      const subject = isA ? inputs.sectionA : inputs.sectionB;
+      const cid = variant === "enacted" ? subject.enactedSectionBlockCid : subject.revisedSectionBlockCid;
+      return cid ? verifiedAt(uri, variant, cid, `subject_${isA ? "a" : "b"}_${variant}`) : undefined;
+    });
+    const cited = !expectedInquiry || expectedInquiry.requestedEvidence.candidateInstruments.some(c =>
+      `${c.targetIdPath}#schedule-3` === d.amendingUri && derived?.operations?.every(op => c.targetSubRefs.includes(op.paragraph)));
+    // Old receipts are replayable as literal checks only. They never confer
+    // target-specific verification, even if the same CAR supports a new recipe.
+    const literal = legacy && d.operations === undefined && sec && d.missingFromAmendingText.length > 0 &&
+      d.observedSubstitutePhrases.length > 0 && d.missingFromAmendingText.every(p => !sec.markdown.toLowerCase().includes(p.toLowerCase())) &&
+      d.observedSubstitutePhrases.every(p => p.trim() && sec.markdown.toLowerCase().includes(p.toLowerCase()));
+    const reproducedInBlock = legacy ? Boolean(literal) : Boolean(derived && cited && canonicalJson(derived) === canonicalJson(d));
     return {
       amendingUri: d.amendingUri,
       missingFromAmendingText: d.missingFromAmendingText,
       observedSubstitutePhrases: d.observedSubstitutePhrases,
-      reproducedInBlock: missingConfirmed && subsConfirmed,
+      reproducedInBlock,
+      operations: reproducedInBlock && !legacy ? derived?.operations ?? [] : [],
     };
   });
 
@@ -1165,6 +1175,9 @@ export async function verifyAndReplayEvidencePackageOffline(params: {
       bindingMismatches.push(
         `recipe.inquiryCid mismatch: expected ${expCid}, recipe has ${recipe.inquiryCid}`,
       );
+    }
+    if (canonicalJson(recipe.inquiryInputs) !== canonicalJson(expectedInquiry.inputs)) {
+      bindingMismatches.push("recipe.inquiryInputs do not match the original inquiry");
     }
     const expRoot = expectedInquiry.inputs.rootSnapshotCid;
     const expSlice = expectedInquiry.inputs.sliceId;
@@ -1207,7 +1220,9 @@ export async function verifyAndReplayEvidencePackageOffline(params: {
       },
     ];
     for (const spec of expectedSubjectSpecs) {
-      const claim = recipe.provisions.find((p) => p.role === spec.role);
+      const matches = recipe.provisions.filter((p) => p.role === spec.role);
+      const claim = matches[0];
+      if (matches.length > 1) bindingMismatches.push(`duplicate subject role ${spec.role}`);
       if (!claim) {
         bindingMismatches.push(`missing subject provision for role "${spec.role}" (${spec.canonicalUri})`);
         continue;
@@ -1253,21 +1268,22 @@ export async function verifyAndReplayEvidencePackageOffline(params: {
       : exactTextChecks.every((c) => c.verifiedInBlock)
         ? "verified"
         : "failed";
-  const discrepancyChecksStatus: CheckSetStatus =
-    discrepancyChecks.length === 0
-      ? "not_applicable"
-      : discrepancyChecks.every((d) => d.reproducedInBlock)
-        ? "verified"
-        : "failed";
-
-  const effectiveOutcome: InquiryResolutionOutcome =
-    expectedInquiry && !inquiryBinding.matched
-      ? "scope_mismatch"
-      : (recipe.inquiryOutcome ?? "abstained_unanswered");
-  const effectiveOutcomeReason =
-    expectedInquiry && !inquiryBinding.matched
-      ? `Package does not match caller-supplied inquiry (${bindingMismatches.length} mismatch(es)): ${bindingMismatches[0]}`
-      : (recipe.inquiryOutcomeReason ?? "");
+  const discrepancyChecksStatus: CheckSetStatus = discrepancyChecks.length === 0
+    ? (recipe.inquiryOutcome === "discrepancy_found" ? "failed" : "not_applicable")
+    : discrepancyChecks.every(d => d.reproducedInBlock) && (legacy || discrepancyChecks.length === 1) ? "verified" : "failed";
+  const allProvisionsVerified = verifiedProvisions.length > 0 && verifiedProvisions.every(p => p.verified);
+  let effectiveOutcome: InquiryResolutionOutcome = recipe.inquiryOutcome ?? "abstained_unanswered";
+  let effectiveOutcomeReason = recipe.inquiryOutcomeReason ?? "";
+  if (!inquiryBinding.matched) {
+    effectiveOutcome = "scope_mismatch";
+    effectiveOutcomeReason = `Package does not match caller-supplied inquiry (${bindingMismatches.length} mismatch(es)): ${bindingMismatches[0]}`;
+  } else if (!allProvisionsVerified || discrepancyChecksStatus === "failed" || exactTextChecksStatus === "failed") {
+    effectiveOutcome = "abstained_unanswered";
+    effectiveOutcomeReason = "The claimed evidence did not survive offline replay.";
+  } else if (legacy && effectiveOutcome === "discrepancy_found") {
+    effectiveOutcome = "supported_lead";
+    effectiveOutcomeReason = "Legacy text-only check: target operations and intermediate editions were not established.";
+  }
 
   const replayElapsedMs = Math.round((performance.now() - t0) * 100) / 100;
   return {
@@ -1277,12 +1293,11 @@ export async function verifyAndReplayEvidencePackageOffline(params: {
     inquiryOutcome: effectiveOutcome,
     inquiryOutcomeReason: effectiveOutcomeReason,
     inquiryBinding,
-    allProvisionsVerified:
-      verifiedProvisions.length > 0 && verifiedProvisions.every((p) => p.verified),
+    allProvisionsVerified,
     exactTextChecksStatus,
     discrepancyChecksStatus,
     allExactQuotesVerified: exactTextChecks.every((c) => c.verifiedInBlock),
-    allDiscrepanciesReproduced: discrepancyChecks.every((d) => d.reproducedInBlock),
+    allDiscrepanciesReproduced: discrepancyChecksStatus !== "failed",
     verifiedProvisions,
     exactTextChecks,
     discrepancyChecks,

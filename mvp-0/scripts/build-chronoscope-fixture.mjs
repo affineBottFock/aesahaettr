@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /**
+ * Synthetic teaching passages, not publisher XML or acquisition records.
  * Deterministic generator for the tiny offline Chronoscope fixture
  * (`fixtures/chronoscope-uk-mini/`).
  *
@@ -185,7 +186,7 @@ try {
       num: 47,
       title: "Northern Ireland Act 1998",
       status: "final",
-      bodyXml: `<P1group><Title>Community law, Convention rights etc.</Title><P1 id="section-24"><Pnumber>24</Pnumber><P1para><Text>(1) A Minister or Northern Ireland department has no power to make, confirm or approve any subordinate legislation, or to do any act, so far as the legislation or act is incompatible with any of the Convention rights or with Community law.</Text></P1para></P1></P1group>`,
+      bodyXml: `<P1group><Title>Community law, Convention rights etc.</Title><P1 id="section-24"><Pnumber>24</Pnumber><P1para><Text>(1) A Minister or Northern Ireland department has no power to make, confirm or approve any subordinate legislation, or to do any act, so far as the legislation or act— (a) is incompatible with any of the Convention rights; (b) is incompatible with Community law;</Text></P1para></P1></P1group>`,
     }),
   });
   addProvFile(ukpgaIn, ukpgaProv, {
@@ -200,7 +201,7 @@ try {
       num: 47,
       title: "Northern Ireland Act 1998",
       status: "revised",
-      bodyXml: `<P1group><Title>Convention rights etc.</Title><P1 id="section-24"><Pnumber>24</Pnumber><P1para><Text><CommentaryRef Ref="key-euwa-s24"/>(1) A Minister or Northern Ireland department has no power to make, confirm or approve any subordinate legislation, or to do any act, so far as the legislation or act is incompatible with any of the Convention rights . . . .</Text></P1para></P1></P1group>`,
+      bodyXml: `<P1group><Title>Convention rights etc.</Title><P1 id="section-24"><Pnumber>24</Pnumber><P1para><Text><CommentaryRef Ref="key-euwa-s24"/>(1) A Minister or Northern Ireland department has no power to make, confirm or approve any subordinate legislation, or to do any act, so far as the legislation or act— (a) is incompatible with any of the Convention rights; (b) . . . .</Text></P1para></P1></P1group>`,
       commentariesXml: `<Commentary id="key-euwa-s24" Type="F"><Para><Text>S. 24(1)(b) omitted (31.12.2020) by <Citation URI="http://www.legislation.gov.uk/id/ukpga/2018/16">European Union (Withdrawal) Act 2018</Citation>, <CitationSubRef URI="http://www.legislation.gov.uk/id/ukpga/2018/16/schedule/3/paragraph/3/a">Sch. 3 para. 3(a)</CitationSubRef></Text></Para></Commentary>`,
     }),
   });

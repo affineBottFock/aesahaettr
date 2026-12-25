@@ -60,6 +60,8 @@ Replay Options:
   --local-car <file.car>         Optional CAR of blocks Agent C already holds locally
   --recipe <file.json>           EvidencePackageRecipeV1 JSON
   --roots <file.json>            Caller-pinned JSON map { "<sliceId>": "<rootSnapshotCid>" }
+  --dated-manifest <file>        Optional four-date paired CLML supplement (requires --inquiry and installed xmldom)
+  --manifest-sha256 <hex>        Required independent pin for --dated-manifest; missing readings exit 2
   --inquiry <file>               Optional caller-supplied original inquiry (JSON/JSONL) to verify inquiry-to-package binding
   --subject-uri <uri>            When --inquiry is JSONL, select inquiry matching sectionA or sectionB URI
   --inquiry-cid <cid>            When --inquiry is JSONL, select inquiry matching exact inquiryCid
@@ -104,6 +106,8 @@ try {
       "local-car": { type: "string" },
       recipe: { type: "string" },
       roots: { type: "string" },
+      "dated-manifest": { type: "string" },
+      "manifest-sha256": { type: "string" },
       json: { type: "boolean" },
     },
     allowPositionals: false,
@@ -113,6 +117,10 @@ try {
 }
 
 const { values } = parsed;
+if (values['dated-manifest'] !== undefined || values['manifest-sha256'] !== undefined) {
+  if (cmd !== 'replay' || !values.inquiry || !values['dated-manifest'] || !/^[a-f0-9]{64}$/.test(values['manifest-sha256']))
+    fail('invalid_argument', 'Use replay with --inquiry, --dated-manifest and --manifest-sha256 together');
+}
 
 function loadInquiryFromFile(filePath, opts) {
   const raw = readFileSync(resolve(filePath), "utf8").trim();
@@ -332,6 +340,13 @@ if (cmd === "resolve") {
     fail("invalid_evidence_package", err instanceof Error ? err.message : String(err));
   }
 
+  if (values['dated-manifest']) {
+    try {
+      const { datedReadings } = await import('./dated-readings.mjs');
+      report.datedReadings = datedReadings(report, values['dated-manifest'], values['manifest-sha256']);
+      if (!report.datedReadings.complete) process.exitCode = 2;
+    } catch (error) { fail('invalid_dated_evidence', error.message); }
+  }
   if (jsonMode) {
     console.log(JSON.stringify(report, null, 2));
   } else {
@@ -348,6 +363,13 @@ if (cmd === "resolve") {
     console.log(
       `  inferred candidate sequences (unwitnessed): ${report.inferredSequenceCount} | missing premises: ${report.missingPremises.length}`,
     );
+    for (const check of report.discrepancyChecks) {
+      for (const op of check.operations) console.log(`  ${check.amendingUri} ${op.paragraph} -> ${op.target}: ${op.operation}${op.operand ? ` “${op.operand}”` : ''}`);
+    }
+    if (report.datedReadings) {
+      console.log('  Separate publisher readings by date (not continuous history or time of legal effect):');
+      for (const row of report.datedReadings.rows) console.log(`  ${row.subject} @ ${row.version}: ${row.text ?? row.reason}`);
+    }
     console.log(
       `  CAR read: ${report.metrics.carBytesRead.toLocaleString()} B (${report.metrics.uniqueBlocksVerified} blocks), saved ${report.metrics.bytesSavedVsNaiveReceipts.toLocaleString()} B vs naive separate receipts`,
     );

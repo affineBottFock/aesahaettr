@@ -67,7 +67,7 @@ function changeIndex(mutate: (index: CivicAtlasIndexBlock) => void) {
 describe('12F.0 pinned UK inventory', () => {
   it('reproduces the whole fixture, independent roots and byte-stable results with no overwrites', () => {
     const a = inventory('first');
-    expect(a.measured).toMatchObject({ acts:5, sections:9, slices:3, citationEdges:12, totalSliceCarBytes:33043 });
+    expect(a.measured).toMatchObject({ acts:5, sections:9, slices:3, citationEdges:12, totalSliceCarBytes:33080 });
     expect(a.kinds).toEqual({ section:8, schedule:1, prelims:0 });
     expect(a.repeatedAddresses).toBe(0);
     const roots = read(join(fixture, 'pinned-roots.json'));

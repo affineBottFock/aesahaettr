@@ -36,8 +36,8 @@ Each run generates an inquiry, a full CAR, a local Scotland §57 receipt, a delt
 
 Every sample checks inquiry binding, eight provisions, seven quotes, one discrepancy, one candidate sequence and one missing premise. For the bundled fixture:
 
-- Separate standalone receipts total **34,322 B**. The full evidence CAR is **19,403 B** in 22 blocks.
-- The receiver's standalone receipt has six blocks. Five overlap the full CAR; the optional display anchor is not needed. The delta is **13,432 B** in 17 blocks. The benchmark checks that its CIDs are exactly the missing set.
+- Separate standalone receipts total **34,359 B**. The full evidence CAR is **19,440 B** in 22 blocks.
+- The receiver's standalone receipt has six blocks. Five overlap the full CAR; the optional display anchor is not needed. The delta is **13,469 B** in 17 blocks. The benchmark checks that its CIDs are exactly the missing set.
 - These are CAR sizes, **not** all-in wire costs. The JSON reports recipe, inquiry and existing receipt sizes separately. The recipient also needs trusted root identifiers. The full and delta recipes differ.
 
 ## Where the guarantees stop

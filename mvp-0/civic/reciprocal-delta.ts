@@ -171,6 +171,12 @@ export interface ReciprocalDeltaRunSummary {
     readonly maxMarkdownLen: number;
     readonly topK: number;
   };
+  /** V1 pairs have URI-only endpoints. Do not choose between competing references. */
+  readonly ambiguousReferences: readonly {
+    readonly variant: "revised" | "enacted";
+    readonly canonicalUri: string;
+    readonly sectionBlockCids: readonly string[];
+  }[];
   readonly counts: {
     readonly indexedSectionsInSlice: number;
     readonly eligibleQueries: number;
@@ -350,6 +356,23 @@ export function runReciprocalDeltaV1(
     readonly section: CivicSectionBlock;
   }
 
+  const ambiguousReferences: ReciprocalDeltaRunSummary["ambiguousReferences"][number][] = [];
+  // Count before kind/length filters and before loading any section. Even an
+  // ineligible sibling makes a URI-only endpoint unsafe for receipt replay.
+  function uniqueRefs(bundle: CivicActBundleBlock, variant: "enacted" | "revised") {
+    const groups = new Map<string, string[]>();
+    for (const ref of bundle.sections) {
+      const key = variant === "enacted" ? `${bundle.idPath}#${ref.localId}` : ref.canonicalUri;
+      const group = groups.get(key) ?? [];
+      group.push(ref.sectionBlockCid);
+      groups.set(key, group);
+    }
+    for (const [canonicalUri, cids] of groups) {
+      if (cids.length > 1) ambiguousReferences.push({ variant, canonicalUri, sectionBlockCids: cids.sort() });
+    }
+    return bundle.sections.filter(ref => ref.canonicalUri === `${bundle.idPath}#${ref.localId}` &&
+      groups.get(ref.canonicalUri)?.length === 1);
+  }
   const eligible: EligibleSection[] = [];
   const eligibleByUri = new Map<string, EligibleSection>();
   let indexedSectionsInSlice = 0;
@@ -363,15 +386,15 @@ export function runReciprocalDeltaV1(
     if (enVer) {
       enactedBundleByAct.set(act.idPath, { cid: enVer.bundleCid, bundle: enVer.bundle });
       const byLocal = new Map<string, { cid: string; section: CivicSectionBlock }>();
-      for (const sRef of enVer.bundle.sections) {
+      for (const sRef of uniqueRefs(enVer.bundle, "enacted")) {
         const sBlk = session.getSectionBlock(sRef.sectionBlockCid);
         if (sBlk) byLocal.set(sRef.localId, { cid: sRef.sectionBlockCid, section: sBlk });
       }
       enactedSectionByActAndLocal.set(act.idPath, byLocal);
     }
 
-    for (const sRef of revVer.bundle.sections) {
-      indexedSectionsInSlice++;
+    indexedSectionsInSlice += revVer.bundle.sections.length;
+    for (const sRef of uniqueRefs(revVer.bundle, "revised")) {
       if (sRef.kind !== "section") continue;
       const sBlk = session.getSectionBlock(sRef.sectionBlockCid);
       if (!sBlk) continue;
@@ -711,6 +734,8 @@ export function runReciprocalDeltaV1(
       maxMarkdownLen,
       topK,
     },
+    ambiguousReferences: ambiguousReferences.sort((a, b) =>
+      a.canonicalUri < b.canonicalUri ? -1 : a.canonicalUri > b.canonicalUri ? 1 : 0),
     counts: {
       indexedSectionsInSlice,
       eligibleQueries: eligible.length,

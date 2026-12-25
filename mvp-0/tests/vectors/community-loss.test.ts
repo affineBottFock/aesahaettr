@@ -117,8 +117,8 @@ it("C needs both archives; D can use C's index without accepting C's interpretat
     car: encodeCarV1([rootSnapshotCid], [...blocks].map(([cid, bytes]) => ({ cid, bytes }))),
     index: structuredClone(index), opinion: "Both versions contain Community law",
   };
-  expect(archives.reduce((n, car) => n + car.length, 0)).toBe(8765);
-  expect(handoff.car.length).toBe(5561); // CAR only; the optional index is separate.
+  expect(archives.reduce((n, car) => n + car.length, 0)).toBe(8802);
+  expect(handoff.car.length).toBe(5598); // CAR only; the optional index is separate.
   archives.length = 0;
   blocks.clear();
   texts.clear();
@@ -129,7 +129,8 @@ it("C needs both archives; D can use C's index without accepting C's interpretat
     const receipt = encodeCarV1([rootSnapshotCid], handoff.index[i]!.map(cid => local.get(cid)!));
     return verifySectionReceiptCar(receipt, expected(variant)).section.markdown;
   });
-  expect(readings[0]).toContain("or with Community law");
+  expect(readings[0]).toContain("(b) is incompatible with Community law;");
+  expect(readings[1]).toContain("(b) . . . .");
   expect(readings[1]).not.toContain("Community law");
   expect(readings.every(text => text.includes("Community law"))).toBe(false);
 });

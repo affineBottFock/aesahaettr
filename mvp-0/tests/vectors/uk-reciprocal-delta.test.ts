@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { emitUkShardedAtlas } from "../../civic/atlas-emitter.ts";
 import { CivicAtlasSession } from "../../civic/atlas-reader.ts";
@@ -202,6 +202,34 @@ describe("civic/reciprocal-delta bounded JSONL probe & inquiry generator (Chrono
         rmSync(tmp, { recursive: true, force: true });
       }
     },
+  });
+
+  fixture("does not let insertion order choose either edition of an ambiguous address", ({ atlas }) => {
+    const { session } = atlas;
+    const baseline = runReciprocalDeltaV1(session, "ukpga-1998");
+    const subject = baseline.pairs.find(p => p.hasSharedFNoteTarget)!.a;
+    const original = session.getActVersion.bind(session);
+    for (const edition of ["revised", "enacted"] as const) {
+      const version = original(subject.actIdPath, edition)!;
+      const ref = version.bundle.sections.find(s => s.canonicalUri === subject.canonicalUri)!;
+      const other = { ...ref, sectionBlockCid: "missing-ineligible-sibling" };
+      const spy = vi.spyOn(session, "getActVersion");
+      const run = (reverse: boolean) => {
+        const sections = version.bundle.sections.flatMap(s => s === ref ? (reverse ? [other, ref] : [ref, other]) : [s]);
+        spy.mockImplementation((id, v) => id === subject.actIdPath && v === edition
+          ? { ...version, bundle: { ...version.bundle, sections } } : original(id, v));
+        const { summary, pairs, inquiries } = runReciprocalDeltaV1(session, "ukpga-1998");
+        return { counts: summary.counts, ambiguous: summary.ambiguousReferences, pairs, inquiries };
+      };
+      try {
+        const first = run(false);
+        expect(run(true)).toEqual(first);
+        expect(first.ambiguous).toEqual([{ variant:edition, canonicalUri:subject.canonicalUri,
+          sectionBlockCids:[ref.sectionBlockCid, other.sectionBlockCid].sort() }]);
+        expect(first.counts.eligibleQueries).toBe(edition === "revised" ? 5 : 6);
+        expect(first.inquiries.some(i => [i.inputs.sectionA, i.inputs.sectionB].some(s => s.canonicalUri === subject.canonicalUri))).toBe(false);
+      } finally { spy.mockRestore(); }
+    }
   });
 
   fixture("discovers uncited reciprocal parallel deltas, excludes cited pairs, and generates non-executing inquiries", ({ atlas }) => {

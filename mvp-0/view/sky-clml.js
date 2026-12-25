@@ -32,12 +32,21 @@ export function clmlText({ subject, version }, source, raw, parser = new DOMPars
       !/^P[1-9]$/.test(node.localName) || node.getAttribute('DocumentURI') !== `${host}/${act}/${id.replaceAll('-', '/')}/${version}`)
     throw Error(`Missing, ambiguous or misdated XML provision: ${subject} @ ${version}`);
   let body = false;
+  const segments = id.split('-');
+  let depth = segments.length - 1;
   for (let parent = node; parent?.nodeType === 1; parent = parent.parentNode) {
     checkRunning(parent);
     if (skip.has(parent.localName)) throw Error('Not running provision text');
+    if (/^P[1-9]$/.test(parent.localName)) {
+      const anchor = segments.slice(0, depth + 1).join('-');
+      if (parent.namespaceURI !== ns || parent.localName !== `P${depth}` || parent.getAttribute('id') !== anchor ||
+          parent.getAttribute('DocumentURI') !== `${host}/${act}/${anchor.replaceAll('-', '/')}/${version}`)
+        throw Error('Inconsistent CLML provision ancestry');
+      depth--;
+    }
     if (parent.namespaceURI === ns && parent.localName === 'Body') body = true;
   }
-  if (!body) throw Error('Not a provision in the body');
+  if (!body || depth !== 0) throw Error('Not a complete provision path in the body');
   for (const child of Array.from(node.getElementsByTagName('*'))) {
     if (skip.has(child.localName)) child.parentNode.removeChild(child);
   }

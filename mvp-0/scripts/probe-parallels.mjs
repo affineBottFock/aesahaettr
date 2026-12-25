@@ -165,6 +165,9 @@ if (jsonlMode) {
   console.log(
     `  queries=${c.eligibleQueries} -> mutual=${c.mutualPairs} (excludedCited=${c.excludedByDirectCitation}, uncited=${c.uncitedMutualPairs}) -> bothEnacted=${c.withBothEnacted} -> sharedDelta=${c.withSharedDelta} -> sharedFNote=${c.withSharedFNoteTarget}`,
   );
+  for (const group of result.summary.ambiguousReferences) {
+    console.log(`  ! ambiguous ${group.variant} ${group.canonicalUri}: ${group.sectionBlockCids.length} references; no automatic selection`);
+  }
   const droppedNote =
     c.droppedPairsByBudget > 0 || c.droppedInquiriesByBudget > 0
       ? ` (dropped by budget: ${c.droppedPairsByBudget} pairs, ${c.droppedInquiriesByBudget} inquiries)`

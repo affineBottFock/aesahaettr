@@ -4,10 +4,10 @@
   "jurisdiction": "uk",
   "generatedAt": "2026-12-18T00:00:00Z",
   "indexCarFilename": "uk-ukpga-index.car",
-  "indexCarSha256": "80b2ca71b14641bec11f2a825f60267d1a6cd788abc67558f50759938ee2fec8",
+  "indexCarSha256": "3b9ddaef760e4959d583485e21fd051b487f4d87a4311568f37db3e012df3aee",
   "indexCarBytes": 6128,
-  "rootSnapshotCid": "baguqeeraxsj7emvqemsl7hdqd7wtssgmmfjm63xdl2jnvebjzoto2xoh3duq",
-  "indexBlockCid": "baguqeerakbiglyxzhetrwvadudrq32bfonkwkm22sk3rzvp5ksc76yio4qda",
+  "rootSnapshotCid": "baguqeeragaza5pacgcideqh4laxhznmtp6qna6qjsvzkmm2e6yzhy4oi6v7q",
+  "indexBlockCid": "baguqeera7zcejvfmwm2wbb3goba6atznsmmg7sk7cjy63c76gqdjiaetuzdq",
   "graphBlockCid": "baguqeera2vaes622owjborj6n7amttxde5gqft5ek3xl674afdro5x7f2ccq",
   "searchL0Cid": "baguqeeraplw2exsrdrmcfltioiv5bxxxfijv6l4yxhs6nc4254wo6bndl7nq",
   "totals": {
@@ -17,7 +17,7 @@
     "sections": 6,
     "citationEdges": 12,
     "slices": 2,
-    "totalRawXmlBytes": 7268,
-    "totalSliceCarBytes": 27116
+    "totalRawXmlBytes": 7280,
+    "totalSliceCarBytes": 27153
   }
 }
