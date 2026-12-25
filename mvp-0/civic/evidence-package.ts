@@ -43,13 +43,24 @@ import { decodeMediaLeafPointer } from "../storage/media-pointer.ts";
 import { decodeCarV1BrowserSafe, type CivicAtlasSession } from "./atlas-reader.ts";
 import type { CivicActBundleBlock, CivicSectionBlock } from "./atlas-types.ts";
 import { extractHeadinglessAsciiBigramsV1, type CivicInquiryV1 } from "./reciprocal-delta.ts";
-import { targetedOmissions, scotland, northernIreland, scheduleUri, type TargetedOmission } from "./targeted-omissions.ts";
+import { targetedOmissions, partThreeOmissions, partThreeReading, scotland, northernIreland, scheduleUri,
+  type AdjacentSubstitution, type TargetedOmission } from "./targeted-omissions.ts";
 import { resolveActVersion, resolveSection, type CivicVariant } from "./versions.ts";
 
 export const EVIDENCE_PACKAGE_TYPE = "aesa-civic-evidence-package-v1" as const;
 export const EVIDENCE_REPLAY_REPORT_TYPE = "aesa-civic-evidence-replay-v1" as const;
 export const RESOLVER_RECIPE_V1 = "civic-inquiry-resolve-v1" as const;
 export const RESOLVER_RECIPE_V2 = "civic-inquiry-resolve-v2" as const;
+// A separate recipe only for a scoped lead. Old readers must not accept an
+// operation claim they cannot check. Unaffected v2 cases keep their identity.
+export const SCOPED_LEAD_RECIPE = "civic-scoped-omission-lead-v1" as const;
+
+export interface ScopedOmissionLead {
+  readonly amendingUri: typeof scheduleUri;
+  readonly amendingVariant: "enacted";
+  readonly amendingSectionBlockCid: string;
+  readonly operations: readonly TargetedOmission[];
+}
 
 export type ProvisionRole =
   | "subject_a_enacted"
@@ -57,6 +68,7 @@ export type ProvisionRole =
   | "subject_b_enacted"
   | "subject_b_revised"
   | "amending_instrument"
+  | "cited_context"
   | "candidate_explanation";
 
 export interface ProvisionClaimRef {
@@ -114,6 +126,8 @@ export interface CandidateExplanationRecord {
 
 export interface MissingPremiseRecord {
   readonly kind: "missing_premise";
+  /** A resolver lookup failure, not proof of absence from the world. */
+  readonly lookup?: { readonly instrument: string; readonly subRefs: readonly string[] };
   readonly statement: string;
   readonly requiredToProve: string;
 }
@@ -136,7 +150,8 @@ export interface InquiryBindingCheckResult {
 export interface EvidencePackageRecipeV1 {
   readonly version: 1;
   readonly type: typeof EVIDENCE_PACKAGE_TYPE;
-  readonly recipeId: typeof RESOLVER_RECIPE_V1 | typeof RESOLVER_RECIPE_V2;
+  readonly recipeId: typeof RESOLVER_RECIPE_V1 | typeof RESOLVER_RECIPE_V2 | typeof SCOPED_LEAD_RECIPE;
+  readonly scopedLead?: ScopedOmissionLead;
   readonly inquiryCid: string;
   readonly inquiryPrompt: string;
   readonly inquiryInputs: CivicInquiryV1["inputs"];
@@ -184,6 +199,10 @@ export interface OfflineReplayReportV1 {
   readonly inquiryOutcome: InquiryResolutionOutcome;
   readonly inquiryOutcomeReason: string;
   readonly inquiryBinding: InquiryBindingCheckResult;
+  /** Only exposed after checking the original inquiry and both subject chains. */
+  readonly verifiedScopedLead?: ScopedOmissionLead;
+  /** Separate local context, not the operations cited by the inquiry. */
+  readonly adjacentSubstitutions?: readonly AdjacentSubstitution[];
   readonly allProvisionsVerified: boolean;
   readonly exactTextChecksStatus: CheckSetStatus;
   readonly discrepancyChecksStatus: CheckSetStatus;
@@ -410,7 +429,22 @@ export interface ShardLoader {
   }[]>;
 }
 
+// Older frozen probes kept a terminal /schedule in the instrument ID. Fold
+// only that exact form, preserving the original inquiry and all subscribers.
+export function candidateAddresses(inquiry: CivicInquiryV1) {
+  const byAct = new Map<string, Set<string>>();
+  for (const { targetIdPath, targetSubRefs } of inquiry.requestedEvidence.candidateInstruments) {
+    const schedule = !targetSubRefs.length && /^([a-z]+\/\d{4}\/\d+)\/schedule$/.exec(targetIdPath);
+    const instrument = schedule ? schedule[1]! : targetIdPath;
+    const refs = byAct.get(instrument) ?? new Set<string>();
+    for (const ref of schedule ? ["schedule"] : targetSubRefs) refs.add(ref);
+    byAct.set(instrument, refs);
+  }
+  return [...byAct].map(([instrument, refs]) => ({ instrument, subRefs:[...refs].sort() }));
+}
+
 function normalizeSectionSubRef(subRef: string): string | null {
+  if (subRef === "schedule") return "schedule";
   // e.g. "schedule/3/paragraph/1/a" -> "schedule-3", "section/19" -> "section-19", "article/6/2/a" -> "article-6"
   const m = subRef.match(/^(section|schedule|article|regulation)\/([0-9a-zA-Z]+)/i);
   if (!m) return null;
@@ -463,6 +497,19 @@ function deriveDiscrepancy(
   };
 }
 
+// A localised instruction is not a causal explanation of a whole-section delta.
+// Require both subreferences in one candidate, not a union across instruments.
+function deriveScopedLead(inquiry: CivicInquiryV1, schedule: CivicSectionBlock, variant: CivicVariant,
+    cid: string): ScopedOmissionLead | undefined {
+  if (schedule.kind !== "schedule" || variant !== "enacted" || schedule.canonicalUri !== scheduleUri) return;
+  const subjects = [inquiry.inputs.sectionA.canonicalUri, inquiry.inputs.sectionB.canonicalUri];
+  const operations = partThreeOmissions(schedule.canonicalUri, variant, schedule.markdown);
+  if (operations.length !== 2 || !operations.every(op => subjects.includes(op.subject))) return;
+  const candidates = inquiry.requestedEvidence.candidateInstruments.filter(c => c.targetIdPath === schedule.actIdPath);
+  if (candidates.length !== 1 || !operations.every(op => candidates[0]!.targetSubRefs.includes(op.paragraph))) return;
+  return { amendingUri:scheduleUri, amendingVariant:variant, amendingSectionBlockCid:cid, operations };
+}
+
 function collectActLevelTerminologyCandidates(bundles: readonly CivicActBundleBlock[]): Array<{
   readonly idPath: string;
   readonly subRefs: readonly string[];
@@ -509,6 +556,7 @@ export async function resolveInquiryWithLocalShards(params: {
   const sources: ProvisionSourceEntry[] = [];
   const exactTextFindings: ExactTextFinding[] = [];
   const discrepancies: TerminologyDiscrepancyFinding[] = [];
+  let scopedLead: ScopedOmissionLead | undefined;
   const candidateExplanations: CandidateExplanationRecord[] = [];
   const missingPremises: MissingPremiseRecord[] = [];
 
@@ -650,25 +698,26 @@ export async function resolveInquiryWithLocalShards(params: {
     sources.map((s) => `${s.canonicalUri}|${s.variant}`),
   );
 
-  for (const cand of inquiry.requestedEvidence.candidateInstruments) {
-    const candSession = await loader.resolveActSession(cand.targetIdPath);
+  for (const lookup of candidateAddresses(inquiry)) {
+    const { instrument, subRefs } = lookup;
+    const candSession = await loader.resolveActSession(instrument);
     if (!candSession) {
       missingPremises.push({
-        kind: "missing_premise",
-        statement: `Instrument ${cand.targetIdPath} is not locally available to Agent B.`,
-        requiredToProve: `Direct inspection of ${cand.targetIdPath} provisions cited in F-notes.`,
+        kind: "missing_premise", lookup,
+        statement: `Instrument ${instrument} is not locally available to Agent B.`,
+        requiredToProve: `Direct inspection of ${instrument} provisions cited in F-notes.`,
       });
       continue;
     }
 
     const candidateLocalIds = new Set<string>();
-    for (const sub of cand.targetSubRefs) {
+    for (const sub of subRefs) {
       const localId = normalizeSectionSubRef(sub);
       if (localId) candidateLocalIds.add(localId);
     }
 
     for (const localId of [...candidateLocalIds].sort()) {
-      const uri = `${cand.targetIdPath}#${localId}`;
+      const uri = `${instrument}#${localId}`;
       const preferredVariant: CivicVariant = candSession.getSectionByCanonicalUri(uri, "enacted")
         ? "enacted"
         : "revised";
@@ -681,9 +730,16 @@ export async function resolveInquiryWithLocalShards(params: {
       const mentionsA = md.toLowerCase().includes(quoteA.toLowerCase());
       const mentionsB = md.toLowerCase().includes(quoteB.toLowerCase());
 
-      if (!mentionsA && !mentionsB) continue;
-
+      const lead = scopeMismatches.length ? undefined : deriveScopedLead(inquiry, sec.section, preferredVariant, sec.sectionBlockCid);
       const key = `${uri}|${preferredVariant}`;
+      if (!lead && !mentionsA && !mentionsB) {
+        // Prove local availability without crediting an amendment or a lead.
+        if (localId === "schedule" && sec.section.kind === "schedule" && !seenSourceKeys.has(key)) {
+          seenSourceKeys.add(key);
+          sources.push({ session:candSession, role:"cited_context", canonicalUri:uri, variant:preferredVariant });
+        }
+        continue;
+      }
       if (!seenSourceKeys.has(key)) {
         seenSourceKeys.add(key);
         sources.push({
@@ -691,8 +747,21 @@ export async function resolveInquiryWithLocalShards(params: {
           role: "amending_instrument",
           canonicalUri: uri,
           variant: preferredVariant,
-          note: `Cited amending provision (${mentionsA && mentionsB ? "addresses both subjects" : "addresses one subject"})`,
+          note: lead ? "Cited omissions under separate Act headings; not a complete explanation of the delta."
+            : `Cited amending provision (${mentionsA && mentionsB ? "addresses both subjects" : "addresses one subject"})`,
         });
+      }
+
+      if (lead) {
+        scopedLead = lead;
+        for (const op of lead.operations) {
+          exactTextFindings.push({ kind:"exact_text", canonicalUri:uri, variant:preferredVariant,
+            sectionBlockCid:sec.sectionBlockCid, quote:op.instruction, detail:`${op.paragraph} addresses ${op.target}.` });
+        }
+        missingPremises.push({ kind:"missing_premise",
+          statement:"The two omission instructions do not explain the wording changes in the surviving subsections.",
+          requiredToProve:"Inspect the separate substitutions in paragraphs 17(2) and 56(2)–(3) and establish the intermediate readings independently." });
+        continue;
       }
 
       if (mentionsA) {
@@ -720,7 +789,7 @@ export async function resolveInquiryWithLocalShards(params: {
         const finding = deriveDiscrepancy(inquiry.inputs, preferredVariant, sec.sectionBlockCid, sec.section,
           (subject, variant) => [secAEn, secARev, secBEn, secBRev].find(s =>
             s.section.canonicalUri === subject && s.variant === variant)?.section);
-        if (finding && finding.operations!.every(op => cand.targetSubRefs.includes(op.paragraph))) {
+        if (finding && finding.operations!.every(op => subRefs.includes(op.paragraph))) {
           discrepancies.push(finding);
         } else {
           missingPremises.push({ kind: "missing_premise",
@@ -920,7 +989,8 @@ export async function resolveInquiryWithLocalShards(params: {
   const unsignedRecipe = {
     version: 1 as const,
     type: EVIDENCE_PACKAGE_TYPE,
-    recipeId: RESOLVER_RECIPE_V2,
+    recipeId: scopedLead ? SCOPED_LEAD_RECIPE : RESOLVER_RECIPE_V2,
+    ...(scopedLead ? { scopedLead } : {}),
     inquiryCid: inquiry.inquiryCid,
     inquiryPrompt: inquiry.prompt,
     inquiryInputs: inquiry.inputs,
@@ -991,15 +1061,26 @@ export async function verifyAndReplayEvidencePackageOffline(params: {
 
   const decoded = await decodeCarV1BrowserSafe(carBytes, { verifyHashes: true });
   const byCid = new Map<string, { readonly codec: number; readonly bytes: Uint8Array }>();
-  if (localBlocks) {
-    for (const [cid, blk] of localBlocks) byCid.set(cid, blk);
-  }
   for (const blk of decoded.blocks) {
     byCid.set(blk.cid, { codec: blk.codec, bytes: blk.bytes });
   }
+  // A local store is not a trust anchor. Check only the blocks actually
+  // needed by this replay, once each, before following any of their links.
+  function checkedBlock(cid: string) {
+    const held = byCid.get(cid);
+    if (held) return held;
+    const local = localBlocks?.get(cid);
+    if (!local) return undefined;
+    if ((local.codec !== CODEC_RAW && local.codec !== CODEC_DAG_JSON) ||
+        encodeCidV1String(cidV1BytesFromDigest(sha256Sync(local.bytes), local.codec)) !== cid) {
+      throw new Error(`Local block CID mismatch: ${cid}`);
+    }
+    byCid.set(cid, local);
+    return local;
+  }
 
   const lookupDagJson = (cid: string): Uint8Array | null => {
-    const blk = byCid.get(cid);
+    const blk = checkedBlock(cid);
     return blk && blk.codec === CODEC_DAG_JSON ? blk.bytes : null;
   };
 
@@ -1057,7 +1138,7 @@ export async function verifyAndReplayEvidencePackageOffline(params: {
       if (!snap.mintCIDs.includes(claim.actMintCid)) {
         throw new Error(`Act mint ${claim.actMintCid} is not a member of snapshot ${pinnedRoot}`);
       }
-      const mintBlk = byCid.get(claim.actMintCid);
+      const mintBlk = checkedBlock(claim.actMintCid);
       if (!mintBlk || mintBlk.codec !== CODEC_RAW) {
         throw new Error(`Missing raw Act mint block ${claim.actMintCid}`);
       }
@@ -1113,7 +1194,9 @@ export async function verifyAndReplayEvidencePackageOffline(params: {
   }
 
   const legacy = recipe.recipeId === RESOLVER_RECIPE_V1;
-  if (!legacy && recipe.recipeId !== RESOLVER_RECIPE_V2) throw new Error("Unsupported resolver recipe");
+  const scoped = recipe.recipeId === SCOPED_LEAD_RECIPE;
+  if (!legacy && !scoped && recipe.recipeId !== RESOLVER_RECIPE_V2) throw new Error("Unsupported resolver recipe");
+  if (!scoped && recipe.scopedLead !== undefined) throw new Error("Unexpected scoped lead on another recipe");
   function verifiedAt(uri: string, variant: CivicVariant, cid: string, role?: ProvisionRole) {
     if (!verifiedProvisions.some(p => p.verified && p.canonicalUri === uri && p.variant === variant &&
         p.sectionBlockCid === cid && (!role || p.role === role))) return undefined;
@@ -1255,6 +1338,23 @@ export async function verifyAndReplayEvidencePackageOffline(params: {
     }
   }
 
+  let verifiedScopedLead: ScopedOmissionLead | undefined;
+  if (scoped) {
+    if (!expectedInquiry) throw new Error("Scoped omission replay requires the original inquiry");
+    const claim = recipe.scopedLead;
+    if (!claim) throw new Error("Missing scoped omission lead");
+    const schedule = verifiedAt(scheduleUri, "enacted", claim.amendingSectionBlockCid, "amending_instrument");
+    const derived = schedule && deriveScopedLead(expectedInquiry, schedule, "enacted", claim.amendingSectionBlockCid);
+    if (!derived || canonicalJson(derived) !== canonicalJson(claim) || recipe.inquiryOutcome !== "supported_lead" ||
+        recipe.discrepancies.length || recipe.candidateExplanations.length || !derived.operations.every(op => exactTextChecks.some(check =>
+          check.verifiedInBlock && check.sectionBlockCid === derived.amendingSectionBlockCid && check.quote === op.instruction))) {
+      throw new Error("Scoped omission lead did not reproduce from cited instructions");
+    }
+    if (!bindingMismatches.length && verifiedProvisions.every(p => p.verified) && exactTextChecks.every(c => c.verifiedInBlock)) {
+      verifiedScopedLead = derived;
+    }
+  }
+
   const inquiryBinding: InquiryBindingCheckResult = {
     checked: Boolean(expectedInquiry),
     matched: expectedInquiry ? bindingMismatches.length === 0 : true,
@@ -1293,6 +1393,9 @@ export async function verifyAndReplayEvidencePackageOffline(params: {
     inquiryOutcome: effectiveOutcome,
     inquiryOutcomeReason: effectiveOutcomeReason,
     inquiryBinding,
+    ...(verifiedScopedLead ? { verifiedScopedLead, adjacentSubstitutions: partThreeReading(
+      verifiedScopedLead.amendingUri, verifiedScopedLead.amendingVariant,
+      verifiedSectionByCid.get(verifiedScopedLead.amendingSectionBlockCid)!.markdown)!.substitutions } : {}),
     allProvisionsVerified,
     exactTextChecksStatus,
     discrepancyChecksStatus,

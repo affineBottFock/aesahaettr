@@ -8,7 +8,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { check, InventoryIssue, sha256 } from '../civic/atlas-inventory.ts';
 import { RECIPROCAL_DELTA_POLICY_V1, runReciprocalDeltaV1 } from '../civic/reciprocal-delta.ts';
-import { RESOLVER_RECIPE_V2, resolveInquiryWithLocalShards } from '../civic/evidence-package.ts';
+import { RESOLVER_RECIPE_V2, SCOPED_LEAD_RECIPE, resolveInquiryWithLocalShards } from '../civic/evidence-package.ts';
 import { decodeCarV1 } from '../storage/car.ts';
 import { canonicalJson } from '../storage/cid-codec.ts';
 import { limits, pinnedAtlas, within } from './shift-atlas.mjs';
@@ -53,7 +53,7 @@ function specification(opts, pins) {
     'civic/evidence-package.ts','civic/targeted-omissions.ts','civic/versions.ts','storage/car.ts','storage/cid-codec.ts'];
   const code = Object.fromEntries(sources.map(file => [file, sha256(read(join(project, file)))]));
   return { type:'aesa-uk-shift-v1', revision:opts.revision, code, pins, slices:opts.slice,
-    policy:RECIPROCAL_DELTA_POLICY_V1, recipe:RESOLVER_RECIPE_V2, limits };
+    policy:RECIPROCAL_DELTA_POLICY_V1, recipes:[RESOLVER_RECIPE_V2, SCOPED_LEAD_RECIPE], limits };
 }
 
 async function schedule(out, atlas, spec, resume, metrics) {
@@ -130,7 +130,7 @@ function verifyCase(out, dir, inquiry, runId, metrics, blocks, totals) {
   check(text(hashes) === read(join(dir, 'digests.json')).toString(), 'damaged_publication');
   check(text(inquiry) === read(join(dir, 'inquiry.json')).toString(), 'different_inquiry');
   const recipe = json(join(dir, 'recipe.json'));
-  check(recipe.recipeId === RESOLVER_RECIPE_V2, 'different_recipe');
+  check([RESOLVER_RECIPE_V2, SCOPED_LEAD_RECIPE].includes(recipe.recipeId), 'different_recipe');
   const ackPath = join(out, 'acks', inquiry.inquiryCid + '.json');
   const ack = { runId, inquiryCid:inquiry.inquiryCid, hashes };
   const acknowledged = existsSync(ackPath);
@@ -174,6 +174,7 @@ function claimWriter(out) {
 function footprint(dir) {
   const totals = { bytes:0, allocatedBytes:0 };
   for (const name of readdirSync(dir, { recursive:true })) {
+    if (name.startsWith('.publishing-')) continue; // Never count an abandoned staging tree as published evidence.
     const stat = lstatSync(join(dir, name));
     if (stat.isFile() && name !== 'resources.json' && !name.startsWith('.writer-')) {
       totals.bytes += stat.size;

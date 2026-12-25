@@ -1,6 +1,7 @@
 import { canonicalJson } from '../storage/cid-codec.ts';
 import { computeDagJsonCid as cid } from '../chronoscope/observer.ts';
-import { add, emptyBook, readRequest, replayBook, review, type Book, type Extract, type Match, type Row } from '../chronoscope/witness.ts';
+import { add, emptyBook, packet, readRequest, replayBook, request, review, type Book, type Extract, type Match, type Row } from '../chronoscope/witness.ts';
+import type { reconcileNeeds } from '../civic/acquisition.ts';
 import { appendInquiry, type SkyBatch } from './sky-ingest.ts';
 import { createInquiryNote, INQUIRY_TYPE, type InquiryNote } from './sky-inquiry-record.ts';
 
@@ -11,6 +12,24 @@ function question(batch: SkyBatch, row: Row) {
     throw Error('Load the matching collection and landed question first');
   return note;
 }
+/** Explicit bridge: load the selected civic subscription as a JSON star and
+ * land a question about it. Never use a civic CID in place of a Sky question. */
+export function promoteCivicNeed(batch: SkyBatch, plan: ReturnType<typeof reconcileNeeds>, subscriptionId: string, questionCid: string) {
+  const group = plan.rows.find(g => g.subscribers.some(s => s.id === subscriptionId));
+  const sub = group?.subscribers.find(s => s.id === subscriptionId);
+  if (!group || group.status !== 'pending' || group.need.kind !== 'acquire' || !sub || !plan.queue.includes(group.id))
+    throw Error('Select an active outstanding acquisition');
+  const star = batch.nodes.find(n => n.cid === sub.id);
+  const q = batch.nodes.find(n => n.cid === questionCid);
+  const note = q?.record as InquiryNote;
+  if (!batch.rootCid || !star || cid(star.record) !== sub.id || cid({ origin:sub.origin, need:group.need }) !== sub.id ||
+      !batch.inquiryCids?.includes(questionCid) || q?.kind !== INQUIRY_TYPE || cid(note) !== questionCid ||
+      note.kind !== 'question' || !note.subjectCids.includes(sub.id)) throw Error('Land a question on the selected civic subscription first');
+  const dispatch = request(group.need.target, batch.rootCid, questionCid, group.need.source);
+  if (dispatch.recipe !== group.need.recipe) throw Error('Unsupported civic extraction recipe');
+  return packet(dispatch);
+}
+
 export function inspectBook(batch: SkyBatch, book: Book, extract: Extract) {
   if (!batch.rootCid) throw Error('Wait for a sealed collection');
   const view = replayBook(book, batch.rootCid, extract);

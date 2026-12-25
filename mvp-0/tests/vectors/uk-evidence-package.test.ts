@@ -39,7 +39,8 @@ import {
   type ShardLoader,
 } from "../../civic/evidence-package.ts";
 import { runReciprocalDeltaV1 } from "../../civic/reciprocal-delta.ts";
-import { targetedOmissions, scheduleUri } from "../../civic/targeted-omissions.ts";
+import { caseNeeds, reconcileNeeds } from "../../civic/acquisition.ts";
+import { targetedOmissions, partThreeOmissions, scheduleUri } from "../../civic/targeted-omissions.ts";
 import { computeDagJsonCid } from "../../chronoscope/observer.ts";
 
 const probeCli = fileURLToPath(new URL("../../scripts/probe-parallels.mjs", import.meta.url));
@@ -473,6 +474,148 @@ describe("Chronoscope §3: Agent B multi-shard inquiry resolution & Agent C offl
       md.replace("omit subsection (1)(b)", "omit “or with EU law”")]) {
       expect(targetedOmissions(scheduleUri, "enacted", invalid)).toEqual([]);
     }
+  });
+
+  const partThree = `Part 3
+Scotland Act 1998
+6
+The Scotland Act 1998 is amended as follows.
+16
+Section 82 is amended as follows.
+17
+(1)
+Section 106 (power to adapt functions) is amended as follows.
+(2)
+In subsection (5), for “an obligation under EU law” substitute “a retained EU obligation”.
+(3)
+Omit subsection (7).
+18
+In section 119, omit subsection (4).
+Northern Ireland Act 1998
+50
+The Northern Ireland Act 1998 is amended as follows.
+51
+the European Union (Withdrawal) Act 2018
+.
+55
+In the heading of section 24 omit “EU law,”.
+56
+(1)
+Section 27 (quotas for purposes of international etc. obligations) is amended as follows.
+(2)
+In subsection (1)(a), for “an obligation under EU law” substitute “a retained EU obligation”.
+(3)
+In subsection (2), for “obligation under EU law” substitute “retained EU obligation”.
+(4)
+In subsection (4), omit “or an obligation under EU law”.
+(5)
+After that subsection insert—
+>
+(4A)
+Inserted text.
+57`;
+
+  it("requires the enclosing Act, section, paragraph and omission limb in Part 3", () => {
+    const read = (md: string) => partThreeOmissions(scheduleUri, "enacted", md);
+    expect(read(partThree)).toMatchObject([
+      { paragraph:"schedule/3/paragraph/17/3", target:"ukpga/1998/46#section-106-7", operation:"omit_provision", operand:null },
+      { paragraph:"schedule/3/paragraph/56/4", target:"ukpga/1998/47#section-27-4", operation:"omit_words", operand:"or an obligation under EU law" },
+    ]);
+    expect(partThreeOmissions(scheduleUri, "revised", partThree)).toEqual([]);
+    expect(partThreeOmissions("ukpga/2018/16#schedule-8", "enacted", partThree)).toEqual([]);
+    for (const [before, after] of [
+      ["Scotland Act 1998\n6", "Northern Ireland Act 1998\n6"], ["The Scotland Act", "The Wales Act"],
+      ["\n17\n", "\nAnother Act 1998\n17\n"], ["\n17\n", "\n>\nquoted text\n17\n"],
+      ["Section 27", "Section 106"], ["(3)\nOmit", "(2)\nOmit"], ["(4)\nIn", "(3)\nIn"],
+      ["Omit subsection (7).", "In subsection (5), for “EU” substitute “retained EU”."],
+      ["(4), omit", "(2), omit"], ["(4), omit", "(4), insert"], ["\n56\n", "\n56\n56\n"],
+      ["(4)\nIn", "(4)\n>\nIn"], ["(3)\nOmit", "(3)\n18\nOmit"],
+    ] as const) expect(read(partThree.replace(before, after)), before).toEqual([]);
+  });
+
+  fixture("replays only the cited Part 3 lead, including from held blocks, never a substitution", async ({ fed }) => {
+    const lines: string[] = [];
+    for (const [year, num, title, section] of [[1998, 46, "Scotland Act 1998", 106],
+      [1998, 47, "Northern Ireland Act 1998", 27], [2018, 16, "Withdrawal Act", 25]] as const) {
+      for (const variant of ["enacted", "revised"] as const) {
+        const noun = variant === "enacted" ? "obligation under Community law" : "assimilated obligation";
+        const body = `A Minister shall make provision for the achievement of an ${noun} as specified in the order ` +
+          "by the time specified in the order, where the quantity relates to the United Kingdom or an area including part of the United Kingdom.";
+        const ref = num === 46 ? "17/3" : "56/4";
+        addProvFile(fed.tmp, lines, { type:"ukpga", year, num, title, variant, xml:makeLegislationXml({
+          typeCode:"ukpga", year, num, title, status:variant === "enacted" ? "final" : "revised",
+          bodyXml:`<P1group><Title>Quotas</Title><P1 id="section-${section}"><Pnumber>${section}</Pnumber><P1para><Text><CommentaryRef Ref="omission"/>${body}</Text></P1para></P1></P1group>`,
+          commentariesXml:`<Commentary id="omission" Type="F"><Para><Text>Omitted by <Citation URI="http://www.legislation.gov.uk/id/ukpga/2018/16">Withdrawal Act</Citation>, <CitationSubRef URI="http://www.legislation.gov.uk/id/ukpga/2018/16/schedule/3/paragraph/${ref}">Sch. 3</CitationSubRef></Text></Para></Commentary>`,
+          schedulesXml:year === 2018 ? `<Schedule id="schedule-3"><Number>3</Number><ScheduleBody>\n${partThree}\n</ScheduleBody></Schedule>` : "",
+        }) });
+      }
+    }
+    writeFileSync(join(fed.tmp, "provenance.jsonl"), lines.join("\n") + "\n");
+    const outDir = join(fed.tmp, "scoped");
+    const emitted = emitUkShardedAtlas({ inDir:fed.tmp, outDir, corpusId:"uk-ukpga", types:["ukpga"], deterministicTime:"2026-12-18T00:00:00Z" });
+    const session = await CivicAtlasSession.fromIndexCarBytes(readFileSync(emitted.indexCarPath), { verifyHashes:true });
+    for (const s of session.index.slices) await session.loadSliceCarBytes(s.sliceId, readFileSync(join(outDir, s.filename)), { verifyHashes:true });
+    const loader = { ...fed.loader, resolveActSession:async () => session };
+    const inquiry = runReciprocalDeltaV1(session, "ukpga-1998").inquiries[0]!;
+    const prior = session.exportSectionReceiptCar(scheduleUri, "enacted");
+    const held = await decodeCarV1BrowserSafe(prior.carBytes, { verifyHashes:true });
+    const localBlocks = new Map(held.blocks.map(b => [b.cid, { codec:b.codec, bytes:b.bytes }]));
+    const { recipe, deltaCarBytes } = await resolveInquiryWithLocalShards({ inquiry, loader, haveCids:new Set(localBlocks.keys()) });
+    const expectedSliceRoots = Object.fromEntries(session.index.slices.map(s => [s.sliceId, s.rootSnapshotCid]));
+    const params = { carBytes:deltaCarBytes, recipe, expectedInquiry:inquiry, expectedSliceRoots, localBlocks };
+    const report = await verifyAndReplayEvidencePackageOffline(params);
+    expect(report).toMatchObject({ inquiryOutcome:"supported_lead", discrepancyChecksStatus:"not_applicable", inferredSequenceCount:0,
+      verifiedScopedLead:{ operations:partThreeOmissions(scheduleUri, "enacted", partThree) } });
+    expect(report.missingPremises).toHaveLength(1);
+    const needs = await caseNeeds(params);
+    expect(needs.localSubstitutions.map(s => [s.paragraph, s.target, s.after])).toEqual([
+      ['schedule/3/paragraph/17/2', 'ukpga/1998/46#section-106-5', 'a retained EU obligation'],
+      ['schedule/3/paragraph/56/2', 'ukpga/1998/47#section-27-1-a', 'a retained EU obligation'],
+      ['schedule/3/paragraph/56/3', 'ukpga/1998/47#section-27-2', 'retained EU obligation'],
+    ]);
+    const plan = reconcileNeeds([needs], []);
+    expect(plan.queue).toEqual([]);
+    expect(plan.discovery).toHaveLength(5);
+    for (const row of plan.rows) expect(row.need).toMatchObject({ kind:'discover_edition', version:null, source:null });
+    await expect(verifyAndReplayEvidencePackageOffline({ carBytes:deltaCarBytes, recipe, expectedSliceRoots, localBlocks })).rejects.toThrow(/original inquiry/);
+    const { packageCid, ...body } = recipe;
+    const lead = body.scopedLead!;
+    const [a, b] = lead.operations;
+    for (const operations of [[], [a!, { ...b!, target:a!.target }], [{ ...a!, paragraph:"schedule/3/paragraph/17/2" }, b!]]) {
+      const changed = { ...body, scopedLead:{ ...lead, operations } };
+      await expect(verifyAndReplayEvidencePackageOffline({ ...params, recipe:{ ...changed, packageCid:computeDagJsonCid(changed) } })).rejects.toThrow(/did not reproduce/);
+    }
+    const { inquiryCid, ...original } = inquiry;
+    const changed = { ...original, requestedEvidence:{ ...original.requestedEvidence,
+      candidateInstruments:original.requestedEvidence.candidateInstruments.map(c => ({ ...c, targetSubRefs:["schedule/3/paragraph/17/2", b!.paragraph] })) } };
+    const other = { ...changed, inquiryCid:computeDagJsonCid(changed) };
+    expect((await resolveInquiryWithLocalShards({ inquiry:other, loader })).recipe.inquiryOutcome).toBe("abstained_unanswered");
+    await expect(verifyAndReplayEvidencePackageOffline({ ...params, expectedInquiry:other })).rejects.toThrow(/did not reproduce/);
+    const block = localBlocks.get(lead.amendingSectionBlockCid)!;
+    localBlocks.set(lead.amendingSectionBlockCid, { ...block, bytes:Buffer.concat([block.bytes, Buffer.from(" ")]) });
+    await expect(verifyAndReplayEvidencePackageOffline(params)).rejects.toThrow(/did not reproduce/);
+  });
+
+  fixture('keeps an unnumbered schedule under its parent and constrains missing lookups to original addresses', async ({ fed }) => {
+    const { inquiryCid, ...original } = runReciprocalDeltaV1(fed.ukpgaSession, 'ukpga-1998').inquiries[0]!;
+    const instrument = 'ssi/2020/278';
+    const question = { ...original, requestedEvidence:{ ...original.requestedEvidence, candidateInstruments:[
+      { targetIdPath:instrument, targetSubRefs:['regulation/2'], inLocalSlice:false },
+      { targetIdPath:instrument + '/schedule', targetSubRefs:[], inLocalSlice:false },
+    ] } };
+    const inquiry = { ...question, inquiryCid:computeDagJsonCid(question) };
+    const { recipe, carBytes } = await resolveInquiryWithLocalShards({ inquiry, loader:fed.loader });
+    const expectedSliceRoots = Object.fromEntries(fed.ukpgaSession.index.slices.map(s => [s.sliceId, s.rootSnapshotCid]));
+    const input = { expectedInquiry:inquiry, expectedSliceRoots, recipe, carBytes };
+    const lookup = { instrument, subRefs:['regulation/2', 'schedule'] };
+    expect(recipe.missingPremises.map(m => m.lookup)).toEqual([lookup]);
+    const plan = reconcileNeeds([await caseNeeds(input)], []);
+    expect(plan.queue).toHaveLength(0);
+    expect(plan.discovery).toHaveLength(1);
+    expect(plan.rows[0]?.need).toMatchObject({ kind:'discover_instrument', subject:instrument, version:null });
+    const { packageCid, ...body } = recipe;
+    const altered = { ...body, missingPremises:body.missingPremises.map(m => ({ ...m, lookup:{ ...lookup, subRefs:['schedule/1'] } })) };
+    await expect(caseNeeds({ ...input, recipe:{ ...altered, packageCid:computeDagJsonCid(altered) } })).rejects.toThrow(/Unbound/);
   });
 
   fixture("rejects re-addressed operations even after the sender recomputes the package CID", async ({ fed }) => {

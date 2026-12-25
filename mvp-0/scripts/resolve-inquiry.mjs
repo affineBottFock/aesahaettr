@@ -62,7 +62,7 @@ Replay Options:
   --roots <file.json>            Caller-pinned JSON map { "<sliceId>": "<rootSnapshotCid>" }
   --dated-manifest <file>        Optional four-date paired CLML supplement (requires --inquiry and installed xmldom)
   --manifest-sha256 <hex>        Required independent pin for --dated-manifest; missing readings exit 2
-  --inquiry <file>               Optional caller-supplied original inquiry (JSON/JSONL) to verify inquiry-to-package binding
+  --inquiry <file>               Original inquiry (JSON/JSONL) for binding; required for scoped omission leads
   --subject-uri <uri>            When --inquiry is JSONL, select inquiry matching sectionA or sectionB URI
   --inquiry-cid <cid>            When --inquiry is JSONL, select inquiry matching exact inquiryCid
   --json                         Structured JSON output
@@ -363,7 +363,8 @@ if (cmd === "resolve") {
     console.log(
       `  inferred candidate sequences (unwitnessed): ${report.inferredSequenceCount} | missing premises: ${report.missingPremises.length}`,
     );
-    for (const check of report.discrepancyChecks) {
+    if (report.verifiedScopedLead) console.log('  Verified omission instructions only; the full delta remains unexplained.');
+    for (const check of [...report.discrepancyChecks, ...(report.verifiedScopedLead ? [report.verifiedScopedLead] : [])]) {
       for (const op of check.operations) console.log(`  ${check.amendingUri} ${op.paragraph} -> ${op.target}: ${op.operation}${op.operand ? ` “${op.operand}”` : ''}`);
     }
     if (report.datedReadings) {

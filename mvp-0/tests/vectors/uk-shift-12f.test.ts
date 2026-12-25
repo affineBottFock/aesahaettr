@@ -32,10 +32,13 @@ describe('12F.2 single-writer inquiry shift', () => {
     const car = join(resumed,'cases',cid,'evidence.car');
     const inode = statSync(car).ino;
     expect(readdirSync(join(resumed,'acks'))).toEqual([]);
+    const abandoned = mkdtempSync(join(resumed, '.publishing-'));
+    writeFileSync(join(abandoned, 'partial.car'), 'unpublished');
     // Replay requires neither of the subject/instrument shards nor the resolver's root helper.
     rmSync(join(atlas, 'ukpga/slices'), { recursive:true });
     shift(resumed, 0, '--resume');
     expect(statSync(car).ino).toBe(inode);
+    expect(read(join(resumed,'resources.json'))[1].disk.bytes).toBe(read(join(clean,'resources.json'))[0].disk.bytes);
     expect(readdirSync(join(resumed,'acks'))).toEqual([cid+'.json']);
     expect(read(join(resumed,'resources.json'))[1]).toMatchObject({ recovered:1, published:0, probeMs:{}, replays:1, cache:{loads:0} });
     for (const file of ['run.json','plan.json','findings.json','coverage.json','report.json']) {
