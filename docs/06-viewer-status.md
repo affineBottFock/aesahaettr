@@ -42,6 +42,15 @@ The interactive explorer (`#camSphere`, Bulk Ball $H^3$, 2D plane, Hopf $S^3$) i
 
 ---
 
+### One worker, one draft
+
+Choose **Sources → Try a worker · UK law example**. This uses two teaching extracts, not a certified legal record. The offline rehearsal exercises the handoff without answering the question. For your own material, land a question and choose **Assign** on its card. Select text in a document or note and choose **Add passage to job**. Check the ordered passages and **Preview request**. The 6 KiB limit includes instructions and JSON. Narrow the selection if needed; no silent truncation.
+
+- **Local Ollama:** install `ollama pull qwen3:4b-instruct-2507-q4_K_M` and run the viewer on localhost. Choose Local Ollama, preview, then send once. The browser posts directly to loopback with a two-minute timeout. No service is started, no key is read and no fallback is attempted.
+- **External worker:** save the job JSON, keep the session open and load the returned draft JSON. From the package directory, `node scripts/sky-worker.mjs ollama < job.json > draft.json` performs one local call; replace `ollama` with `fixture` to rehearse offline. The worker gets `jobId` and `request`, not the collection. Return the same `jobId` and a `draft` matching `request.format`.
+- **Review:** quoted text must occur in its numbered extract. Only cited records become the proposed reply’s `consultedCids`. Check the reasoning yourself. Approval lands an ordinary unsigned reply. Save the full CAR and the separate local receipt to reconstruct the approved request and reply offline. The receipt includes references, ranges, the answer and quotes; treat it as sensitive. Replay cannot prove delivery, model identity or truth.
+- **Link tabs:** opt in on both tabs of the same origin, browser profile and sealed collection. All landed notes (including quoted passages and references) are shared on a same-origin BroadcastChannel, not just the selected question. No authentication or confidentiality against other code on that origin. No source files, drafts, receipts or private marks are sent. Opening the link exchanges existing notes; subsequent local landings announce the current note set without echo writes. Activity is session-only. Save a CAR for durability. This is not cross-device sync or an agent connection.
+
 ## 2. Lineage projection & Portal Policy (`session/projection.ts`)
 
 At active container depth $d$ (`state.baseSpecs.length`), `buildProjectionPlan` classifies molecules relative to the current frame:

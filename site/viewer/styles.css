@@ -437,7 +437,14 @@ button.btn:disabled { opacity: 0.45; cursor: not-allowed; }
 #skyBatch .btn[aria-pressed=true]::before { content: '✓ '; }
 #skyBatch #hits:not(:empty) { margin-top: 5px; }
 #skyBatch :is(article, form) p { margin: 5px 0; }
-#skyBatch.compact > :not(:first-child,#skyCards,#inquiryEditor,#writeStatus) { display: none; }
+#skyBatch.compact > :not(:first-child,#skyCards,#inquiryEditor,#writeStatus,#skyActivity) { display: none; }
+#skyActivity summary, #skyJobs > summary { color: #90e4cb; padding: 4px 0; }
+#skyActivity div, #skyJobs pre { max-height: 150px; overflow: auto; }
+#skyActivity .btn { display: block; text-align: left; }
+#skyJobs pre { background: #060709; padding: 8px; user-select: text; }
+#skyJobs input { max-width: 100%; }
+#skyJobs :is(select,section) { margin: 6px 0; }
+#jobReview p { user-select: text; }
 #skyBatch.compact { width: fit-content; }
 #skyBatch.compact #batchCount { display: none; }
 @media (max-width: 800px) {
@@ -492,8 +499,20 @@ canvas {
   backdrop-filter: blur(6px);
   z-index: 6;
 }
+#supportSky {
+  position: absolute; top: 14px; right: 15px; z-index: 7; padding: 7px 3px;
+  border: 0; background: none; color: #f4d1a8; text-shadow: 0 1px 4px black;
+  font: 500 13px/1.4 system-ui, sans-serif; cursor: pointer;
+}
+#supportSky:is(:hover, :focus-visible), #skyOffer a { color: #90e4cb; text-decoration: underline; text-underline-offset: 3px; }
+#skyOffer { padding: 24px; margin: auto; font-size: 15px; user-select: text; }
+#skyOffer h3 { color: #f4d1a8; margin: 18px 0 4px; font-weight: 500; }
+.stage .hud-top, .app.minimal-mode .hud-top { max-width: calc(100% - 175px); }
+@container (max-width: 620px) {
+  #supportSky { top: 4px; right: 10px; font-size: 12px; }
+  .stage .hud-top, .app.minimal-mode .hud-top { top: 34px; max-width: calc(100% - 24px); }
+}
 .app.minimal-mode .hud-top {
-  max-width: calc(100% - 24px);
   background: none;
   border: 0;
   backdrop-filter: none;

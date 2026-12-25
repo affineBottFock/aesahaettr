@@ -269,6 +269,22 @@ export async function readInquiryUpdate(bytes: Uint8Array, rootCid: string) {
   return Object.assign(apply, { inquiryCids: replay.inquiryCids });
 }
 
+/** Same-origin tab exchange: only explicitly landed notes, never source blocks or drafts. */
+export function inquiryMessage(batch: SkyBatch) {
+  if (!batch.rootCid) throw new Error('Wait for the batch to seal');
+  const ids = new Set(batch.inquiryCids);
+  return { rootCid: batch.rootCid, notes: batch.nodes.filter(n => ids.has(n.cid)).map(({ cid, record }) => ({ cid, record })) };
+}
+
+export function mergeInquiryMessage(batch: SkyBatch, message: ReturnType<typeof inquiryMessage>) {
+  if (!batch.rootCid || message?.rootCid !== batch.rootCid || !Array.isArray(message.notes) || message.notes.length > MAX_NODES) {
+    throw new Error('Invalid note exchange or different collection');
+  }
+  const notes = message.notes.map(({ cid, record }) => inquiryNode(cid, record));
+  if (new Set(notes.map(n => n.cid)).size !== notes.length) throw new Error('Duplicate note in exchange');
+  return mergeInquiryUpdate(batch, { rootCid: batch.rootCid, notes });
+}
+
 /** Merge against the *current* session after asynchronous verification. CAR roots
  * are CID-sorted, not chronological: a child may arrive before its parent. */
 function mergeInquiryUpdate(batch: SkyBatch, update: { rootCid: string; notes: ConstellationNode[] }): SkyBatch {

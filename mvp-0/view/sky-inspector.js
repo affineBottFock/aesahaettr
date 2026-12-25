@@ -31,7 +31,7 @@ function describePair(graph, a, b) {
   } catch (error) { return `Cannot verify comparison: ${error.message}`; }
 }
 
-export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, signal, selectedMint }) {
+export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, signal, selectedMint, jobs }) {
   const el = selector => panel.querySelector(selector);
   const searchBar = document.createElement('div');
   el('#pins').before(searchBar);
@@ -180,9 +180,11 @@ export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, si
       setTarget({ subjectCids:[cid], passage });
       write();
     });
-    ask.disabled = true;
+    const add = button(card, 'Add passage to job', () => jobs.add(cid,
+      passageFromSelection(text, reader.selectionStart, reader.selectionEnd)));
+    ask.disabled = add.disabled = true;
     reader.onselect = reader.onselectionchange = reader.onkeyup = reader.onpointerup = () => {
-      ask.disabled = !batch.rootCid || reader.selectionStart === reader.selectionEnd;
+      ask.disabled = add.disabled = !batch.rootCid || reader.selectionStart === reader.selectionEnd;
     };
     return ({ startUtf16, endUtf16 }) => {
       reader.focus();
@@ -245,6 +247,7 @@ export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, si
         thread.textContent = replies.length ? 'Replies: ' : 'No replies in this collection.';
         for (const reply of replies) button(thread, title(reply.cid), () => select(reply.cid));
       });
+      if (note.kind === 'question') button(card, 'Assign', () => jobs.assign(node));
       button(card, 'Reply', () => {
         if (cid !== layer.focusCid) select(cid);
         kind.value = 'reply'; retarget(); write();
@@ -368,6 +371,10 @@ export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, si
     el('#skyDiff').textContent = selected.length === 2 ? describePair(layer.graph, ...selected) : '';
   }
   return {
+    showPassage(cid, passage) {
+      select(cid);
+      revealPassage(passage);
+    },
     update(value) {
       batch = value; revisions = revisionGroups(layer.graph);
       if (!batch.rootCid) return;

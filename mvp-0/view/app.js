@@ -405,6 +405,33 @@ document.getElementById("mintText").addEventListener("keydown", (e) => {
 });
 const payload = document.getElementById('omniPayloadInput');
 const sourcesButton = document.getElementById('addSources');
+
+// The same invitation in the local and static skies. Nothing loads on open.
+const support = document.createElement('button');
+support.id = 'supportSky';
+support.textContent = 'pay me. I deserve it.';
+support.setAttribute('aria-haspopup', 'dialog');
+const offer = document.createElement('dialog');
+offer.className = 'sky-panel';
+offer.id = 'skyOffer';
+offer.setAttribute('aria-labelledby', 'offerTitle');
+offer.innerHTML = `<form method="dialog" class="sky-row"><strong id="offerTitle">Keep Æsahættr open</strong><button class="btn">Close</button></form>
+  <p>I’ve spent 13 years digging. If this helped you, help me keep going.</p>
+  <h3>Bring me one question.</h3>
+  <p>Send two versions of a public source and a decision that depends on them. I’ll quote the work up front. You’ll get a comparison and a check someone else can replay offline, even if the answer is “we don’t know yet.”</p>
+  <a href="mailto:affinebottfock@proton.me?subject=Chronoscope%20pilot">Commission a small pilot</a>
+  <h3>Or sponsor the next piece.</h3>
+  <p>Help fund a new dataset, a feature or ongoing maintenance. You fund the work, not the conclusion.</p>
+  <a href="mailto:affinebottfock@proton.me?subject=Milestone%20sponsorship">Sponsor public work</a>
+  <p>affinebottfock@proton.me · Public samples only, please.</p>
+  <a href="https://github.com/affineBottFock/aesahaettr/blob/main/FUNDING.md" target="_blank" rel="noopener noreferrer">Full offer and other ways to get in touch</a>`;
+for (const event of ['mousedown', 'mouseup', 'click', 'dblclick', 'pointerdown', 'wheel', 'keydown']) {
+  support.addEventListener(event, e => e.stopPropagation());
+}
+offer.onkeydown = e => e.stopPropagation();
+support.onclick = () => offer.showModal();
+dom.stage.append(support);
+document.body.append(offer);
 const urlList = text => /^https?:\/\/\S+(?:\s+https?:\/\/\S+)*$/i.test(text.trim());
 async function openSources(text = '', files = []) {
   if (sourcesButton.disabled || state.theatre || state.inquiry) return;

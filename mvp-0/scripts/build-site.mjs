@@ -122,7 +122,9 @@ function hexToBytes(hex) {
 }
 
 const tmpStoreDir = join(tmpdir(), `aesa-genesis-build-${process.pid}-${Date.now()}`);
-try {
+if (process.argv.includes('--keep-genesis') && existsSync(join(siteDir, 'genesis.car'))) {
+  console.log('[build:site] preserved existing genesis.car');
+} else try {
   const store = new WitnessDagStore({ storeDir: tmpStoreDir });
   store.switchWorkspace("sky");
 

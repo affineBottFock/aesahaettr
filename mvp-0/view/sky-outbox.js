@@ -4,12 +4,13 @@ export function skyOutbox(panel, signal, encode) {
   const enable = panel.querySelector('#writeSky');
   const retry = panel.querySelector('#retrySky');
   const status = panel.querySelector('#writeStatus');
-  const unsaved = new Set();
+  const unsaved = new Set(), received = new Set();
   let folder, session, latest, queue = Promise.resolve();
 
   function report(message = '') {
     retry.hidden = !session || !unsaved.size;
-    status.textContent = [message, unsaved.size ? `${unsaved.size} local note(s) not confirmed on disk` : ''].filter(Boolean).join(' · ');
+    status.textContent = [message, unsaved.size ? `${unsaved.size} local note(s) not confirmed on disk` : '',
+      received.size ? `${received.size} tab note(s) not confirmed on disk` : ''].filter(Boolean).join(' · ');
   }
   function toggle(active) {
     session = active ? { folder } : null;
@@ -38,7 +39,7 @@ export function skyOutbox(panel, signal, encode) {
   };
   function confirmed(ids) {
     let changed = false;
-    for (const id of ids) if (unsaved.delete(id)) changed = true;
+    for (const id of ids) if (unsaved.delete(id) || received.delete(id)) changed = true;
     if (changed) report('Saved');
   }
   function enqueue({ snapshot, cid }) {
@@ -78,7 +79,8 @@ export function skyOutbox(panel, signal, encode) {
   retry.onclick = () => enqueue(latest);
   return {
     attach, confirmed,
-    get dirty() { return unsaved.size > 0; },
+    received(id) { received.add(id); report(); },
+    get dirty() { return unsaved.size > 0 || received.size > 0; },
     landed(snapshot, cid) {
       unsaved.add(cid);
       latest = { snapshot, cid };

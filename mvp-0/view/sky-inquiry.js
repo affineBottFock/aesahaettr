@@ -1,10 +1,13 @@
 import { focusConstellation } from './constellation.ts';
 import { backend } from './backend.js';
-import { exportInquiryCar, MAX_SKY_CAR_BYTES, readInquiryUpdate } from './sky-ingest.ts';
+import { appendInquiry, exportInquiryCar, MAX_SKY_CAR_BYTES, readInquiryUpdate } from './sky-ingest.ts';
 import { mountSkyInspector, downloadSky } from './sky-inspector.js';
 import { state } from './state.js';
 import { drawOverlay, setViewMode, centerCameraOnMint } from './ui.js';
 import { skyOutbox } from './sky-outbox.js';
+import { linkTabs } from './sky-tabs.js';
+import { workbench, example } from './sky-workbench.js';
+import { createInquiryNote } from './sky-inquiry-record.ts';
 
 // Pasting never makes a network request. Only an explicit list of URLs is
 // opened; links found in prose, JSON, CARs or downloaded pages stay inert.
@@ -16,7 +19,9 @@ export function showSources(text, files) {
   dialog.setAttribute('aria-labelledby', 'sourcesTitle');
   dialog.innerHTML = `<form>
     <div class="sky-row"><strong id="sourcesTitle">Add sources to this sky</strong><button type="button" class="btn">Cancel</button></div>
-    <p>To follow a conversation, land one exchange CAR first, then choose Watch folder.</p>
+    <p>Open the same collection in two tabs and choose Link tabs in both, or load an exchange CAR.</p>
+    <button type="button" id="tryJob" class="btn">Try a worker · UK law example</button>
+    <small>Two teaching extracts and one question. No network or model needed.</small>
     <p>Paste HTTP(S) URLs, one per line, or a single JSON or text document. Only listed URLs will be fetched.</p>
     <textarea rows="6" aria-label="URLs or document" placeholder="Paste here, or drop files…" autofocus></textarea>
     <p>Drop JSON, CAR, Markdown or text files here. Up to 32 sources. 4 MiB per local document, 16 MiB each for files and URL payloads. A single replay CAR can be up to 40 MiB.</p>
@@ -42,6 +47,11 @@ export function showSources(text, files) {
     } else area.value = [area.value, e.dataTransfer.getData('text/plain')].filter(Boolean).join('\n');
   };
   dialog.querySelector('button').onclick = () => dialog.close();
+  dialog.querySelector('#tryJob').onclick = () => {
+    if ((area.value.trim() || files.length) && !confirm('Open the standalone example instead of these sources?')) return;
+    dialog.close();
+    openBatch([], example.texts.map((text, i) => new File([text], `example-${i ? 2018 : 1998}.txt`)), true);
+  };
   dialog.onclose = () => dialog.remove();
   dialog.onkeydown = e => e.stopPropagation();
   dialog.querySelector('form').onsubmit = e => {
@@ -83,7 +93,7 @@ async function encodeExchange(snapshot) {
 }
 
 // Watching and writing are separate permissions. Only verified note roots merge.
-function liveExchange(panel, signal, getBatch, land, select, outbox) {
+function liveExchange(panel, signal, getBatch, land, select, outbox, activity) {
   const watch = panel.querySelector('#watchSky'), pick = panel.querySelector('#refreshSky');
   const status = panel.querySelector('#liveStatus'), fresh = panel.querySelector('#newNotes');
   const pending = new Set();
@@ -106,12 +116,20 @@ function liveExchange(panel, signal, getBatch, land, select, outbox) {
     }
     const before = getBatch(), after = apply(before);
     outbox.confirmed(apply.inquiryCids);
-    if (before === after) return;
+    if (before !== after) incoming(before, after, token ? 'folder' : 'CAR');
+  }
+  function incoming(before, after, source) {
     const known = new Set(before.inquiryCids);
-    for (const id of after.inquiryCids) if (!known.has(id)) pending.add(id);
+    for (const id of after.inquiryCids) if (!known.has(id)) {
+      pending.add(id);
+      const node = after.nodes.find(n => n.cid === id);
+      activity(`From ${source} · ${node.label}`, id);
+      if (source === 'tab') outbox.received(id);
+    }
     land(after, true);
     showCount();
   }
+  const tabs = linkTabs(panel, signal, getBatch, incoming, activity);
   async function manual(file) {
     if (!file || !getBatch()?.rootCid) return;
     try {
@@ -188,10 +206,10 @@ function liveExchange(panel, signal, getBatch, land, select, outbox) {
       poll(watcher);
     } catch (err) { if (err.name !== 'AbortError') status.textContent = err.message; }
   };
-  return { seen(id) { if (pending.delete(id)) showCount(); }, manual };
+  return { seen(id) { if (pending.delete(id)) showCount(); }, manual, tabs };
 }
 
-async function openBatch(urls, docs) {
+async function openBatch(urls, docs, demo = false) {
   const panel = document.createElement('section');
   panel.id = 'skyBatch';
   panel.className = 'sky-panel';
@@ -201,7 +219,11 @@ async function openBatch(urls, docs) {
     <button class="btn" id="toggleEdges" aria-pressed="true" title="Show or hide source and inquiry edges">Edges</button>
     <button class="btn" id="toggleBatch">Minimize</button><button class="btn" id="leaveBatch">Close sources</button></div>
     <small aria-live="polite" id="writeStatus"></small>
+    <details id="skyActivity"><summary aria-live="polite">Session activity</summary><div></div></details>
     <div id="liveSky" hidden><div class="sky-row">
+      <button class="btn" id="linkTabs" aria-pressed="false">Link tabs</button><small id="tabStatus">Tab sync off</small></div>
+      <small>Share all landed notes with linked tabs on this origin and collection. No drafts, source files or automatic disk writes from incoming notes.</small>
+      <div class="sky-row">
       <button class="btn" id="watchSky" title="Read local CARs in a dedicated exchange folder every two seconds">Watch folder</button>
       <button class="btn" id="chooseUpdate">Load update</button><input id="refreshSky" type="file" accept=".car" hidden>
       <button class="btn" id="exportBatch" disabled>Save CAR</button></div>
@@ -223,9 +245,26 @@ async function openBatch(urls, docs) {
   let rootCid, animation, current;
   const events = new AbortController();
   const { signal } = events;
+  function activity(message, id) {
+    const log = el('#skyActivity div');
+    const row = document.createElement(id ? 'button' : 'small');
+    row.textContent = `${new Date().toLocaleTimeString()} · ${message}`;
+    if (id) { row.className = 'btn'; row.onclick = () => select(id); }
+    log.prepend(row);
+    if (log.childElementCount > 32) log.lastChild.remove();
+    el('#skyActivity summary').textContent = `Activity · ${message}`;
+  }
   const outbox = skyOutbox(panel, signal, encodeExchange);
+  function localLanding(snapshot, cid) {
+    land(snapshot);
+    outbox.landed(snapshot, cid);
+    activity(`Local · ${layer.graph.nodes.get(cid).label}`, cid);
+    updates.tabs.send();
+  }
+  const jobs = workbench(panel, { current:() => current, land:localLanding, select, download:downloadSky, signal, activity,
+    inspect:(cid, passage) => inspector.showPassage(cid, passage) });
   const inspector = mountSkyInspector(panel, layer, {
-    select, signal, redraw:drawOverlay,
+    select, signal, jobs, redraw:drawOverlay,
     selectedMint: () => state.mints.find(m => m.id === state.selectedMintId),
     goTo(cid) {
       const c = layer.landings.get(cid)?.c;
@@ -233,10 +272,7 @@ async function openBatch(urls, docs) {
       if (state.viewMode !== 'sky') setViewMode('sky');
       centerCameraOnMint({ c, baseSpecs:state.baseSpecs });
     },
-    land(snapshot, cid) {
-      land(snapshot);
-      outbox.landed(snapshot, cid);
-    },
+    land:localLanding,
   });
   function select(first = '', second = '', live = false) {
     updates.seen(first); updates.seen(second);
@@ -254,7 +290,7 @@ async function openBatch(urls, docs) {
     details.ontoggle = () => {
       if (!details.open) return;
       const selected = [a.value, b.value].filter(Boolean).map(cid => ({ ...layer.graph.nodes.get(cid), landing: layer.landings.get(cid) }));
-      el('pre').textContent = JSON.stringify({ rootCid, selected, ...(b.value ? { boundary: [...focus.boundary] } : {}) }, null, 2);
+      el('#raw pre').textContent = JSON.stringify({ rootCid, selected, ...(b.value ? { boundary: [...focus.boundary] } : {}) }, null, 2);
     };
     if (details.open) details.ontoggle();
   }
@@ -276,7 +312,7 @@ async function openBatch(urls, docs) {
       el('#toggleBatch').textContent = compact ? 'Sources' : 'Minimize';
     },
     close() {
-      if (dirty() && !confirm('A draft or local note is not confirmed saved. Close sources anyway?')) return false;
+      if (dirty() && !confirm('A job, draft or note may be unsaved. Close sources anyway?')) return false;
       events.abort();
       cancelAnimationFrame(animation);
       panel.remove();
@@ -286,8 +322,8 @@ async function openBatch(urls, docs) {
       return true;
     },
   };
-  const updates = liveExchange(panel, signal, () => current, land, select, outbox);
-  const dirty = () => outbox.dirty || !!el('textarea[name=body]').value;
+  const updates = liveExchange(panel, signal, () => current, land, select, outbox, activity);
+  const dirty = () => outbox.dirty || jobs.dirty || !!el('textarea[name=body]').value;
   window.addEventListener('beforeunload', e => {
     if (dirty()) { e.preventDefault(); e.returnValue = true; }
   }, { signal });
@@ -346,12 +382,23 @@ async function openBatch(urls, docs) {
     warning.hidden = !failures.length;
     save.disabled = !rootCid;
     el('#liveSky').hidden = !rootCid;
+    jobs.update();
     select(next.has(first) ? first : '', next.has(second) ? second : '', live);
     if (!animation && layer.pulses.size) animation = requestAnimationFrame(animate);
   }
   try {
     const files = await Promise.all(docs.map(async f => ({ name:f.name, bytes:new Uint8Array(await f.arrayBuffer()) })));
-    if (!signal.aborted) land(await backend.ingestSources({ urls, files }, land));
+    if (signal.aborted) return;
+    const batch = await backend.ingestSources({ urls, files }, land);
+    if (signal.aborted) return;
+    land(batch);
+    if (demo && batch.rootCid && !batch.failures.length) {
+      const sources = batch.nodes.filter(n => n.kind === 'aesa-sky-document-v1');
+      const question = createInquiryNote({ kind:'question', subjectCids:sources.map(n => n.cid),
+        consultedCids:[], authorLabel:'UK law example', body:example.question });
+      localLanding(appendInquiry(batch, question), question.cid);
+      jobs.example(layer.graph.nodes.get(question.cid), sources);
+    }
   } catch (err) {
     el('strong').textContent = 'Not sealed';
     warning.hidden = false;

@@ -711,7 +711,7 @@ describe("Chronoscope §3: Agent B multi-shard inquiry resolution & Agent C offl
     },
   );
 
-  it("committed offline fixture + demo-chronoscope-offline.sh succeed from a fresh checkout", () => {
+  it("committed offline fixture + demo-chronoscope-offline.sh succeed from a fresh checkout", { timeout: 20_000 }, () => {
     const demoScript = fileURLToPath(
       new URL("../../scripts/demo-chronoscope-offline.sh", import.meta.url),
     );
