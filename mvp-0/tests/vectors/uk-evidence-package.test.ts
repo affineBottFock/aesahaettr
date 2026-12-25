@@ -23,7 +23,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -668,6 +668,13 @@ describe("Chronoscope §3: Agent B multi-shard inquiry resolution & Agent C offl
       writeFileSync(rawPath, "or with EU law");
       expect(supplement().status).toBe(1);
       expect(supplement({ ...record, byteCount:14, sha256:hash("or with EU law") }).status).toBe(1);
+      rmSync(rawPath);
+      const outside = mkdtempSync(join(tmpdir(), "aesa-outside-"));
+      try {
+        writeFileSync(join(outside, "s.xml"), raw);
+        symlinkSync(join(outside, "s.xml"), rawPath);
+        expect(supplement().stderr).toContain("Source outside witness directory");
+      } finally { rmSync(outside, { recursive:true, force:true }); }
     },
   );
 

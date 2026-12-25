@@ -230,6 +230,17 @@ describe("civic/reciprocal-delta bounded JSONL probe & inquiry generator (Chrono
         expect(first.inquiries.some(i => [i.inputs.sectionA, i.inputs.sectionB].some(s => s.canonicalUri === subject.canonicalUri))).toBe(false);
       } finally { spy.mockRestore(); }
     }
+    const both = vi.spyOn(session, "getActVersion").mockImplementation((id, variant) => {
+      const version = original(id, variant);
+      if (!version || id !== subject.actIdPath) return version;
+      const sections = version.bundle.sections.flatMap(ref => ref.canonicalUri === subject.canonicalUri
+        ? [ref, { ...ref, sectionBlockCid:"missing-sibling" }] : [ref]);
+      return { ...version, bundle:{ ...version.bundle, sections } };
+    });
+    try {
+      const { summary } = runReciprocalDeltaV1(session, "ukpga-1998");
+      expect(summary.ambiguousReferences.map(r => r.variant)).toEqual(["enacted", "revised"]);
+    } finally { both.mockRestore(); }
   });
 
   fixture("discovers uncited reciprocal parallel deltas, excludes cited pairs, and generates non-executing inquiries", ({ atlas }) => {

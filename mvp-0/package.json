@@ -44,7 +44,8 @@
     "fetch:uk": "node --experimental-strip-types scripts/fetch-uk.mjs",
     "emit:uk": "node --experimental-strip-types scripts/emit-uk-atlas.mjs",
     "query:uk": "node --experimental-strip-types scripts/query-uk.mjs",
-    "inventory:uk": "node scripts/inventory-uk.mjs"
+    "inventory:uk": "node scripts/inventory-uk.mjs",
+    "shift:uk": "node scripts/shift-uk.mjs"
   },
   "bin": {
     "aesa": "./cli/aesa.ts"

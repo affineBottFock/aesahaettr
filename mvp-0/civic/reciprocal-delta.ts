@@ -735,7 +735,8 @@ export function runReciprocalDeltaV1(
       topK,
     },
     ambiguousReferences: ambiguousReferences.sort((a, b) =>
-      a.canonicalUri < b.canonicalUri ? -1 : a.canonicalUri > b.canonicalUri ? 1 : 0),
+      a.canonicalUri < b.canonicalUri ? -1 : a.canonicalUri > b.canonicalUri ? 1 :
+      a.variant < b.variant ? -1 : a.variant > b.variant ? 1 : 0),
     counts: {
       indexedSectionsInSlice,
       eligibleQueries: eligible.length,

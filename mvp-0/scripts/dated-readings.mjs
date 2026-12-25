@@ -1,8 +1,8 @@
 // Optional Node-only supplement. Never import the private witness package or a
 // DOM implementation on the dependency-free CAR replay path.
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
 import { DOMParser } from '@xmldom/xmldom';
 import { clmlText } from '../view/sky-clml.js';
 
@@ -41,7 +41,12 @@ export function datedReadings(report, path, pin) {
         throw Error(`Invalid or ambiguous dated record for ${subject} @ ${version}`);
       Object.assign(row, { retrievedAt:s.retrievedAt, sha256:s.sha256, byteCount:s.byteCount });
       let bytes;
-      try { bytes = bounded(join(dirname(path), s.path)); }
+      try {
+        const base = realpathSync(dirname(path));
+        const file = realpathSync(join(base, s.path));
+        if (relative(base, file).split(sep).includes('..')) throw Error('Source outside witness directory');
+        bytes = bounded(file);
+      }
       catch (err) {
         if (err.code !== 'ENOENT') throw err;
         row.status = 'pending'; row.reason = 'missing_source'; continue;
