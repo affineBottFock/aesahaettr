@@ -31,7 +31,7 @@ function describePair(graph, a, b) {
   } catch (error) { return `Cannot verify comparison: ${error.message}`; }
 }
 
-export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, signal, selectedMint, jobs }) {
+export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, signal, selectedMint, jobs, witnesses }) {
   const el = selector => panel.querySelector(selector);
   const searchBar = document.createElement('div');
   el('#pins').before(searchBar);
@@ -247,7 +247,10 @@ export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, si
         thread.textContent = replies.length ? 'Replies: ' : 'No replies in this collection.';
         for (const reply of replies) button(thread, title(reply.cid), () => select(reply.cid));
       });
-      if (note.kind === 'question') button(card, 'Assign', () => jobs.assign(node));
+      if (note.kind === 'question') {
+        button(card, 'Assign', () => jobs.assign(node));
+        button(card, 'Request evidence', () => witnesses.ask(node));
+      }
       button(card, 'Reply', () => {
         if (cid !== layer.focusCid) select(cid);
         kind.value = 'reply'; retarget(); write();

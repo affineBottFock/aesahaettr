@@ -349,9 +349,8 @@ export function ingestObservation(
 
       const conflictingWitnessedRoot =
         (prem.kind === "slice_root" || prem.kind === "section_version") &&
-        prem.contentCid !== null &&
         observation.contentCid !== null &&
-        prem.contentCid !== observation.contentCid;
+        (prem.status === "conflict" || (prem.contentCid !== null && prem.contentCid !== observation.contentCid));
 
       if (explicitRefutation || conflictingWitnessedRoot) {
         if (!sameContent || !sameStatus || observation.contradictsCid === prem.contentCid) {
@@ -451,6 +450,49 @@ export function ingestObservation(
   }
 
   return { ledger: nextLedger, event, newConclusions };
+}
+
+/** An immutable evidence address is not a live feed. Keep all distinct blocks,
+ * even if two workers delivered them in opposite orders. Never infer truth or
+ * select a winner by timestamp. Only use with already checked observations. */
+function fixedAssessment(subjectKey: string, observations: readonly ObserverObservationV1[]) {
+  const blocks = new Set<string>();
+  for (const o of observations) {
+    if (o.subjectKey === subjectKey && o.status === 'witnessed' && o.contentCid) blocks.add(o.contentCid);
+  }
+  const contentCids = [...blocks].sort();
+  const conflict = contentCids.length > 1;
+  const status: ObserverConclusionV1['status'] = conflict ? 'contradicted' : blocks.size ? 'needs_reevaluation' : 'incomplete';
+  const summary = conflict ? 'Conflicting blocks; review all versions.' : blocks.size ? 'Evidence available for review.' : 'Awaiting evidence.';
+  const premises: PremiseRef[] = [{ subjectKey, kind: 'section_version',
+    contentCid: blocks.size === 1 ? contentCids[0]! : null,
+    status: conflict ? 'conflict' : blocks.size ? 'witnessed' : 'missing' }];
+  return { status, summary, premises, payload: { contentCids } };
+}
+
+/** The registration half of the join. Do not re-deliver old events to wake a new subscriber. */
+export function registerFixedPremise(ledger: ObserverLedgerStateV1, input: {
+  conclusionId: string; subjectKey: string; corpusId: string; recipeId: string; createdAt: string;
+}) {
+  const { subjectKey, ...metadata } = input;
+  const head = ledger.conclusions.find(c => c.conclusionCid === ledger.headByConclusionId[input.conclusionId]);
+  if (head) {
+    if (head.premises[0]?.subjectKey !== subjectKey || head.corpusId !== input.corpusId || head.recipeId !== input.recipeId)
+      throw new Error('Cannot retarget a fixed premise');
+    return { ledger, conclusion: head };
+  }
+  return recordConclusion(ledger, { ...metadata, ...fixedAssessment(subjectKey, ledger.observations) });
+}
+
+/** The delivery half, for a ledger of fixed premises. An identical block with
+ * new acquisition metadata is provenance, not a reason to rerun a conclusion. */
+export function observeFixedPremise(ledger: ObserverLedgerStateV1, observation: ObserverObservationV1, recordedAt: string) {
+  if (!observation.contentCid || observation.status !== 'witnessed' || observation.contradictsCid)
+    throw new Error('Expected a checked fixed-address block');
+  const prior = ledger.observations.some(o => o.subjectKey === observation.subjectKey && o.contentCid === observation.contentCid);
+  if (prior) return ledger;
+  const assessment = fixedAssessment(observation.subjectKey, [...ledger.observations, observation]);
+  return ingestObservation(ledger, observation, { recordedAt, reevaluate: () => assessment }).ledger;
 }
 
 /**

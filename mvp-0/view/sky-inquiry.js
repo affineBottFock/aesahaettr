@@ -7,6 +7,7 @@ import { drawOverlay, setViewMode, centerCameraOnMint } from './ui.js';
 import { skyOutbox } from './sky-outbox.js';
 import { linkTabs } from './sky-tabs.js';
 import { workbench, example } from './sky-workbench.js';
+import { witnessPanel } from './sky-witness-panel.js';
 import { createInquiryNote } from './sky-inquiry-record.ts';
 
 // Pasting never makes a network request. Only an explicit list of URLs is
@@ -263,8 +264,9 @@ async function openBatch(urls, docs, demo = false) {
   }
   const jobs = workbench(panel, { current:() => current, land:localLanding, select, download:downloadSky, signal, activity,
     inspect:(cid, passage) => inspector.showPassage(cid, passage) });
+  const witnesses = witnessPanel(panel, { current:() => current, land:localLanding, select, download:downloadSky, signal, activity });
   const inspector = mountSkyInspector(panel, layer, {
-    select, signal, jobs, redraw:drawOverlay,
+    select, signal, jobs, witnesses, redraw:drawOverlay,
     selectedMint: () => state.mints.find(m => m.id === state.selectedMintId),
     goTo(cid) {
       const c = layer.landings.get(cid)?.c;
@@ -312,7 +314,7 @@ async function openBatch(urls, docs, demo = false) {
       el('#toggleBatch').textContent = compact ? 'Sources' : 'Minimize';
     },
     close() {
-      if (dirty() && !confirm('A job, draft or note may be unsaved. Close sources anyway?')) return false;
+      if (dirty() && !confirm('A job, draft, note or evidence inbox may be unsaved. Close sources anyway?')) return false;
       events.abort();
       cancelAnimationFrame(animation);
       panel.remove();
@@ -323,7 +325,7 @@ async function openBatch(urls, docs, demo = false) {
     },
   };
   const updates = liveExchange(panel, signal, () => current, land, select, outbox, activity);
-  const dirty = () => outbox.dirty || jobs.dirty || !!el('textarea[name=body]').value;
+  const dirty = () => outbox.dirty || jobs.dirty || witnesses.dirty || !!el('textarea[name=body]').value;
   window.addEventListener('beforeunload', e => {
     if (dirty()) { e.preventDefault(); e.returnValue = true; }
   }, { signal });
@@ -382,7 +384,7 @@ async function openBatch(urls, docs, demo = false) {
     warning.hidden = !failures.length;
     save.disabled = !rootCid;
     el('#liveSky').hidden = !rootCid;
-    jobs.update();
+    jobs.update(); witnesses.update();
     select(next.has(first) ? first : '', next.has(second) ? second : '', live);
     if (!animation && layer.pulses.size) animation = requestAnimationFrame(animate);
   }

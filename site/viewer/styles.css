@@ -438,7 +438,14 @@ button.btn:disabled { opacity: 0.45; cursor: not-allowed; }
 #skyBatch #hits:not(:empty) { margin-top: 5px; }
 #skyBatch :is(article, form) p { margin: 5px 0; }
 #skyBatch.compact > :not(:first-child,#skyCards,#inquiryEditor,#writeStatus,#skyActivity) { display: none; }
-#skyActivity summary, #skyJobs > summary { color: #90e4cb; padding: 4px 0; }
+#skyActivity summary, #skyJobs > summary, #skyWitness > summary { color: #90e4cb; padding: 4px 0; }
+#skyWitness { overflow-wrap: anywhere; }
+#skyWitness label { display: block; margin: 8px 0; }
+#skyWitness input { display: block; width: 100%; min-width: 0; box-sizing: border-box; padding: 6px; background: #060709; color: inherit; border: 1px solid #dadbd933; border-radius: 6px; }
+#skyWitness article { padding: 10px 0; border-top: 1px solid #dadbd933; margin-top: 8px; }
+#skyWitness pre { max-height: 180px; overflow: auto; background: #060709; padding: 8px; }
+#skyWitness :is(p,pre,small) { user-select: text; }
+#skyWitness .btn { margin: 3px 3px 3px 0; }
 #skyActivity div, #skyJobs pre { max-height: 150px; overflow: auto; }
 #skyActivity .btn { display: block; text-align: left; }
 #skyJobs pre { background: #060709; padding: 8px; user-select: text; }
