@@ -24,16 +24,26 @@ export function pinnedAtlas(atlas, pins) {
   check(catalog.version === 1 && canonicalJson(catalog.corpora.map(c => c.corpusId).sort()) ===
     canonicalJson(Object.keys(pins.manifestSha256).sort()), 'catalog_membership');
   const corpora = new Map(), slices = new Map(), acts = new Map();
+  const stats = { loads:0, hits:0, evictions:0, indexLoads:0 };
+  const inventory = [];
   for (const { corpusId, type, manifestPath } of catalog.corpora) {
     const m = JSON.parse(read(manifestPath, pins.manifestSha256[corpusId]));
     check(m.corpusId === corpusId && m.version === 1 && m.jurisdiction === 'uk' && !corpora.has(type), 'manifest_binding');
     const base = dirname(manifestPath);
     const indexBytes = () => read(join(base, m.indexCarFilename), m.indexCarSha256, m.indexCarBytes);
-    const { index } = inventoryIndex(indexBytes(), m);
+    const { index, pdfOnlyActs } = inventoryIndex(indexBytes(), m);
+    inventory.push({ corpusId, root:m.rootSnapshotCid, acts:index.acts.length, pdfOnlyActs, slices:index.slices });
+    // Only index-only sessions live for the run. Search the same L0 postings
+    // on every fallback; never let the corpus cache retain a hydrated shard.
+    let baseSession;
     const open = async () => {
-      const session = await CivicAtlasSession.fromIndexCarBytes(indexBytes(), { verifyHashes:true });
-      check(session.rootSnapshotCid === m.rootSnapshotCid && session.index.corpusId === corpusId, 'index_binding');
-      return session;
+      if (!baseSession) {
+        const session = await CivicAtlasSession.fromIndexCarBytes(indexBytes(), { verifyHashes:true });
+        check(session.rootSnapshotCid === m.rootSnapshotCid && session.index.corpusId === corpusId, 'index_binding');
+        baseSession = session;
+        stats.indexLoads++;
+      }
+      return baseSession;
     };
     corpora.set(type, open);
     for (const s of index.slices) {
@@ -49,7 +59,6 @@ export function pinnedAtlas(atlas, pins) {
   // One session per shard: dropping a cache entry also drops its L1 and block maps.
   // A resolver may still hold references to its current case until it returns.
   const cache = new Map();
-  const stats = { loads:0, hits:0, evictions:0 };
   async function load(sliceId) {
     const slice = slices.get(sliceId);
     check(slice, 'unknown_slice');
@@ -62,7 +71,7 @@ export function pinnedAtlas(atlas, pins) {
         cache.delete(cache.keys().next().value);
         stats.evictions++;
       }
-      session = await slice.open();
+      session = (await slice.open()).forkIndex();
       await session.loadSliceCarBytes(sliceId, slice.bytes(), { verifyHashes:true });
       stats.loads++;
     }
@@ -87,5 +96,5 @@ export function pinnedAtlas(atlas, pins) {
     },
   };
   const roots = Object.fromEntries(Array.from(slices, ([id, slice]) => [id, slice.root]));
-  return { load, loader, roots, stats };
+  return { load, loader, roots, stats, inventory };
 }

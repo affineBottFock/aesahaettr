@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { emitUkShardedAtlas } from "../../civic/atlas-emitter.ts";
 import { CivicAtlasSession } from "../../civic/atlas-reader.ts";
+import { buildL1SearchIndex, prepareL1Probe, queryL1SearchIndex } from "../../civic/atlas-types.ts";
 import {
   CIVIC_INQUIRY_TYPE,
   RECIPROCAL_DELTA_PAIR_TYPE,
@@ -46,6 +47,18 @@ function makeActXml(opts: {
 }
 
 describe("civic/reciprocal-delta bounded JSONL probe & inquiry generator (Chronoscope §2)", () => {
+  it('keeps prepared single-slice scores and tie order identical to the frozen BM25 query', () => {
+    const index = buildL1SearchIndex('test', Array.from({ length:56 }, (_, i) => ({
+      canonicalUri:`test#section-${i}`, actIdPath:'test', actTitle:'Equality', year:1998,
+      sectionNumber:'1', sectionTitle:'Title', sectionBlockCid:`block-${i}`,
+      plainText:['alpha beta', 'beta gamma', 'gamma delta', 'delta alpha'][i % 4]! + ' word'.repeat(i % 3),
+    })));
+    const search = prepareL1Probe(index);
+    for (const query of ['gamma alpha', 'delta gamma gamma beta', '', 'absent', 'title alpha', 'alpha beta gamma delta', 'gamma alpha']) {
+      for (const limit of [1, 3, 10, 56, 0]) expect(search(query, limit)).toEqual(queryL1SearchIndex(index, query, limit));
+    }
+  });
+
   const fixture = it.extend<{
     atlas: { tmp: string; outDir: string; session: CivicAtlasSession };
   }>({
@@ -247,6 +260,13 @@ describe("civic/reciprocal-delta bounded JSONL probe & inquiry generator (Chrono
     const { session } = atlas;
     const res = runReciprocalDeltaV1(session, "ukpga-1998");
 
+    const rows: string[] = [];
+    const sampled = runReciprocalDeltaV1(session, 'ukpga-1998', {}, row => rows.push(row.disposition));
+    expect(rows.sort()).toEqual(['directCitation', 'directCitation', ...Array(4).fill('sharedDelta')]);
+    expect(sampled.inquiries).toEqual(res.inquiries);
+    expect(sampled.pairs).toEqual(res.pairs);
+    expect(runReciprocalDeltaV1(session, 'ukpga-1998', { minMarkdownLen:1000 }).summary.counts.tooShort).toBe(6);
+    expect(runReciprocalDeltaV1(session, 'ukpga-1998', { maxMarkdownLen:150 }).summary.counts.tooLong).toBe(6);
     expect(res.summary.policyId).toBe(RECIPROCAL_DELTA_POLICY_V1);
     expect(res.summary.counts.eligibleQueries).toBe(6);
     expect(res.summary.counts.mutualPairs).toBe(3);

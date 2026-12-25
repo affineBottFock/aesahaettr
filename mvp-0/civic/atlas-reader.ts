@@ -48,6 +48,7 @@ import {
   type CivicSectionBlock,
   type CivicSliceDescriptor,
   type CompactGraphEdge,
+  prepareL1Probe,
   queryL1SearchIndex,
   tokenizeLegalText,
 } from "./atlas-types.ts";
@@ -378,6 +379,15 @@ export class CivicAtlasSession {
     });
   }
 
+  /** Separate slice state for a worker, sharing only the verified corpus index.
+   * Never copy a hydrated slice into an independent cache entry. */
+  forkIndex(): CivicAtlasSession {
+    if (this.loadedSlices.size) throw Error('Fork from an index-only session');
+    return new CivicAtlasSession({ rootSnapshotCid:this.rootSnapshotCid, index:this.index,
+      searchL0:this.searchL0, graph:this.graphLoadedFlag ? this.graph : null,
+      rootBlocks:Array.from(this.blocks, ([cid, bytes]) => ({ cid, bytes })) });
+  }
+
   isGraphLoaded(): boolean {
     return this.graphLoadedFlag;
   }
@@ -483,6 +493,12 @@ export class CivicAtlasSession {
 
   getActBundle(idPath: string, variant: CivicVariant = "revised"): CivicActBundleBlock | null {
     return this.getActVersion(idPath, variant)?.bundle ?? null;
+  }
+
+  prepareSliceProbe(sliceId: string) {
+    const l1 = this.sliceL1Index.get(sliceId);
+    if (!l1) throw Error('Missing L1 search index');
+    return prepareL1Probe(l1);
   }
 
   hasSearchIndex(sliceId: string): boolean {

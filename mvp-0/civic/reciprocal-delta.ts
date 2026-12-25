@@ -178,6 +178,19 @@ export interface ReciprocalDeltaRunSummary {
     readonly sectionBlockCids: readonly string[];
   }[];
   readonly counts: {
+    readonly xmlActs: number;
+    readonly actsWithoutEnacted: number;
+    readonly nonSection: number;
+    readonly ambiguousSections: number;
+    readonly invalidSectionAddress: number;
+    readonly missingSectionBlock: number;
+    readonly tooShort: number;
+    readonly tooLong: number;
+    readonly eligibleWithoutEnacted: number;
+    readonly noExternalHit: number;
+    readonly externalNotMutual: number;
+    readonly pairsWithoutBothEnacted: number;
+    readonly sharedDeltaLocalOnly: number;
     readonly indexedSectionsInSlice: number;
     readonly eligibleQueries: number;
     readonly mutualPairs: number;
@@ -309,6 +322,11 @@ function extractPostSelectionFNotes(
   return { targets, notes, subRefsByTarget };
 }
 
+export type ProbeDisposition = 'nonSection' | 'ambiguousSections' | 'invalidSectionAddress' | 'missingSectionBlock'
+  | 'tooShort' | 'tooLong' | 'noExternalHit' | 'externalNotMutual' | 'directCitation' | 'missingEdition' | 'noSharedDelta' | 'sharedDelta';
+export type ProbeObservation = { disposition: ProbeDisposition; canonicalUri: string; sectionBlockCid: string;
+  year: number; peer: string | null };
+
 /**
  * Execute the frozen `reciprocal-delta-v1` probe on one already-loaded shard of `session`.
  */
@@ -316,6 +334,7 @@ export function runReciprocalDeltaV1(
   session: CivicAtlasSession,
   sliceId: string,
   budget: ReciprocalDeltaBudget = {},
+  observe?: (row: ProbeObservation) => void,
 ): ReciprocalDeltaProbeResult {
   const t0 = performance.now();
   const sliceDesc = session.getSliceDescriptor(sliceId);
@@ -375,7 +394,8 @@ export function runReciprocalDeltaV1(
   }
   const eligible: EligibleSection[] = [];
   const eligibleByUri = new Map<string, EligibleSection>();
-  let indexedSectionsInSlice = 0;
+  let indexedSectionsInSlice = 0, eligibleWithoutEnacted = 0, sharedDeltaLocalOnly = 0;
+  const excluded = { nonSection:0, ambiguousSections:0, invalidSectionAddress:0, missingSectionBlock:0, tooShort:0, tooLong:0 };
 
   for (const act of sliceActs) {
     const revVer = session.getActVersion(act.idPath, "revised");
@@ -394,12 +414,23 @@ export function runReciprocalDeltaV1(
     }
 
     indexedSectionsInSlice += revVer.bundle.sections.length;
-    for (const sRef of uniqueRefs(revVer.bundle, "revised")) {
-      if (sRef.kind !== "section") continue;
+    const unique = new Set(uniqueRefs(revVer.bundle, "revised"));
+    for (const sRef of revVer.bundle.sections) {
+      const skip = (disposition: keyof typeof excluded) => {
+        excluded[disposition]++;
+        observe?.({ disposition, canonicalUri:sRef.canonicalUri, sectionBlockCid:sRef.sectionBlockCid, year:act.year, peer:null });
+      };
+      if (sRef.kind !== "section") { skip('nonSection'); continue; }
+      if (!unique.has(sRef)) {
+        skip(sRef.canonicalUri === `${act.idPath}#${sRef.localId}` ? 'ambiguousSections' : 'invalidSectionAddress');
+        continue;
+      }
       const sBlk = session.getSectionBlock(sRef.sectionBlockCid);
-      if (!sBlk) continue;
+      if (!sBlk) { skip('missingSectionBlock'); continue; }
       const len = sBlk.markdown.length;
-      if (len < minMarkdownLen || len > maxMarkdownLen) continue;
+      if (len < minMarkdownLen) { skip('tooShort'); continue; }
+      if (len > maxMarkdownLen) { skip('tooLong'); continue; }
+      if (!enactedSectionByActAndLocal.get(act.idPath)?.has(sRef.localId)) eligibleWithoutEnacted++;
       const item: EligibleSection = {
         canonicalUri: sRef.canonicalUri,
         actIdPath: act.idPath,
@@ -419,11 +450,9 @@ export function runReciprocalDeltaV1(
 
   // Step 1: Query slice L1 BM25 for each eligible section and record first external-Act match in topK.
   const bestExternal = new Map<string, { targetUri: string; score: number }>();
+  const search = session.prepareSliceProbe(sliceId);
   for (const item of eligible) {
-    const hits = session.searchSections(item.section.markdown, {
-      sliceIds: [sliceId],
-      limit: topK,
-    });
+    const hits = search(item.section.markdown, topK);
     for (const h of hits) {
       if (h.doc.actIdPath !== item.actIdPath) {
         bestExternal.set(item.canonicalUri, { targetUri: h.doc.canonicalUri, score: h.score });
@@ -440,12 +469,16 @@ export function runReciprocalDeltaV1(
     readonly scoreBtoA: number;
   }> = [];
 
+  function record(a: EligibleSection, disposition: ProbeDisposition) {
+    observe?.({ disposition, canonicalUri:a.canonicalUri, sectionBlockCid:a.revisedSectionBlockCid,
+      year:session.getActEntry(a.actIdPath)!.year, peer:bestExternal.get(a.canonicalUri)?.targetUri ?? null });
+  }
   for (const a of eligible) {
     const hitA = bestExternal.get(a.canonicalUri);
-    if (!hitA) continue;
-    if (!(a.canonicalUri < hitA.targetUri)) continue;
+    if (!hitA) { record(a, 'noExternalHit'); continue; }
     const hitB = bestExternal.get(hitA.targetUri);
-    if (!hitB || hitB.targetUri !== a.canonicalUri) continue;
+    if (!hitB || hitB.targetUri !== a.canonicalUri) { record(a, 'externalNotMutual'); continue; }
+    if (!(a.canonicalUri < hitA.targetUri)) continue;
     const b = eligibleByUri.get(hitA.targetUri);
     if (!b) continue;
     mutualCandidates.push({ a, b, scoreAtoB: hitA.score, scoreBtoA: hitB.score });
@@ -475,6 +508,8 @@ export function runReciprocalDeltaV1(
       hasRecordedSectionCitationToAct(aBundle, cand.a.canonicalUri, cand.a.section, cand.b.actIdPath) ||
       hasRecordedSectionCitationToAct(bBundle, cand.b.canonicalUri, cand.b.section, cand.a.actIdPath);
     if (cited) {
+      record(cand.a, 'directCitation');
+      record(cand.b, 'directCitation');
       excludedByDirectCitation++;
       continue;
     }
@@ -497,13 +532,19 @@ export function runReciprocalDeltaV1(
     }
     const hasSharedDelta = sharedGains.length > 0 || sharedLosses.length > 0;
     if (hasSharedDelta) withSharedDelta++;
+    const disposition = !bothEnactedAvailable ? 'missingEdition' : hasSharedDelta ? 'sharedDelta' : 'noSharedDelta';
+    record(cand.a, disposition);
+    record(cand.b, disposition);
 
     // Step 4: Inspect F-note targets strictly AFTER selection.
     const fA = extractPostSelectionFNotes(aBundle, cand.a.section);
     const fB = extractPostSelectionFNotes(bBundle, cand.b.section);
     const sharedTargetIdPaths = intersectSorted(fA.targets, fB.targets);
     const hasSharedFNoteTarget = hasSharedDelta && sharedTargetIdPaths.length > 0;
-    if (hasSharedFNoteTarget) withSharedFNoteTarget++;
+    if (hasSharedFNoteTarget) {
+      withSharedFNoteTarget++;
+      if (sharedTargetIdPaths.every(id => localActSet.has(id))) sharedDeltaLocalOnly++;
+    }
 
     if (pairs.length >= maxCandidates) {
       truncated = true;
@@ -738,6 +779,14 @@ export function runReciprocalDeltaV1(
       a.canonicalUri < b.canonicalUri ? -1 : a.canonicalUri > b.canonicalUri ? 1 :
       a.variant < b.variant ? -1 : a.variant > b.variant ? 1 : 0),
     counts: {
+      xmlActs: sliceActs.length,
+      actsWithoutEnacted: sliceActs.length - enactedBundleByAct.size,
+      ...excluded,
+      eligibleWithoutEnacted,
+      noExternalHit: eligible.length - bestExternal.size,
+      externalNotMutual: bestExternal.size - 2 * mutualCandidates.length,
+      pairsWithoutBothEnacted: uncitedMutualPairs - withBothEnacted,
+      sharedDeltaLocalOnly,
       indexedSectionsInSlice,
       eligibleQueries: eligible.length,
       mutualPairs: mutualCandidates.length,

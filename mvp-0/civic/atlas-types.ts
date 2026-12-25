@@ -374,6 +374,57 @@ export function buildL1SearchIndex(
   };
 }
 
+function postingScore(length: number, avgdl: number, tf: number, idf: number, inTitle: number) {
+  const k1 = 1.2, b = 0.75;
+  const denom = tf + k1 * (1 - b + b * (length / avgdl));
+  return idf * ((tf * (k1 + 1)) / denom) * (inTitle ? 1.65 : 1.0);
+}
+
+/** Repeated single-slice queries, without decoding snippets. Cache individual
+ * BM25 contributions, not term totals: repeated tokens must still add in order.
+ * The first posting encountered wins an exact tie, just as in the stable sort. */
+export function prepareL1Probe(index: CivicSearchL1Block) {
+  const n = index.docCount, avgdl = Math.max(1, index.avgDocLen);
+  const postings = new Map<string, Float64Array>();
+  const scores = new Float64Array(n), seen = new Uint32Array(n);
+  return (query: string, limit: number) => {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return queryL1SearchIndex(index, query, limit);
+    let count = 0;
+    for (const term of tokenizeLegalText(query)) {
+      let values = postings.get(term);
+      if (!values) {
+        const list = index.postings[term];
+        if (!list?.length) continue;
+        const idf = Math.log(1 + (n - list.length + 0.5) / (list.length + 0.5));
+        values = new Float64Array(2 * list.length);
+        let pos = 0;
+        for (const [id, tf, inTitle] of list) {
+          if (!index.docs[id] || tf <= 0) throw Error('Invalid L1 posting');
+          values[pos++] = id;
+          values[pos++] = postingScore(index.docs[id]!.tokenCount, avgdl, tf, idf, inTitle);
+        }
+        postings.set(term, values);
+      }
+      for (let i = 0; i < values.length; i += 2) {
+        const id = values[i]!;
+        if (!scores[id]) seen[count++] = id;
+        scores[id] = scores[id]! + values[i + 1]!;
+      }
+    }
+    const top: { id:number; score:number }[] = [];
+    for (let i = 0; i < count; i++) {
+      const id = seen[i]!, score = scores[id]!;
+      scores[id] = 0;
+      if (top.length === limit && score <= top[limit - 1]!.score) continue;
+      let j = top.length;
+      while (j && score > top[j - 1]!.score) j--;
+      top.splice(j, 0, { id, score });
+      if (top.length > limit) top.pop();
+    }
+    return top.map(({ id, score }) => ({ doc:index.docs[id]!, score:Math.round(score * 1000) / 1000 }));
+  };
+}
+
 /**
  * Query a `CivicSearchL1Block` with standard Okapi BM25 + title boost (zero deps, runs in < 5ms).
  */
@@ -385,8 +436,6 @@ export function queryL1SearchIndex(
   const terms = tokenizeLegalText(query);
   if (terms.length === 0 || index.docCount === 0) return [];
 
-  const k1 = 1.2;
-  const b = 0.75;
   const N = index.docCount;
   const avgdl = Math.max(1, index.avgDocLen);
   const scores = new Map<number, number>();
@@ -399,8 +448,7 @@ export function queryL1SearchIndex(
     for (const [docIdx, tf, inTitle] of list) {
       const doc = index.docs[docIdx];
       if (!doc) continue;
-      const denom = tf + k1 * (1 - b + b * (doc.tokenCount / avgdl));
-      const bm25 = idf * ((tf * (k1 + 1)) / denom) * (inTitle ? 1.65 : 1.0);
+      const bm25 = postingScore(doc.tokenCount, avgdl, tf, idf, inTitle);
       scores.set(docIdx, (scores.get(docIdx) ?? 0) + bm25);
     }
   }

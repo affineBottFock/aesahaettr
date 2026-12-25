@@ -30,7 +30,7 @@ const json = path => JSON.parse(read(path));
 const parser = new DOMParser({ onError(_level, message) { throw Error(message); } });
 const extract = (target, source, raw) => clmlText(target, source, raw, parser);
 
-async function plan(opts) {
+export async function plan(opts) {
   const ids = [...new Set(opts.case)].sort();
   if (!opts.shift || !opts.roots || !ids.length || ids.length > 32 || ids.some(id => !/^baguqee[a-z2-7]{54}$/.test(id)) ||
       !!opts.manifest !== !!opts['manifest-sha256'] || !!opts['sky-car'] !== !!opts.question || (opts.question && !opts.subscription) ||
@@ -91,7 +91,7 @@ async function plan(opts) {
       pending:result.queue.length, discovery:result.discovery.length, ignoredReturns:matches.size - used.size } };
 }
 
-try {
+if (import.meta.main) try {
   const single = ['shift','roots','manifest','manifest-sha256','sky-car','question','subscription'];
   const multiple = ['case','return','retire'];
   const { values } = parseArgs({ options:{ help:{ type:'boolean', short:'h' },

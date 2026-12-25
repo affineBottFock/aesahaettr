@@ -12,9 +12,11 @@ import { RESOLVER_RECIPE_V2, SCOPED_LEAD_RECIPE, resolveInquiryWithLocalShards }
 import { decodeCarV1 } from '../storage/car.ts';
 import { canonicalJson } from '../storage/cid-codec.ts';
 import { limits, pinnedAtlas, within } from './shift-atlas.mjs';
+import { inventoryScope, checkProbe, sampler } from './shift-coverage.mjs';
 
 const usage = `node scripts/shift-uk.mjs --atlas DIR --pins FILE --out DIR --revision COMMIT
-  --slice ID [--slice ID ...] [--resume] [--stop-after-publish N]
+  (--slice ID [--slice ID ...] | --inventory COVERAGE.json --inventory-sha256 HEX --seed TEXT)
+  [--resume] [--probe-only] [--stop-after-publish N]
 Exit 0 complete, 2 incomplete, 75 injected interruption, 1 invalid run or damaged checkpoint.`;
 const project = resolve(import.meta.dirname, '..');
 const text = value => canonicalJson(value) + '\n';
@@ -48,40 +50,71 @@ function output(atlas, out, resume) {
   return target;
 }
 function specification(opts, pins) {
-  const sources = ['scripts/shift-uk.mjs','scripts/shift-atlas.mjs','scripts/resolve-inquiry.mjs',
+  const sources = ['scripts/shift-uk.mjs','scripts/shift-atlas.mjs','scripts/shift-coverage.mjs','scripts/resolve-inquiry.mjs',
     'civic/atlas-inventory.ts','civic/atlas-reader.ts','civic/atlas-types.ts','civic/reciprocal-delta.ts',
     'civic/evidence-package.ts','civic/targeted-omissions.ts','civic/versions.ts','storage/car.ts','storage/cid-codec.ts'];
   const code = Object.fromEntries(sources.map(file => [file, sha256(read(join(project, file)))]));
   return { type:'aesa-uk-shift-v1', revision:opts.revision, code, pins, slices:opts.slice,
+    ...(opts.inventory ? { inventorySha256:opts['inventory-sha256'], seed:opts.seed } : {}),
     policy:RECIPROCAL_DELTA_POLICY_V1, recipes:[RESOLVER_RECIPE_V2, SCOPED_LEAD_RECIPE], limits };
 }
 
-async function schedule(out, atlas, spec, resume, metrics) {
+async function schedule(out, atlas, spec, resume, metrics, inventory) {
   const planPath = join(out, 'plan.json'), runPath = join(out, 'run.json'), rootsPath = join(out, 'roots.json');
   const runId = sha256(canonicalJson(spec));
   if (resume) {
     const run = json(runPath);
     check(run.runId === runId && canonicalJson(run.spec) === canonicalJson(spec), 'different_experiment');
-    check(sha256(read(planPath)) === run.planSha256, 'changed_probe');
     check(read(rootsPath).equals(Buffer.from(text(atlas.roots))), 'changed_roots');
-    return { runId, ...json(planPath) };
-  }
-  const probes = [], inquiries = [];
-  for (const sliceId of spec.slices) {
-    try {
-      const session = await atlas.load(sliceId);
-      const result = runReciprocalDeltaV1(session, sliceId);
-      const { elapsedMs, ...summary } = result.summary;
-      metrics.probeMs[sliceId] = elapsedMs;
-      check(summary.counts.emittedInquiries === result.inquiries.length, 'inquiry_count');
-      probes.push({ ...summary, status:summary.truncated ? 'truncated' : 'complete' });
-      inquiries.push(...result.inquiries);
-    } catch (err) {
-      probes.push({ sliceId, status:'failed', reason:reason(err), rootSnapshotCid:atlas.roots[sliceId] ?? null });
+    if (run.planSha256 !== null) {
+      check(sha256(read(planPath)) === run.planSha256, 'changed_probe');
+      return { runId, ...json(planPath) };
     }
+    check(inventory && lstatSync(join(out,'probes')).isDirectory(), 'missing_probe_checkpoints');
+  } else {
+    atomic(rootsPath, atlas.roots);
+    if (inventory) mkdirSync(join(out,'probes'));
+    atomic(runPath, { runId, spec, planSha256:null });
   }
-  const plan = { probes, inquiries:inquiries.sort(compare) };
-  atomic(rootsPath, atlas.roots);
+  const probes = [], inquiries = [], sample = new Map();
+  for (const sliceId of spec.slices) {
+    const expected = inventory?.get(sliceId);
+    const path = join(out, 'probes', sha256(sliceId) + '.json');
+    let result;
+    if (inventory && existsSync(path)) {
+      const saved = json(path);
+      check(saved.runId === runId && saved.digest === sha256(text(saved.result)) &&
+        saved.result.summary.sliceId === sliceId, 'changed_probe_checkpoint');
+      result = saved.result;
+      checkProbe(result.summary, expected);
+    } else {
+      try {
+        const session = await atlas.load(sliceId);
+        check(session.hasSearchIndex(sliceId), 'missing_l1_index');
+        const sampling = expected && sampler(spec.seed, sliceId, expected.corpusId);
+        const probe = runReciprocalDeltaV1(session, sliceId, {}, sampling?.observe);
+        const { elapsedMs, ...summary } = probe.summary;
+        metrics.probeMs[sliceId] = elapsedMs;
+        if (expected) checkProbe(summary, expected);
+        result = { summary, inquiries:probe.inquiries, picks:sampling?.finish(expected.sections) ?? [] };
+      } catch (err) {
+        probes.push({ sliceId, status:'failed', reason:reason(err), rootSnapshotCid:atlas.roots[sliceId] ?? null });
+        console.error(sliceId, err.message);
+        continue;
+      }
+      if (inventory) atomic(path, { runId, digest:sha256(text(result)), result });
+    }
+    const { summary } = result;
+    check(summary.counts.emittedInquiries === result.inquiries.length, 'inquiry_count');
+    probes.push({ ...summary, status:summary.truncated ? 'truncated' : 'complete' });
+    inquiries.push(...result.inquiries);
+    for (const pick of result.picks) {
+      const prior = sample.get(pick.key);
+      if (!prior || pick.rank < prior.rank) sample.set(pick.key, pick);
+    }
+    if (inventory && probes.length % 50 === 0) console.error(`Probed ${probes.length}/${spec.slices.length}; ${inquiries.length} inquiries`);
+  }
+  const plan = { probes, inquiries:inquiries.sort(compare), ...(inventory ? { sample:[...sample.values()] } : {}) };
   atomic(planPath, plan);
   atomic(runPath, { runId, spec, planSha256:sha256(text(plan)) });
   return { runId, ...plan };
@@ -187,18 +220,28 @@ async function shift(opts) {
   const start = performance.now();
   const stop = Number(opts['stop-after-publish'] ?? 0);
   if (!opts.atlas || !opts.pins || !opts.out || !/^[a-f0-9]{7,64}$/.test(opts.revision ?? '') ||
-    !opts.slice?.length || new Set(opts.slice).size !== opts.slice.length ||
-    !Number.isSafeInteger(stop) || stop < 0 || (opts['stop-after-publish'] && !stop)) throw Error(usage);
+    (opts.inventory ? (opts.slice || !opts.seed || !opts['inventory-sha256']) :
+      (!opts.slice?.length || opts.seed || opts['inventory-sha256'] || new Set(opts.slice).size !== opts.slice.length)) ||
+    !Number.isSafeInteger(stop) || stop < 0 || (opts['stop-after-publish'] && (!stop || opts['probe-only']))) throw Error(usage);
   const base = realpathSync(opts.atlas);
-  const spec = specification(opts, json(opts.pins));
-  const atlas = pinnedAtlas(base, spec.pins);
+  const pins = json(opts.pins);
+  const atlas = pinnedAtlas(base, pins);
+  const inventory = opts.inventory && inventoryScope(atlas, read(opts.inventory), opts['inventory-sha256']);
+  if (inventory) opts.slice = [...inventory.keys()].sort();
+  const spec = specification(opts, pins);
   const out = output(base, resolve(opts.out), opts.resume);
   const release = claimWriter(out);
   const metrics = { resumed:!!opts.resume, probeMs:{}, published:0, recovered:0, rechecked:0,
     replays:0, replayWallMs:0, verificationMs:0, cache:atlas.stats };
   try {
-    const { runId, probes, inquiries } = await schedule(out, atlas, spec, opts.resume, metrics);
+    const { runId, probes, inquiries } = await schedule(out, atlas, spec, opts.resume, metrics, inventory);
     metrics.runId = runId;
+    if (opts['probe-only']) {
+      const incomplete = probes.filter(p => p.status !== 'complete');
+      console.log(canonicalJson({ runId, phase:'probe', slices:probes.length, scheduled:inquiries.length, incomplete }));
+      if (incomplete.length) process.exitCode = 2;
+      return;
+    }
     const rows = [], blocks = new Map(), outcomes = {}, seen = new Set();
     const totals = { carBytes:0, recipeBytes:0, naiveBytes:0, blockOccurrences:0, payloadBytes:0 };
     for (const inquiry of inquiries) {
@@ -258,9 +301,9 @@ async function shift(opts) {
   }
 }
 try {
-  const names = ['atlas','out','pins','revision','stop-after-publish'];
+  const names = ['atlas','out','pins','revision','stop-after-publish','inventory','inventory-sha256','seed'];
   const { values } = parseArgs({ options:{ ...Object.fromEntries(names.map(k => [k,{ type:'string' }])),
-    slice:{ type:'string', multiple:true }, resume:{ type:'boolean' }, help:{ type:'boolean', short:'h' } } });
+    slice:{ type:'string', multiple:true }, 'probe-only':{ type:'boolean' }, resume:{ type:'boolean' }, help:{ type:'boolean', short:'h' } } });
   if (values.help) console.log(usage); else await shift(values);
 } catch (err) {
   console.error(err.message);
