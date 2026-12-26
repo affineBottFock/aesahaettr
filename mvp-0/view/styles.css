@@ -541,10 +541,50 @@ canvas {
 }
 .app.minimal-mode .hud-top #hudMinimalBtn { order: -1; }
 .app.minimal-mode .hud-top #hudTheatreBtn { order: -2; }
-.app.minimal-mode .hud-top #hudInfoBtn { order: -3; }
+.app.minimal-mode .hud-top #hudInfoBtn { order: -4; }
+.app.minimal-mode .hud-top #hudModes { order: -3; }
 .app.minimal-mode .hud-top #hudCivicBtn { order: -1; }
-.app.minimal-mode .hud-top:not(:hover,:focus-within) > :not(#hudInfoBtn,#hudTheatreBtn,#hudMinimalBtn,#hudCivicBtn) {
+.app.minimal-mode .hud-top:not(:hover,:focus-within) > :not(#hudInfoBtn,#hudModes,#hudTheatreBtn,#hudMinimalBtn,#hudCivicBtn) {
   display: none;
+}
+.hud-modes {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px;
+  border-radius: 6px;
+  background: rgba(9, 14, 24, 0.7);
+  border: 1px solid var(--border);
+}
+.hud-modes .btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 3px 6px;
+}
+.hud-modes .btn:hover {
+  background: #1a2d4c;
+  color: var(--text);
+}
+.hud-modes .btn.active {
+  background: #1a2d4c;
+  color: var(--cyan);
+}
+.app.minimal-mode .hud-modes {
+  background: rgba(6, 7, 9, 0.42);
+  border-color: rgba(236, 236, 231, 0.14);
+}
+.app.minimal-mode .hud-modes .btn {
+  color: #b8b9b7;
+  padding: 3px 6px;
+}
+.app.minimal-mode .hud-modes .btn:is(:hover, :focus-visible) {
+  background: rgba(138, 218, 207, 0.12);
+  color: #8adacf;
+}
+.app.minimal-mode .hud-modes .btn.active {
+  background: rgba(138, 218, 207, 0.18);
+  color: #8adacf;
 }
 .app.minimal-mode .stage { background: #060709; }
 .app.minimal-mode .hud {

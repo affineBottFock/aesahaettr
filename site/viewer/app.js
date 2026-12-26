@@ -134,6 +134,9 @@ document.getElementById("mode2dBtn").addEventListener("click", () => setViewMode
 document.getElementById("modeSkyBtn").addEventListener("click", () => setViewMode("sky"));
 document.getElementById("modeBallBtn").addEventListener("click", () => setViewMode("ball"));
 document.getElementById("modeHopfBtn").addEventListener("click", () => setViewMode("hopf"));
+document.querySelectorAll("#hudModes [data-view-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => setViewMode(btn.dataset.viewMode));
+});
 document.getElementById("toggleDrawerBtn").addEventListener("click", toggleDrawer);
 document.getElementById("hudMinimalBtn").addEventListener("click", () => toggleMinimalMode());
 document.getElementById("hudBlackSkyBtn").addEventListener("click", () => toggleBlackSky());
@@ -552,6 +555,10 @@ window.addEventListener("keydown", (e) => {
   if (noMod && (e.key === "b" || e.key === "B")) { e.preventDefault(); toggleBlackSky(); return; }
   if (noMod && (e.key === "m" || e.key === "M")) { e.preventDefault(); toggleMinimalMode(); return; }
   if (noMod && (e.key === "w" || e.key === "W")) { e.preventDefault(); toggleWorldlines(); return; }
+  if (noMod && e.key === "1") { e.preventDefault(); setViewMode("sky"); return; }
+  if (noMod && e.key === "2") { e.preventDefault(); setViewMode("ball"); return; }
+  if (noMod && e.key === "3") { e.preventDefault(); setViewMode("2d"); return; }
+  if (noMod && e.key === "4") { e.preventDefault(); setViewMode("hopf"); return; }
   if (noMod && e.key === "/" && document.getElementById("chkOmniBar")?.checked !== false) {
     e.preventDefault();
     const payEl = document.getElementById("omniPayloadInput");

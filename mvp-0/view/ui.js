@@ -2782,8 +2782,13 @@ export async function handleFindLocalMinibrot() {
 export function setViewMode(mode) {
   state.viewMode = mode;
   const map = { "2d": "mode2dBtn", sky: "modeSkyBtn", ball: "modeBallBtn", hopf: "modeHopfBtn" };
-  Object.values(map).forEach((id) => document.getElementById(id).classList.remove("active"));
-  document.getElementById(map[mode]).classList.add("active");
+  Object.values(map).forEach((id) => document.getElementById(id)?.classList.remove("active"));
+  document.getElementById(map[mode])?.classList.add("active");
+  document.querySelectorAll("#hudModes [data-view-mode]").forEach((btn) => {
+    const active = btn.dataset.viewMode === mode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
   renderMain(false, updateHud);
   drawOverlay();
   updateHud();

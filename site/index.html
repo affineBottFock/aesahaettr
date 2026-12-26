@@ -591,8 +591,14 @@
 
     <div class="hud-top">
       <button class="btn small hud-brand-btn" id="hudInfoBtn" title="About Æsahættr, links, spinoffs &amp; controls (H)">Æ</button>
+      <div class="hud-modes" id="hudModes" role="group" aria-label="Projection mode">
+        <button class="btn small active" data-view-mode="sky" title="Sky-Dome #camSphere H³ (1)">Sky</button>
+        <button class="btn small" data-view-mode="ball" title="Bulk Ball H³ (2)">Ball</button>
+        <button class="btn small" data-view-mode="2d" title="2D Mandelbrot Plane (3)">2D</button>
+        <button class="btn small" data-view-mode="hopf" title="Hopf S³ GodMode (4)">Hopf</button>
+      </div>
       <button class="btn small" id="hudTheatreBtn" title="Deliberation Theatre · The mill at Bywater" disabled>Theatre</button>
-      <a class="btn small" href="./chronoscope.html" title="Check evidence offline in Chronoscope">Chronoscope</a>
+      <a class="btn small" href="./chronoscope.html" target="_blank" rel="noopener noreferrer" title="Check evidence offline in Chronoscope (opens in new tab)">Chronoscope</a>
       <button class="btn small" id="hudCivicBtn" title="Search UK Civic Legislation Atlas (Ctrl/Cmd+K)">⚖ Law Atlas</button>
       <button class="btn small" id="hudSwarmBtn" title="Join/Leave $0 Serverless WebRTC + Nostr P2P Swarm">⚡ Swarm: Off</button>
       <button class="btn small" id="hudDocBtn" title="Recompose active base's |p, a⟩ molecules in ascending prime order (D)">📄 Read Base</button>
@@ -809,6 +815,7 @@
     <span class="info-kbd-keys"><kbd>Wheel</kbd></span><span class="info-kbd-desc">Hyperbolic zoom inside base</span>
     <span class="info-kbd-keys"><kbd>Shift</kbd>+<kbd>Enter</kbd></span><span class="info-kbd-desc">Enter focused portal / base</span>
     <span class="info-kbd-keys"><kbd>Alt</kbd>+<kbd>Enter</kbd></span><span class="info-kbd-desc">Ascend to parent base</span>
+    <span class="info-kbd-keys"><kbd>1</kbd>–<kbd>4</kbd></span><span class="info-kbd-desc">Projection: Sky · Ball · 2D · Hopf</span>
     <span class="info-kbd-keys"><kbd>D</kbd> · <kbd>W</kbd></span><span class="info-kbd-desc">Read base · Worldlines</span>
     <span class="info-kbd-keys"><kbd>B</kbd> · <kbd>M</kbd> · <kbd>H</kbd></span><span class="info-kbd-desc">Black Sky · Inspector · Info</span>
     <span class="info-kbd-keys"><kbd>Dbl-Click</kbd></span><span class="info-kbd-desc">Fly smoothly to any star</span>

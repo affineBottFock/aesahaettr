@@ -403,6 +403,12 @@
     <canvas id="overlayCanvas"></canvas>
 
     <div class="hud-top">
+      <div class="hud-modes" id="hudModes" role="group" aria-label="Projection mode">
+        <button class="btn small active" data-view-mode="sky" title="Sky-Dome #camSphere H³ (1)">Sky</button>
+        <button class="btn small" data-view-mode="ball" title="Bulk Ball H³ (2)">Ball</button>
+        <button class="btn small" data-view-mode="2d" title="2D Mandelbrot Plane (3)">2D</button>
+        <button class="btn small" data-view-mode="hopf" title="Hopf S³ GodMode (4)">Hopf</button>
+      </div>
       <button class="btn small" id="hudTheatreBtn" title="Deliberation Theatre · The mill at Bywater" disabled>Theatre</button>
       <button class="btn small" id="hudCivicBtn" title="Open UK Civic Legislation Atlas & Full-Text Search (Ctrl/Cmd+K)">⚖ Law Atlas</button>
       <button class="btn small" id="hudMinimalBtn" title="Toggle Minimalist / Prod UI (M)">✦ Minimal</button>

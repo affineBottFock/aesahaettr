@@ -1,32 +1,185 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="dark light">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">
 <title>Chronoscope · What can you prove?</title>
-<meta name="description" content="Remove a quote from a fictional invoice, then replay a UK legislation discrepancy offline. No account, no server, no AI.">
+<meta name="description" content="Remove a quote from a fictional invoice, replay a UK legislation discrepancy offline, and inspect the 840,311-section UK Law Atlas audit receipts. No account, no server, no AI.">
 <link rel="canonical" href="https://aesahaettr.com/chronoscope.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Æsahættr">
 <meta property="og:title" content="Chronoscope · What can you prove?">
-<meta property="og:description" content="Remove a quote from a fictional invoice, then replay a UK legislation discrepancy offline. No account, no server, no AI.">
+<meta property="og:description" content="Remove a quote from a fictional invoice, replay a UK legislation discrepancy offline, and inspect the 840,311-section UK Law Atlas audit receipts. No account, no server, no AI.">
 <meta property="og:url" content="https://aesahaettr.com/chronoscope.html">
 <meta property="og:image" content="https://aesahaettr.com/og.jpg">
 <meta property="og:image:alt" content="Characters arranged across the Æsahættr sky">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Chronoscope · What can you prove?">
-<meta name="twitter:description" content="Remove a quote from a fictional invoice, then replay a UK legislation discrepancy offline. No account, no server, no AI.">
+<meta name="twitter:description" content="Remove a quote from a fictional invoice, replay a UK legislation discrepancy offline, and inspect the 840,311-section UK Law Atlas audit receipts. No account, no server, no AI.">
 <meta name="twitter:image" content="https://aesahaettr.com/og.jpg">
+<script>try{const t=localStorage.getItem('aesa-chronoscope-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch{}</script>
 <style>
-*{box-sizing:border-box}body{--ink:#142f32;--dim:#48605f;--line:#c5ceca;--green:#12614e;--paper:#f7f5ee;background:var(--paper);color:var(--ink);font:17px/1.5 system-ui,sans-serif;margin:0}main{max-width:960px;margin:auto;padding:0 clamp(16px,4vw,44px) 32px}header,footer,.row,nav,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,footer,.row{justify-content:space-between}header{padding:22px 0;border-bottom:1px solid var(--line)}header strong{font: bold 24px Georgia,serif;letter-spacing:-.8px}header strong span{color:var(--green);margin-right:10px}footer{margin-top:36px;border-top:1px solid var(--line);padding-top:16px}small,footer,.muted,.onward{color:var(--dim);font-size:.86rem}.onward{margin:14px 0 0}.label,header small,.badge{font: bold .73rem/1.5 ui-monospace,monospace;letter-spacing:.09em;text-transform:uppercase}.label{color:var(--green)}h1,h2,h3,p{margin:0}p+p{margin-top:10px}h1,h2{font-family:Georgia,serif;font-weight:400;line-height:1.09;letter-spacing:-.045em}h1{font-size:clamp(2.1rem,5.4vw,3.6rem);margin:9px 0 14px}h2{font-size:1.65rem;margin:28px 0 10px}h3{font-size:1rem}button,summary,a{cursor:pointer;touch-action:manipulation}button,summary{font:600 .94rem/1.3 system-ui,sans-serif;color:inherit;min-height:46px}button{background:transparent;border:1px solid #93a5a0;padding:11px 15px;border-radius:7px}button:disabled{cursor:default;opacity:.52}button:enabled:hover{background:#e1e9e2}button:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #b64a12;outline-offset:3px}button.primary,nav button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}button.primary:hover,nav button[aria-pressed=true]:hover{background:#245451}nav{margin:20px 0 28px;gap:6px}nav button{border-color:transparent;flex:1;min-width:0}nav button:not([aria-pressed=true]){background:#e6e8df}.intro{position:relative;padding-right:22%}.intro svg{position:absolute;right:0;top:10%;width:19%;color:#356c5a}.intro p{max-width:55ch}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:20px 0 16px}article,.answer,.box{border:1px solid var(--line);border-radius:12px;padding:18px;background:#fffefa;overflow-wrap:anywhere}article{display:flex;flex-direction:column;gap:8px;border-top:4px solid #82ae98}article .value{font:1.7rem Georgia,serif;letter-spacing:-.04em}article button{margin-top:auto}article.off{border:1px dashed #96764c;background:transparent}article.off .value{font-size:1.2rem;color:#82411d}.answer{background:#143d39;color:#fffcf2;border:none;margin:14px 0 16px}.answer .badge{color:#a4e8c7}.answer[data-status=incomplete]{background:#674121}.answer[data-status=contradicted]{background:#76352b}.answer:not([data-status=verified]) .badge{color:#ffddaa}.answer strong{display:block;font:1.5rem/1.25 Georgia,serif;margin:4px 0 12px}.answer p{font-size:.94rem;border-top:1px solid #ffffff45;padding-top:10px}.tools{gap:8px;margin:14px 0}.tools button{flex:auto}.note{border-left:3px solid #ac6c30;padding-left:14px;margin:20px 0}.box{margin:16px 0}details{border-top:1px solid var(--line);padding:6px 0}summary{padding:13px 0}details p,details li{font-size:.94rem;margin:8px 0}details details{margin:8px 0}ol{padding-left:22px}code,pre{font: .8rem/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}pre{max-height:20rem;overflow:auto;background:#ebece3;padding:14px;border-radius:6px}a{color:var(--green)}#event{min-height:2.7em}.badge{letter-spacing:.055em}label{display:flex;align-items:center;gap:10px;min-height:46px;font-size:1rem;cursor:pointer}input{height:20px;width:20px;accent-color:var(--green)}[hidden]{display:none!important}
-@media(max-width:660px){.intro{padding:0}.intro svg{display:none}.grid{grid-template-columns:1fr;gap:7px;margin:15px 0}.grid article{display:grid;grid-template-columns:1fr auto;align-items:center;gap:1px 6px;padding:10px 12px;border-top-width:1px}.grid button{grid-column:2;grid-row:1/4;margin:auto 0;padding:9px}.grid article .value{font-size:1.25rem}.grid article small{font-size:.8rem}header{padding:14px 0}header strong{font-size:21px}nav{margin:12px 0 18px}nav button{padding:9px 4px;font-size:.86rem}.answer{padding:14px}.answer strong{font-size:1.3rem}.tools button{font-size:.88rem;padding:9px}body{font-size:16px}}
+:root,[data-theme="dark"]{
+  --bg:#101113;--bg-glow:#1a1c1f;--surface:#16181c;--surface-2:#1d2025;--code-bg:#0c0d0f;
+  --ink:#f4f2eb;--dim:#b8b9b7;--line:#ffffff26;--line-strong:#ffffff3b;
+  --accent:#8adacf;--accent-soft:#8adacf22;--fire:#ffbb83;--fire-soft:#ffbb8324;
+  --card-top:#8adacf;--off-border:#ffbb8388;--off-ink:#ffbb83;
+  --btn-hover:#ffffff14;--primary-bg:#f4f2eb;--primary-ink:#101113;--primary-hover:#8adacf;
+  --nav-idle:#ffffff0d;
+  --ok-bg:#112926;--ok-border:#8adacf55;--ok-ink:#f4f2eb;--ok-badge:#8adacf;
+  --warn-bg:#2d1f11;--warn-border:#ffbb8355;--warn-badge:#ffbb83;
+  --bad-bg:#331819;--bad-border:#f28b8255;--bad-badge:#ffb4a9;
+  --divider:#ffffff2e;--focus:#8adacf;--note-bar:#ffbb83;
+  --serif:Georgia,'Times New Roman',serif;
+}
+[data-theme="light"]{
+  --bg:#f7f5ee;--bg-glow:#ffffff;--surface:#fffefa;--surface-2:#efeede;--code-bg:#ebece3;
+  --ink:#142f32;--dim:#48605f;--line:#c5ceca;--line-strong:#93a5a0;
+  --accent:#12614e;--accent-soft:#12614e1a;--fire:#82411d;--fire-soft:#ac6c301c;
+  --card-top:#82ae98;--off-border:#96764c;--off-ink:#82411d;
+  --btn-hover:#e1e9e2;--primary-bg:#142f32;--primary-ink:#ffffff;--primary-hover:#245451;
+  --nav-idle:#e6e8df;
+  --ok-bg:#143d39;--ok-border:#143d39;--ok-ink:#fffcf2;--ok-badge:#a4e8c7;
+  --warn-bg:#674121;--warn-border:#674121;--warn-badge:#ffddaa;
+  --bad-bg:#76352b;--bad-border:#76352b;--bad-badge:#ffddaa;
+  --divider:#ffffff45;--focus:#b64a12;--note-bar:#ac6c30;
+}
+*{box-sizing:border-box}
+body{
+  background:radial-gradient(ellipse at 50% 12%,var(--bg-glow),transparent 65%),var(--bg);
+  color:var(--ink);font:17px/1.5 system-ui,sans-serif;margin:0;min-height:100vh;
+}
+main{max-width:980px;margin:auto;padding:0 clamp(16px,4vw,44px) 36px}
+header,footer,.row,nav,.tools,.header-right{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,footer,.row{justify-content:space-between}
+header{padding:20px 0;border-bottom:1px solid var(--line)}
+header strong{font:bold 24px var(--serif);letter-spacing:-.8px}
+header strong span{color:var(--accent);margin-right:10px}
+.header-right{gap:10px}
+#themeBtn{min-height:36px;padding:6px 11px;font-size:.82rem;border-radius:999px}
+footer{margin-top:36px;border-top:1px solid var(--line);padding-top:16px}
+small,footer,.muted,.onward{color:var(--dim);font-size:.86rem}
+.onward{margin:14px 0 0}
+.label,header small,.badge,.stat-k{font:bold .73rem/1.5 ui-monospace,monospace;letter-spacing:.09em;text-transform:uppercase}
+.label{color:var(--accent)}
+h1,h2,h3,p{margin:0}p+p{margin-top:10px}
+h1,h2{font-family:var(--serif);font-weight:400;line-height:1.09;letter-spacing:-.045em}
+h1{font-size:clamp(2.1rem,5.4vw,3.5rem);margin:9px 0 14px}
+h2{font-size:1.65rem;margin:28px 0 10px}
+h3{font-size:1rem}
+button,summary,a{cursor:pointer;touch-action:manipulation}
+button,summary{font:600 .94rem/1.3 system-ui,sans-serif;color:inherit;min-height:46px}
+button{background:transparent;border:1px solid var(--line-strong);padding:11px 15px;border-radius:7px;transition:background-color .18s,color .18s,border-color .18s}
+button:disabled{cursor:default;opacity:.48}
+button:enabled:hover{background:var(--btn-hover)}
+button:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+button.primary,nav button[aria-pressed=true]{background:var(--primary-bg);color:var(--primary-ink);border-color:var(--primary-bg)}
+button.primary:enabled:hover,nav button[aria-pressed=true]:hover{background:var(--primary-hover);border-color:var(--primary-hover);color:var(--primary-ink)}
+nav{margin:20px 0 28px;gap:6px}
+nav button{border-color:transparent;flex:1;min-width:0}
+nav button:not([aria-pressed=true]){background:var(--nav-idle);color:var(--ink)}
+.intro{position:relative;padding-right:22%}
+.intro svg{position:absolute;right:0;top:10%;width:19%;color:var(--accent);opacity:.85}
+.intro p{max-width:56ch}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:20px 0 16px}
+article,.answer,.box,.stat-card,.case-card{border:1px solid var(--line);border-radius:12px;padding:18px;background:var(--surface);overflow-wrap:anywhere}
+article{display:flex;flex-direction:column;gap:8px;border-top:4px solid var(--card-top)}
+article .value{font:1.7rem var(--serif);letter-spacing:-.04em}
+article button{margin-top:auto}
+article.off{border:1px dashed var(--off-border);background:transparent}
+article.off .value{font-size:1.2rem;color:var(--off-ink)}
+.answer{background:var(--ok-bg);color:var(--ok-ink);border:1px solid var(--ok-border);margin:14px 0 16px}
+.answer .badge{color:var(--ok-badge)}
+.answer[data-status=incomplete]{background:var(--warn-bg);border-color:var(--warn-border)}
+.answer[data-status=contradicted]{background:var(--bad-bg);border-color:var(--bad-border)}
+.answer[data-status=incomplete] .badge{color:var(--warn-badge)}
+.answer[data-status=contradicted] .badge{color:var(--bad-badge)}
+.answer strong{display:block;font:1.5rem/1.25 var(--serif);margin:4px 0 12px}
+.answer p{font-size:.94rem;border-top:1px solid var(--divider);padding-top:10px}
+.tools{gap:8px;margin:14px 0}.tools button{flex:auto}
+.note{border-left:3px solid var(--note-bar);padding-left:14px;margin:20px 0}
+.box{margin:16px 0}
+details{border-top:1px solid var(--line);padding:6px 0}
+summary{padding:13px 0}
+details p,details li{font-size:.94rem;margin:8px 0}
+details details{margin:8px 0}
+ol{padding-left:22px}
+code,pre{font:.8rem/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+pre{max-height:20rem;overflow:auto;background:var(--code-bg);padding:14px;border-radius:6px;border:1px solid var(--line)}
+a{color:var(--accent);text-underline-offset:3px}
+#event{min-height:2.7em}
+.badge{letter-spacing:.055em}
+label{display:flex;align-items:center;gap:10px;min-height:46px;font-size:1rem;cursor:pointer}
+input{height:20px;width:20px;accent-color:var(--accent)}
+/* Audit showcase */
+.stat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:20px 0 16px}
+.stat-card{padding:15px 16px;display:flex;flex-direction:column;gap:4px;border-top:3px solid var(--accent)}
+.stat-card.fire{border-top-color:var(--fire)}
+.stat-v{font:400 clamp(1.55rem,2.7vw,2.15rem)/1.08 var(--serif);letter-spacing:-.04em;color:var(--ink)}
+.stat-k{color:var(--accent);font-size:.69rem}
+.stat-card.fire .stat-k{color:var(--fire)}
+.stat-sub{color:var(--dim);font-size:.82rem;line-height:1.35}
+.outcomes-bar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0 18px}
+.outcome-pill{border:1px solid var(--line);border-radius:10px;padding:13px 15px;background:var(--surface)}
+.outcome-pill strong{display:block;font:1.5rem var(--serif);letter-spacing:-.03em;margin-top:2px}
+.outcome-pill.hit{border-color:var(--ok-border);background:var(--ok-bg);color:var(--ok-ink)}
+.outcome-pill.hit .stat-k,.outcome-pill.hit .stat-sub{color:var(--ok-badge)}
+.outcome-pill.lead{border-color:var(--warn-border)}
+.outcome-pill.lead .stat-k{color:var(--fire)}
+.case-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0 18px}
+.case-card{display:flex;flex-direction:column;gap:8px}
+.case-card .cid{font:.74rem/1.4 ui-monospace,monospace;color:var(--accent);word-break:break-all}
+.case-card.warn .cid{color:var(--fire)}
+.timeline-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
+.timeline-col{border:1px solid var(--line);border-radius:10px;padding:14px;background:var(--surface)}
+.timeline-col h3{margin-bottom:8px;color:var(--accent);font-family:var(--serif);font-weight:400;font-size:1.15rem}
+.reading-step{border-top:1px solid var(--line);padding:9px 0}
+.reading-step:first-of-type{border-top:none;padding-top:2px}
+.reading-date{font:.74rem/1.4 ui-monospace,monospace;color:var(--fire);text-transform:uppercase;letter-spacing:.06em}
+.reading-text{font-size:.9rem;margin:4px 0;color:var(--ink)}
+.reading-hash{font:.72rem/1.4 ui-monospace,monospace;color:var(--dim)}
+.table-wrap{overflow-x:auto;margin:10px 0}
+table{width:100%;border-collapse:collapse;font-size:.86rem}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left;font-family:ui-monospace,monospace;color:var(--accent)}
+thead th{color:var(--dim);font:.72rem/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em}
+.pin-list{display:grid;gap:6px;font:.78rem/1.5 ui-monospace,monospace;color:var(--dim);margin:10px 0}
+.pin-list strong{color:var(--ink);font-weight:600}
+[hidden]{display:none!important}
+@media(max-width:780px){
+  .stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .case-grid,.timeline-grid,.outcomes-bar{grid-template-columns:1fr}
+}
+@media(max-width:660px){
+  .intro{padding:0}.intro svg{display:none}
+  .grid{grid-template-columns:1fr;gap:7px;margin:15px 0}
+  .grid article{display:grid;grid-template-columns:1fr auto;align-items:center;gap:1px 6px;padding:10px 12px;border-top-width:1px}
+  .grid button{grid-column:2;grid-row:1/4;margin:auto 0;padding:9px}
+  .grid article .value{font-size:1.25rem}.grid article small{font-size:.8rem}
+  header{padding:14px 0}header strong{font-size:21px}
+  nav{margin:12px 0 18px}nav button{padding:9px 4px;font-size:.84rem}
+  .answer{padding:14px}.answer strong{font-size:1.3rem}
+  .tools button{font-size:.88rem;padding:9px}
+  body{font-size:16px}
+}
 </style>
 </head>
 <body><main>
-<header><strong><span>Æ</span>Chronoscope</strong><small>Offline edition</small></header>
+<header>
+  <strong><span>Æ</span>Chronoscope</strong>
+  <div class="header-right">
+    <small>Offline edition</small>
+    <button id="themeBtn" type="button" aria-label="Switch color theme">☀ Light</button>
+  </div>
+</header>
 <noscript>Download this file and open it in a browser with JavaScript enabled to try the examples.</noscript>
-<nav aria-label="Choose a case"><button id="storyTab" aria-pressed="true" aria-controls="story">01 · The gate</button><button id="lawTab" aria-pressed="false" aria-controls="law">02 · UK legislation</button></nav>
+<nav aria-label="Choose a case">
+  <button id="storyTab" aria-pressed="true" aria-controls="story">01 · The gate</button>
+  <button id="lawTab" aria-pressed="false" aria-controls="law">02 · UK legislation</button>
+  <button id="auditTab" aria-pressed="false" aria-controls="audit">03 · UK audit receipts</button>
+</nav>
+
 <section id="story">
 <div class="intro"><span class="label">A fictional case · 60 seconds</span>
 <h1>Where did the extra €60 come from?</h1>
@@ -45,8 +198,9 @@
 <details><summary>Inspect the records and save a copy</summary><p>This example compares fixed fields, not free-form contracts. The archive contains only selected documents and their index. The separate history retains earlier observations and revisions, including references to removed files. Reloading starts a fresh session.</p><div id="records"></div><div class="tools"><button id="saveCase">Save records (.car)</button><button id="saveLog">Save history (.json)</button></div></details>
 <div class="tools"><button id="reset">Start over</button><button id="next" class="primary">Try real legislation →</button></div>
 </section>
+
 <section id="law" hidden>
-<span class="label">UK legislation · Synthetic teaching example</span><h1>Two Acts, two different omissions.</h1><p>Both Acts originally said “Community law”. Scotland’s amendment removes the words “or with EU law”. Northern Ireland’s removes a whole provision. When did the terminology change?</p>
+<span class="label">UK legislation · Live offline replay</span><h1>Two Acts, two different omissions.</h1><p>Both Acts originally said “Community law”. Scotland’s amendment removes the words “or with EU law”. Northern Ireland’s removes a whole provision. When did the terminology change?</p>
 <div class="box" role="status" id="report">Checking the evidence on this device…</div>
 <div id="verified" hidden>
 <p class="note" id="gap"></p>
@@ -55,10 +209,52 @@
 <details><summary>Read the eight source passages</summary><div id="passages"></div></details>
 <details><summary>Download evidence for independent replay</summary><p>Save all four files. Another reader can replay them with the open-source CLI. The supplied roots identify this example; choose your own trusted roots for independent use.</p><div id="downloads" class="tools"></div><pre>node scripts/resolve-inquiry.mjs replay --car evidence.car --recipe recipe.json --roots pinned-roots.json --inquiry inquiry.json</pre></details>
 </div>
-<div class="tools"><button id="check" class="primary">Check the archive again</button><button id="back">Back to the gate</button></div>
+<div class="tools"><button id="check" class="primary">Check the archive again</button><button id="toAudit">See the full 840k-section audit →</button><button id="back">Back to the gate</button></div>
 <p class="muted">The checks compare bytes, links and wording against the bundled reference points. They do not establish publisher identity, legal effect or the law in force today.</p>
 </section>
+
+<section id="audit" hidden>
+<span class="label" id="auditMeta">UK Law Atlas Audit · 15 December 2026 atlas · 25 December audit</span>
+<h1>840,311 sections searched. Zero replay failures.</h1>
+<p>We ran Chronoscope’s offline reader across the entire pinned UK Law Atlas — 18 legislative corpora split into 746 content-addressed CAR slices — searching for parallel statutory changes within each slice under <code>reciprocal-delta-v1</code>. Every scheduled inquiry replayed cleanly with cryptographic receipts.</p>
+
+<div class="stat-grid" id="auditStats"></div>
+
+<h2>Replay outcomes across 3,888 inquiries</h2>
+<p>Most cases rightly stay unanswered when the evidence cannot justify a claim. Silence is not closure, and a narrow reading rule refuses to overreach.</p>
+<div class="outcomes-bar" id="auditOutcomes"></div>
+
+<p class="note" id="auditWelshNote"></p>
+
+<h2>Published receipts &amp; what they show</h2>
+<div class="case-grid" id="auditCases"></div>
+
+<h2>Eight dated publisher readings</h2>
+<p>Separately fetched from legislation.gov.uk CLML XML with pinned SHA-256 digests, witnessing the 2011 terminology shift (“Community law” → “EU law”) and the 31 December 2020 Brexit divergence between Scotland and Northern Ireland. These supplement the original finding without overwriting it.</p>
+<div class="timeline-grid" id="auditTimeline"></div>
+
+<details><summary>Breakdown across all 18 UK legislative corpora</summary>
+<div class="table-wrap"><table id="auditCorporaTable">
+<thead><tr><th>Corpus</th><th>Acts</th><th>Sections</th><th>Slices</th><th>Queries</th><th>Mutual pairs</th><th>Inquiries</th><th>Leads / Hits</th><th>Welsh flips</th></tr></thead>
+<tbody></tbody>
+</table></div>
+</details>
+
+<details><summary>Frozen SHA-256 pins &amp; independent CLI replay</summary>
+<div class="pin-list" id="auditPins"></div>
+<p>Verify every published checksum, replay both public CAR receipts, and verify all eight dated CLML readings from a fresh checkout — no full archive download required:</p>
+<pre>cd mvp-0 &amp;&amp; npm run replay:audit</pre>
+<p class="muted">Full report, ledgers, review sample (674 cases), exceptions register, and gzipped CAR receipts live in <a href="https://github.com/affineBottFock/aesahaettr/tree/main/docs/uk-audit" target="_blank" rel="noopener noreferrer">docs/uk-audit/</a>.</p>
+</details>
+
+<div class="tools">
+  <button id="auditToLaw" class="primary">Replay the 1998 discrepancy live →</button>
+  <button id="auditToStory">Back to the gate</button>
+</div>
+<p class="muted">Results of one within-slice search and narrow reading rules — not a count of errors in UK law, a legal opinion, or an estimate of recall. Content integrity does not authenticate a publisher.</p>
+</section>
+
 <footer><span>Æsahættr · Runs on this device</span><span>No uploads or account</span></footer>
-<p class="onward"><a href="https://aesahaettr.com">Explore the sky</a> · <a href="https://github.com/affineBottFock/aesahaettr">Inspect the source</a> · <a href="https://github.com/affineBottFock/aesahaettr/blob/main/FUNDING.md">Bring a question</a></p>
+<p class="onward"><a href="https://aesahaettr.com">Explore the sky</a> · <a href="https://github.com/affineBottFock/aesahaettr" target="_blank" rel="noopener noreferrer">Inspect the source</a> · <a href="https://github.com/affineBottFock/aesahaettr/tree/main/docs/uk-audit" target="_blank" rel="noopener noreferrer">UK audit report</a> · <a href="https://github.com/affineBottFock/aesahaettr/blob/main/FUNDING.md" target="_blank" rel="noopener noreferrer">Bring a question</a></p>
 <details><summary>Credits and license</summary><p>UK excerpts: contains public sector information licensed under the Open Government Licence v3.0. Source: legislation.gov.uk. The gate example is fictional.</p><pre><!-- LICENSE --></pre></details>
 </main><!-- BUNDLE --></body></html>
