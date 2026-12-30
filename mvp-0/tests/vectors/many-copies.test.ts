@@ -214,6 +214,19 @@ describe('portable library in the existing sky', () => {
     } finally { collectionSources.pop(); }
   });
 
+  it('lets an adapter reserve an entry before mixed drops or ordinary document imports', async () => {
+    const { collectionSources, routesToSources, recognizeCollection } = await import('../../view/collection-sources.ts');
+    const entry = new File(['bad'], 'INDEX'), extra = new File(['ignore'], 'other.bin');
+    const read = vi.fn(async () => null);
+    collectionSources.push({ extensions: [], standalone: file => file.name === 'INDEX', read });
+    try {
+      expect(routesToSources([extra, entry])).toBe(true);
+      await expect(recognizeCollection([extra, entry], [], [])).rejects.toThrow('separately');
+      expect(read).not.toHaveBeenCalled();
+      await expect(recognizeCollection([entry], [], [])).rejects.toThrow('not a supported collection');
+    } finally { collectionSources.pop(); }
+  });
+
   it('recognizes a standalone collection, preserves validation and leaves ordinary batches alone', async () => {
     const { recognizeCollection } = await import('../../view/collection-sources.ts');
     const library = new File([json], 'renamed.JSON');

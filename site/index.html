@@ -607,13 +607,13 @@
             type="text"
             id="civicPaletteInput"
             class="civic-palette-input"
-            placeholder="Title, passage, base or star…"
+            placeholder="Title, file, passage, base or star…"
             aria-label="Search"
             aria-describedby="civicPalettePrivacy"
             autocomplete="off"
             spellcheck="false"
           />
-          <div class="civic-mode-tabs" role="group" aria-label="Search scope">
+          <div id="searchScopes" class="civic-mode-tabs" role="group" aria-label="Search scope" hidden>
             <button type="button" class="btn small active" id="civicModeAllBtn">All</button>
             <button type="button" class="btn small" id="civicModeSkyBtn">Tab only</button>
           </div>
@@ -621,9 +621,9 @@
             <select id="civicPaletteCollection" class="civic-year-input" aria-label="Filter by source"></select>
           </label>
           <div class="civic-year-wrap" id="civicPaletteYearWrap" style="display:none;">
-            <input type="text" id="civicPaletteYear" class="civic-year-input mono" placeholder="UK year" aria-label="UK year (optional)" inputmode="numeric" maxlength="4" />
+            <input type="text" id="civicPaletteYear" class="civic-year-input mono" placeholder="Year" aria-label="Year (optional)" inputmode="numeric" maxlength="4" />
           </div>
-          <button type="button" class="btn small" id="civicSearchMoreBtn" title="Load more UK indexes or selected text slices, not the entire atlas" hidden>Search more</button>
+          <button type="button" class="btn small" id="civicSearchMoreBtn" title="Load more from this source" hidden>Search more</button>
           <button type="button" class="btn small" id="civicPaletteCloseBtn" title="Close (Esc)">✕</button>
         </div>
         <div class="civic-palette-meta" id="civicPalettePrivacy"></div>
@@ -632,13 +632,13 @@
       </div>
     </div>
 
-    <!-- Modular Translucent Floating HUD Lenses for Civic Statute Reading -->
+    <!-- Shared document reader -->
     <div class="civic-reader-overlay" id="civicReaderOverlay" aria-hidden="true">
       <div class="civic-hud-topbar">
         <div class="civic-reader-title-wrap">
           <button type="button" class="btn small" id="civicBackBtn" style="display:none;">← Back</button>
           <div>
-            <div class="civic-act-title" id="civicActTitle">UK Legislation Reader</div>
+            <div class="civic-act-title" id="civicActTitle">Document reader</div>
             <div class="civic-act-meta" id="civicActMeta">—</div>
           </div>
         </div>
@@ -646,8 +646,8 @@
           <button type="button" class="btn small" id="readerCheckLocal" hidden>Check local copy…</button>
           <button type="button" class="btn small" id="readerSaveItem" hidden>Save as…</button>
           <button type="button" class="btn small" id="civicReaderSearchBtn" title="Search (Ctrl/Cmd+K)">⌕ ⌘K</button>
-          <button type="button" class="btn small" id="civicPopoutBtn" title="Open clean statute document in external tab">↗ Pop-Out</button>
-          <button type="button" class="btn small primary" id="civicPinSkyBtn" title="Fly to Act in #camSphere &amp; pin Layer-0 mints">✦ Fly &amp; Pin</button>
+          <button type="button" class="btn small" id="civicPopoutBtn" title="Open document in a new tab">↗ Pop-Out</button>
+          <button type="button" class="btn small primary" id="civicPinSkyBtn" title="Pin this document in the sky" hidden>✦ Fly &amp; Pin</button>
           <button type="button" class="btn small" id="civicReaderCloseBtn" title="Close HUD Lenses (Esc)">✕</button>
         </div>
       </div>
@@ -660,12 +660,12 @@
               <button type="button" class="civic-box-min" data-hide-box="nav" title="Hide Outline">✕</button>
             </div>
           </div>
-          <input type="text" id="civicOutlineFilter" class="civic-outline-filter" placeholder="Filter sections (§, title)…" />
+          <input type="text" id="civicOutlineFilter" class="civic-outline-filter" placeholder="Filter outline…" />
           <div class="civic-outline-list" id="civicOutlineList"></div>
         </nav>
         <section class="civic-hud-box civic-reader-body-wrap" id="civicBoxDoc">
           <div class="civic-box-head" title="Drag to move · double-click to shade">
-            <span class="civic-box-title-wrap"><span id="civicContentLabel">Statute Clauses</span><span class="civic-load-pill" id="civicDocLoadPill"></span></span>
+            <span class="civic-box-title-wrap"><span id="civicContentLabel">Document</span><span class="civic-load-pill" id="civicDocLoadPill"></span></span>
             <div class="civic-box-head-btns">
               <button type="button" class="civic-box-min" data-shade-box="doc" title="Minimize to title bar">▾</button>
               <button type="button" class="civic-box-min" data-hide-box="doc" title="Hide Document">✕</button>
@@ -676,7 +676,7 @@
         <div class="civic-hud-right-stack">
           <aside class="civic-hud-box civic-prov-card" id="civicBoxCrypto">
             <div class="civic-box-head" title="Drag to move · double-click to shade">
-              <span id="civicProvenanceLabel">Cryptographic Provenance</span>
+              <span id="civicProvenanceLabel">Provenance</span>
               <div class="civic-box-head-btns">
                 <button type="button" class="civic-box-min" data-shade-box="crypto" title="Minimize to title bar">▾</button>
                 <button type="button" class="civic-box-min" data-hide-box="crypto" title="Hide Provenance">✕</button>
@@ -686,7 +686,7 @@
           </aside>
           <aside class="civic-hud-box civic-prov-card civic-graph-card" id="civicBoxEdges">
             <div class="civic-box-head" title="Drag to move · double-click to shade">
-              <span id="civicRelationsLabel">Worldlines &amp; Citations</span>
+              <span id="civicRelationsLabel">Relationships</span>
               <div class="civic-box-head-btns">
                 <button type="button" class="civic-box-min" data-shade-box="edges" title="Minimize to title bar">▾</button>
                 <button type="button" class="civic-box-min" data-hide-box="edges" title="Hide Edges">✕</button>
@@ -701,7 +701,7 @@
         <button type="button" class="btn small active" id="civicToggleDocBtn">Doc</button>
         <button type="button" class="btn small active" id="civicToggleCryptoBtn">Provenance</button>
         <button type="button" class="btn small active" id="civicToggleEdgesBtn">Edges</button>
-        <button type="button" class="btn small active" id="civicSyncSkyBtn" title="Automatically fly #camSphere to the Act currently being read (on by default)">◎ Sync Sky</button>
+        <button type="button" class="btn small active" id="civicSyncSkyBtn" title="Follow the document in the sky">◎ Sync Sky</button>
       </div>
     </div>
 
@@ -837,7 +837,7 @@
   <div id="swarmTransfer" hidden><div class="swarm-line"><span id="swarmProgress"></span><button class="btn" id="swarmCancel">Cancel</button></div></div>
   <div id="swarmErr" role="alert"></div>
   <section id="swarmAvailable" hidden>
-    <strong>Room books</strong>
+    <strong>Room offers</strong>
     <div id="swarmInventory" role="status"></div>
     <button class="btn" id="swarmRetry" hidden>Retry relays</button>
     <button class="btn" id="swarmRefresh" hidden>Include new offers</button>
@@ -848,7 +848,7 @@
   </section>
   <section id="swarmSharing" hidden>
     <strong>Sharing from you</strong>
-    <p>Up to 16 MiB per book. Saved JSON files reopen through Sources, one at a time.</p>
+    <p id="swarmSourceHint"></p>
     <div id="swarmShared"></div>
     <div class="swarm-line"><select id="swarmLocal" aria-label="What to share"></select><button class="btn" id="swarmShare">Share…</button></div>
     <button class="btn" id="swarmReseed">Re-seed tab copies…</button>
@@ -856,7 +856,7 @@
   <details id="swarmSettings"><summary>Relays and workspace sync</summary>
     <label for="swarmRelaysInput">Public Nostr relays</label>
     <input id="swarmRelaysInput" value="wss://relay.damus.io, wss://nos.lol, wss://relay.primal.net, wss://relay.snort.social" />
-    <p>Separate two-way sync shares the entire active workspace, including future mints, and automatically merges peer updates. It does not share mounted books.</p>
+    <p>Separate two-way sync shares the entire active workspace, including future mints, and automatically merges peer updates. It does not share tab-only collections.</p>
     <button class="btn" id="swarmWorkspace">Start two-way sync…</button>
     <div id="swarmWorkspaceTools" hidden>
       <label><input type="checkbox" id="swarmAutoPublishChk" /> Also publish new mints to public relays</label>

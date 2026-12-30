@@ -55,8 +55,9 @@ function el(id: string) {
 }
 // @ts-expect-error Browser ES module.
 let ui: typeof import('../../view/civic-ui.js');
+const window = Object.assign(new EventTarget(), { location: { search: '' } });
 beforeAll(async () => {
-  vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { search: '' } }));
+  vi.stubGlobal('window', window);
   vi.stubGlobal('CSS', { escape: (s: string) => s });
   vi.stubGlobal('document', { getElementById: el, querySelectorAll: () => [] });
   // @ts-expect-error Browser ES module.
@@ -67,7 +68,8 @@ afterAll(() => vi.unstubAllGlobals());
 
 it('keeps the public entry points, both readers and the existing examples', () => {
   const html = readFileSync(new URL('../../../site/index.html', import.meta.url), 'utf8');
-  for (const id of ['hudInfoBtn', 'hudCivicBtn', 'hudTheatreBtn', 'hudSwarmBtn', 'addSources',
+  expect(html).not.toMatch(/UK Legislation Reader|Statute Clauses|clean statute|Fly to Act|UK year|Room books/i);
+  for (const id of ['hudInfoBtn', 'hudCivicBtn', 'hudTheatreBtn', 'hudSwarmBtn', 'addSources', 'searchScopes', 'swarmSourceHint', 'readerCheckLocal',
     'swarmPanel', 'swarmInventory', 'swarmRetry', 'swarmItemStatus', 'swarmSave', 'swarmFolder', 'readerSaveItem',
     'docOverlay', 'civicReaderOverlay', 'civicOutlineList', 'civicGraphBox', 'civicProvKv',
     'civicModeAllBtn', 'civicModeSkyBtn', 'civicPaletteCollection', 'civicSearchMoreBtn', 'civicPalettePrivacy']) {
@@ -76,7 +78,7 @@ it('keeps the public entry points, both readers and the existing examples', () =
   expect(html).not.toMatch(/civicMode(?:Acts|Fulltext)Btn/);
   expect(html).toContain('./chronoscope.html');
   expect(html).toContain('data-backend="worker"');
-  for (const file of ['app.js', 'ui.js', 'civic-ui.js', 'structured-reader.js', 'civic-document.js', 'swarm-ui.js', 'backend.js']) {
+  for (const file of ['app.js', 'ui.js', 'civic-ui.js', 'structured-reader.js', 'civic-document.js', 'civic-search.js', 'swarm-ui.js', 'backend.js']) {
     expect(readFileSync(new URL(`../../../site/viewer/${file}`, import.meta.url), 'utf8'))
       .toBe(readFileSync(new URL(`../../view/${file}`, import.meta.url), 'utf8'));
   }
@@ -145,6 +147,28 @@ it('uses that same HUD for text, persists position by identity, and restores UK 
   expect(el('civicToggleCryptoBtn').hidden).toBe(false);
   expect(el('civicReaderSearchBtn').hidden).toBe(false);
   expect(el('civicPinSkyBtn').hidden).toBe(false);
+  ui.closeCivicOverlays();
+});
+
+it('clears source-specific actions and ignores unrelated progress while switching documents', async () => {
+  await ui.openCivicAct('A');
+  expect(el('civicContentLabel').textContent).toBe('Statute Clauses');
+  let fail!: (error: Error) => void;
+  const loading = ui.openStructuredDocument({ id: 'notes:missing', title: 'Notes', loading: 'Opening notes…',
+    load: () => new Promise((_, reject) => { fail = reject; }) });
+  const body = el('civicReaderBody');
+  expect(el('civicContentLabel').textContent).toBe('Document');
+  expect(el('civicRelationsLabel').textContent).toBe('Relationships');
+  expect(el('civicPinSkyBtn').hidden).toBe(true);
+  expect(el('civicPopoutBtn').disabled).toBe(true);
+  expect(el('civicToggleEdgesBtn').hidden).toBe(true);
+  window.dispatchEvent(new CustomEvent('aesa:civic-progress', { detail: { phase: 'download', label: 'wrong shard' } }));
+  expect(body.innerHTML).toContain('Opening notes');
+  expect(body.innerHTML).not.toContain('wrong shard');
+  fail(Error('Unavailable'));
+  await loading;
+  expect(body.innerHTML).toContain('Could not load Notes');
+  expect(el('civicPinSkyBtn').hidden).toBe(true);
   ui.closeCivicOverlays();
 });
 
@@ -317,6 +341,9 @@ it('hides the empty collection picker and updates it when a source arrives durin
   ui.setPaletteOpen(true);
   expect(el('civicCollectionWrap').hidden).toBe(true);
   expect(el('civicPaletteCollection').innerHTML).toBe('');
+  expect(el('searchScopes').hidden).toBe(true);
+  expect(el('civicPalettePrivacy').textContent).not.toMatch(/atlas|UK|viewer server/i);
+  expect(el('civicPaletteResults').innerHTML).toContain('Sources');
   try {
     mountLocalCollection({ name: 'Room books' });
     expect(el('civicCollectionWrap').hidden).toBe(false);
@@ -364,6 +391,22 @@ it('does not send a pending local query when an atlas becomes available', async 
   input.value = '';
   el('civicModeAllBtn').fire('click');
   ui.setPaletteOpen(false);
+});
+
+it('keeps local hover text in the tab even when a collection shares an index label', async () => {
+  // @ts-expect-error Browser module.
+  const { mountLocalCollection, unmountLocalCollection } = await import('../../view/backend.js');
+  const before = backend.civicSearchMounted.mock.calls.length;
+  const search = vi.fn(() => [{ ref: { title: 'Local match', id: 'local:one', collection: 'uk' } }]);
+  mountLocalCollection({ name: 'uk', search });
+  try {
+    ui.updateSkyHoverSearch({ kind: 'portal', portal: { childSpecs: [{ label: 'uk' }] } }, 0, 0);
+    const input = el('skyHoverInput');
+    input.value = 'private';
+    input.fire('input');
+    await vi.waitFor(() => expect(el('skyHoverResults').innerHTML).toContain('Local match'));
+    expect(backend.civicSearchMounted).toHaveBeenCalledTimes(before);
+  } finally { unmountLocalCollection('uk'); }
 });
 
 it('keeps the UK hover scoped to loaded titles and the hovered year', async () => {

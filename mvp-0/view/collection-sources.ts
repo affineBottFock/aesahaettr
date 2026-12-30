@@ -1,5 +1,6 @@
 import { manyCopiesLibrary, roomLibrary, validateBookHeader, portableBook, MAX_PORTABLE_BYTES } from './many-copies.ts';
 
+import { MAX_ITEM_BYTES } from './swarm-protocol.ts';
 import { MAX_MANIFEST_BYTES, parseManifest } from './collection-manifest.ts';
 import { manifestCollection } from './manifest-sky.ts';
 import { isChecksumManifestFilename } from './pointer-utils.js';
@@ -10,12 +11,15 @@ import type { BasePairSpec } from './scene.ts';
 export const roomSource = {
   validate: validateBookHeader, mount: roomLibrary, portable: portableBook,
   extension: '.json', mime: 'application/json', label: 'Room books',
+  sharingHint: `Many Copies books only · ${MAX_ITEM_BYTES / 1048576} MiB per book. Reopen saved JSON files individually in Sources.`,
 };
 
 type Containers = readonly { baseSpecs: readonly BasePairSpec[] }[];
 type Collection = { name: string; mount: CollectionMount; summary?: string };
 type Adapter = {
   extensions: readonly string[];
+  // An unambiguous entry must be opened alone, even in a mixed drop.
+  standalone?: (file: File) => boolean;
   // Only literal root filenames. Never walk a mirror looking for a match.
   entryPoints?: readonly string[];
   maxFileBytes?: number;
@@ -23,9 +27,9 @@ type Adapter = {
   read: (file: File, containers: Containers) => Promise<Collection | null>;
 };
 
-const isManifest = (file: File) => isChecksumManifestFilename(file.name) || /\.torrent$/i.test(file.name);
 const manifestSource: Adapter = {
   extensions: ['.torrent', '.sha256', '.sha256sum', '.sha256sums'],
+  standalone: file => isChecksumManifestFilename(file.name) || /\.torrent$/i.test(file.name),
   entryPoints: ['SHA256SUMS', 'SHA256SUMS.txt', 'checksums.txt'], maxFileBytes: MAX_MANIFEST_BYTES,
   read: async (file, containers) => manifestCollection(await parseManifest(file), containers),
 };
@@ -50,33 +54,42 @@ export async function recognizeFolder(lookup: (name: string) => Promise<File | n
   if (!candidates.length) return null;
   if (candidates.length > 1) throw new Error('Multiple collections found. Choose one entry file instead.');
   const { file, adapter } = candidates[0]!;
-  if (file.size > (adapter.maxFileBytes ?? 16 * 1024 * 1024)) throw new Error(`${file.name} exceeds the collection size limit.`);
+  return { collection: await readEntry(adapter, file, containers), filename: file.name };
+}
+
+async function readEntry(adapter: Adapter, file: File, containers: Containers) {
+  const limit = adapter.maxFileBytes ?? 16 * 1024 * 1024;
+  if (file.size > limit) throw new Error(`${file.name} exceeds the collection size limit (${limit / 1048576} MiB).`);
   const collection = await adapter.read(file, containers);
   if (!collection) throw new Error(`${file.name} is not a supported collection. Nothing imported.`);
-  return { collection, filename: file.name };
+  return collection;
 }
 
 export function sourceExtensions() {
   return [...new Set(['.json', '.car', '.md', '.txt', ...collectionSources.flatMap(a => a.extensions)])];
 }
 
-// A mixed drop containing a manifest must not fall through to workspace minting.
+// A mixed drop with a reserved entry must never fall through to workspace minting.
+function standaloneSource(file: File) {
+  return collectionSources.find(adapter => adapter.standalone?.(file));
+}
+
 export function routesToSources(files: readonly File[]) {
   const extensions = sourceExtensions();
-  return files.some(isManifest) || files.every(file => extensions.some(ext => file.name.toLowerCase().endsWith(ext)));
+  return files.some(standaloneSource) || files.every(file => extensions.some(ext => file.name.toLowerCase().endsWith(ext)));
 }
 
 export async function recognizeCollection(files: readonly File[], urls: readonly string[], containers: Containers) {
   const standalone = files.length === 1 && !urls.length;
-  const manifest = files.find(isManifest);
-  if (manifest) {
+  for (const file of files) {
+    const adapter = standaloneSource(file);
+    if (!adapter) continue;
     if (!standalone) throw new Error('Open the collection separately from other sources.');
-    return manifestSource.read(manifest, containers);
+    return readEntry(adapter, file, containers);
   }
   const limit = standalone && /\.car$/i.test(files[0]!.name) ? 40 : 16;
   const overBudget = files.reduce((sum, file) => sum + file.size, 0) > limit * 1024 * 1024;
-  // A full-size book plus its reading paths may exceed the ordinary batch
-  // limit. Only a recognized standalone collection can use that allowance.
+  // Only a recognized single collection can use its adapter's larger allowance.
   for (const file of files) {
     for (const adapter of collectionSources) {
       if (!adapter.extensions.some(ext => file.name.toLowerCase().endsWith(ext))) continue;

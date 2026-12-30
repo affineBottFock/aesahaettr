@@ -3,6 +3,7 @@
 
 import { backend, listLocalCollections, localCollection, searchLocalCollections } from "./backend.js";
 import { civicDocument, documentForMint } from './civic-document.js';
+import { loadCivicIndex } from './civic-search.js';
 import {
   createReadingSession,
   escHtml,
@@ -39,7 +40,7 @@ function clearLocalCheck() {
   if (button) { button.hidden = true; button.onclick = null; }
 }
 const civicState = {
-  available: false,
+  index: null,
   paletteOpen: false,
   readerOpen: false,
   paletteMode: 'all',
@@ -53,7 +54,7 @@ const civicState = {
   hudShaded: { nav: false, doc: false, crypto: false, edges: false },
   worldlinesBeforeReader: null, // restores user's worldline preference when closing reader
   navPreLoadShaded: null, // tracks whether Nav was shaded before auto-minimizing during fetch
-  loadingActId: null,
+  loadingLabel: null,
   loadingSeq: 0,
   loadingStartedAt: 0,
   loadingTickTimer: null,
@@ -155,7 +156,7 @@ export function setPaletteOpen(open) {
   if (open) {
     const input = document.getElementById('civicPaletteInput');
     // Only an explicit scope click can leave Tab only. Don't replay text that
-    // was entered before an atlas became available, even across reader changes.
+    // was entered before an index became available, even across reader changes.
     if (civicState.paletteMode !== 'sky') input.value = '';
     document.getElementById('civicPaletteYear').value = '';
     setPaletteMode(civicState.paletteMode === 'sky' ? 'sky' : 'all');
@@ -171,14 +172,18 @@ export function toggleCivicPalette() {
 
 function updateCollectionPicker() {
   const picker = document.getElementById('civicPaletteCollection');
-  const { available, paletteMode: mode, collection } = civicState;
-  const names = listLocalCollections();
-  const local = names.length ? '<optgroup label="In this tab">' + names.map(name =>
-    `<option value="local:${escHtml(name)}">${escHtml(name)}</option>`).join('') + '</optgroup>' : '';
-  const atlas = available ? '<optgroup label="UK legislation"><option value="acts">UK titles</option><option value="fulltext">UK clauses</option></optgroup>' : '';
-  document.getElementById('civicCollectionWrap').hidden = !local && !atlas;
-  picker.innerHTML = local || atlas ? '<option value="">Filter by source…</option>' + local + atlas : '';
-  picker.value = collection ? `local:${collection}` : mode === 'acts' || mode === 'fulltext' ? mode : '';
+  const { index, collection } = civicState;
+  const group = (label, options) => options.length ? `<optgroup label="${escHtml(label)}">` + options.map(option =>
+    `<option value="${escHtml(option.value)}">${escHtml(option.label)}</option>`).join('') + '</optgroup>' : '';
+  const options = group('In this tab', listLocalCollections().map(label => ({ label, value: `local:${label}` })))
+    + (index ? group(index.label, index.modes) : '');
+  document.getElementById('civicCollectionWrap').hidden = !options;
+  picker.innerHTML = options ? '<option value="">Filter by source…</option>' + options : '';
+  picker.value = collection ? `local:${collection}` : indexMode()?.value ?? '';
+}
+
+function indexMode(value = civicState.paletteMode) {
+  return civicState.index?.modes.find(mode => mode.value === value);
 }
 
 function setPaletteMode(mode, collection = '') {
@@ -191,27 +196,27 @@ function setPaletteMode(mode, collection = '') {
 }
 
 function updatePaletteControls() {
-  const { paletteMode: mode, available } = civicState;
+  const { paletteMode: mode, index, collection } = civicState;
+  const scope = indexMode();
+  const useIndex = index && mode !== 'sky';
+  document.getElementById('searchScopes').hidden = !index;
   for (const [key, id] of [['all', 'All'], ['sky', 'Sky']]) {
     const button = document.getElementById(`civicMode${id}Btn`);
     button.classList.toggle('active', key === mode);
     button.setAttribute('aria-pressed', String(key === mode));
   }
   const input = document.getElementById('civicPaletteInput');
-  input.placeholder = { acts: 'UK title, year:2020..2026 or ukpga/1998/42…', fulltext: 'Search UK clauses…' }[mode]
-    ?? 'Title, author, passage, base or star…';
-  const atlas = available && mode !== 'sky';
-  const showYear = atlas && (mode === 'acts' || mode === 'fulltext');
-  document.getElementById('civicPaletteYearWrap').style.display = showYear ? 'flex' : 'none';
-  if (!showYear) document.getElementById('civicPaletteYear').value = '';
+  input.placeholder = scope?.placeholder ?? (collection ? `Search ${collection}…` : 'Title, file, passage, base or star…');
+  document.getElementById('civicPaletteYearWrap').style.display = scope?.year ? 'flex' : 'none';
+  if (!scope?.year) document.getElementById('civicPaletteYear').value = '';
   const more = document.getElementById('civicSearchMoreBtn');
-  more.hidden = !atlas;
+  more.hidden = !useIndex;
+  more.title = useIndex ? index.moreTitle : '';
   more.disabled = !input.value.trim();
-  const privacy = !available ? 'Tab only · No atlas available' : mode === 'sky'
-    ? 'Tab only · No atlas lookup' + (backend.isWorker ? '' : ' · All and UK scopes send this query to the viewer server')
+  const privacy = !useIndex
+    ? 'Tab only · Queries stay in this tab' + (index && !backend.isWorker ? ' · All and indexed searches send your query to the viewer server' : '')
     : (backend.isWorker ? 'Queries stay in this tab' : 'Typing sends your query to the viewer server · Choose Tab only for private searches')
-      + (mode === 'acts' ? ' · Use type:uksi or an ID with Search more to load a title index'
-        : ' · Search more may load UK indexes or selected slices');
+      + ` · ${scope?.hint ?? index.hint}`;
   document.getElementById('civicPalettePrivacy').textContent = privacy;
 }
 
@@ -240,7 +245,7 @@ function skyMatches(q, { scope, documentId, collection, limit = 35, onError } = 
   }
   if (!scope && needle) {
     for (const mint of state.mints ?? []) {
-      if (mint.isVisit || mint.civicIdPath || mint.structuredDocument || !matches(mint.label)) continue;
+      if (mint.isVisit || !matches(mint.label) || documentForMint(mint)) continue;
       hits.push({ kind: 'star', title: mint.label, badge: 'Star', id: mint.id, rank: 1 });
     }
   }
@@ -254,11 +259,10 @@ function mergeMatches(q, items, limit = 35) {
   const needle = fold(q);
   const groups = new Map();
   for (const item of items) {
-    const { act, doc, snippet } = item.hit ?? {};
-    const source = item.kind + ':' + (item.ref?.collection ?? act?.type ?? doc?.actIdPath.split('/')[0] ?? '');
-    const title = fold(item.title ?? act?.title ?? doc?.sectionTitle);
-    const exact = title === needle || fold(act?.idPath ?? doc?.canonicalUri) === needle;
-    const literal = !item.hit || title.includes(needle) || fold(snippet).includes(needle);
+    const source = item.group ?? `${item.kind}:${item.ref?.collection ?? ''}`;
+    const title = fold(item.title);
+    const exact = title === needle || fold(item.identifier) === needle;
+    const literal = !item.group || title.includes(needle) || fold(item.snippet).includes(needle);
     const priority = exact && needle ? 0 : literal ? 1 : 2;
     if (!groups.has(source)) groups.set(source, []);
     groups.get(source).push({ item, priority });
@@ -275,15 +279,15 @@ function mergeMatches(q, items, limit = 35) {
 async function runPaletteQuery(deeper = false) {
   if (!civicState.paletteOpen) return;
   clearPaletteResults();
-  const { querySeq, paletteMode: mode, available } = civicState;
+  const { querySeq, paletteMode: mode, index, collection } = civicState;
+  const current = () => querySeq === civicState.querySeq;
   const meta = document.getElementById('civicPaletteMeta');
   const q = document.getElementById('civicPaletteInput').value.trim();
-  const year = document.getElementById('civicPaletteYear').value.trim();
+  const scope = indexMode();
+  const year = scope?.year ? document.getElementById('civicPaletteYear').value.trim() : '';
   const more = document.getElementById('civicSearchMoreBtn');
   const local = mode === 'all' || mode === 'sky';
-  const atlas = available && mode !== 'sky';
-  const { collection } = civicState;
-  const coverage = local ? [collection || 'Mounted documents & headers, base names, current star labels'] : [];
+  const coverage = local ? [collection || 'Mounted sources, bases and visible stars'] : [];
   const hits = local ? skyMatches(q, { collection, onError: name => coverage.push(`${name} unavailable`) }) : [];
   const show = status => {
     meta.textContent = [`${civicState.paletteResults.length} shown`, ...coverage, status].filter(Boolean).join(' · ');
@@ -292,69 +296,27 @@ async function runPaletteQuery(deeper = false) {
   civicState.paletteResults = mergeMatches(q, hits);
   const invalidYear = year && !/^\d{4}$/.test(year);
   more.disabled = !q || !!invalidYear || deeper;
-  if (!atlas || invalidYear || (!q && mode !== 'acts')) {
-    show(!atlas ? '' : invalidYear ? 'Enter a four-digit UK year' : mode === 'all' ? 'Type to search mounted sources' : 'Type to search loaded UK indexes');
+  if (!index || mode === 'sky') {
+    show(!q && !hits.length ? 'No matches yet. Open a collection in Sources or search a star by name.' : '');
     return;
   }
-  show(deeper ? 'Loading additional UK material…' : 'Searching loaded UK indexes…');
-  const params = { q, mode, ...(year ? { yearMin: Number(year), yearMax: Number(year) } : {}) };
+  if (invalidYear || (!q && !scope?.allowEmpty)) {
+    show(invalidYear ? 'Enter a four-digit year' : 'Type to search mounted sources');
+    return;
+  }
+  show(deeper ? `Loading more from ${index.label}…` : `Searching ${index.label}…`);
   try {
-    let titles, clauses, requestedTitles;
-    if (deeper) {
-      // Only this click may hydrate indexes. Retain the direct hits in case
-      // a running Node process predates the mounted-only search endpoint.
-      const type = (q.match(/\btype:([a-z]+)\b/i) ?? q.match(/^([a-z]{2,6})\//i))?.[1].toLowerCase();
-      const text = q.replace(/\b(?:type:[a-z]+|year:\d{4}(?:\.\.\d{4})?)\b/gi, ' ').trim();
-      requestedTitles = mode === 'acts' || !text;
-      const limit = backend.isWorker ? 1 : 35;
-      try {
-        if (requestedTitles) titles = await backend.civicSearch({ ...params, limit });
-        else clauses = await backend.civicFulltext({ q: text, type, year: year || q.match(/\byear:(\d{4})\b/i)?.[1], limit });
-      } catch {
-        coverage.push('Additional UK material unavailable');
-      }
-      if (querySeq !== civicState.querySeq) return;
-    }
-    let res;
-    try {
-      res = await backend.civicSearchMounted(params);
-    } catch (err) {
-      if (querySeq !== civicState.querySeq) return;
-      if (backend.isWorker || err.status !== 404) throw err;
-      if (!deeper) {
-        show('Older viewer server. Use Search more for UK results or restart npm run view for live search.');
-        return;
-      }
-      if (mode === 'all' && !requestedTitles) {
-        try { titles = await backend.civicSearch({ ...params, limit: 35 }); }
-        catch { coverage.push('UK title lookup failed'); }
-      }
-      if (!titles && !clauses) throw err;
-      const range = q.match(/\byear:(\d{4})(?:\.\.(\d{4}))?\b/i);
-      const from = Number(year || range?.[1] || 0), to = Number(year || range?.[2] || range?.[1] || 9999);
-      res = {
-        acts: mode === 'fulltext' ? [] : titles?.hits ?? [],
-        sections: (clauses?.hits ?? []).filter(({ doc }) => !year && !range ||
-          (doc.year >= Math.min(from, to) && doc.year <= Math.max(from, to))),
-        searchedCorpora: titles?.searchedCorpora ?? [], searchedSlices: clauses?.searchedSlices ?? [],
-      };
-      coverage.push('Direct results only · Restart npm run view for live UK search');
-    }
-    if (querySeq !== civicState.querySeq) return;
-    if (mode !== 'fulltext') coverage.push(`UK titles: ${res.searchedCorpora.join(', ') || 'none loaded'}`);
-    if (mode !== 'acts') coverage.push(`UK text: ${res.searchedSlices.length} indexed slices`);
-    if (res.failedCorpora?.length) coverage.push(`Unavailable: ${res.failedCorpora.join(', ')}`);
+    const result = await index.search({ q, mode, year, deeper, current });
+    if (!current()) return;
+    coverage.push(...result.coverage);
     const selected = civicState.paletteIdx ? civicState.paletteResults[civicState.paletteIdx] : null;
-    civicState.paletteResults = mergeMatches(q, [...hits,
-      ...res.acts.map(hit => ({ kind: 'act', hit })),
-      ...res.sections.map(hit => ({ kind: 'section', hit })),
-    ]);
+    civicState.paletteResults = mergeMatches(q, [...hits, ...result.hits]);
     civicState.paletteIdx = Math.max(0, civicState.paletteResults.indexOf(selected));
-    show();
+    show(result.status);
   } catch {
-    if (querySeq === civicState.querySeq) show('UK search unavailable');
+    if (current()) show(index.unavailable);
   } finally {
-    if (querySeq === civicState.querySeq) more.disabled = !q;
+    if (current()) more.disabled = !q;
   }
 }
 
@@ -369,46 +331,15 @@ function renderPaletteResults(status) {
   listEl.innerHTML = civicState.paletteResults
     .map((item, idx) => {
       const active = idx === civicState.paletteIdx ? " active" : "";
-      if (item.kind !== 'act' && item.kind !== 'section') {
-        return `<div class="civic-pal-item${active}" data-idx="${idx}">
-          <div class="civic-pal-row"><span class="civic-pal-title">${escHtml(item.title)}</span>
-            <span class="civic-pill${item.ref?.metadataOnly ? '' : ' ok'}">${escHtml(item.sources?.join(' + ') || item.ref?.collection || 'Workspace')} · ${escHtml(item.badge)}</span></div>
-          ${item.detail ? `<div class="civic-pal-sub">${escHtml(item.detail)}</div>` : ''}
-          ${item.snippet ? `<div class="civic-pal-snippet">${escHtml(item.snippet)}</div>` : ''}</div>`;
-      }
-      if (item.kind === "act") {
-        const a = item.hit.act;
-        const badge = a.bundleCid
-          ? `<span class="civic-pill ok">${a.sectionCount} clauses</span>`
-          : `<span class="civic-pill muted">pdf-only</span>`;
-        return `
-          <div class="civic-pal-item${active}" data-idx="${idx}">
-            <div class="civic-pal-row">
-              <span class="civic-pal-id">${escHtml(a.idPath)}</span>
-              <span class="civic-pal-title">${escHtml(a.title)}</span>
-              ${badge}
-            </div>
-            <div class="civic-pal-sub">
-              <span>UK title index · ${a.year}</span>
-              ${item.hit.matchedTerms?.length ? `<span>· matched ${escHtml(item.hit.matchedTerms.join(', '))}</span>` : ''}
-              <span>· ${escHtml(a.status)}</span>
-              ${a.extent ? `<span>· ${escHtml(a.extent)}</span>` : ""}
-              ${a.citationCount ? `<span>· ${a.citationCount} citations</span>` : ""}
-              ${a.sliceId ? `<span>· shard ${escHtml(a.sliceId)}</span>` : ""}
-            </div>
-          </div>`;
-      } else {
-        const d = item.hit.doc;
-        return `
-          <div class="civic-pal-item${active}" data-idx="${idx}">
-            <div class="civic-pal-row">
-              <span class="civic-pal-id">${escHtml(d.canonicalUri)}</span>
-              <span class="civic-pal-title">${escHtml(d.actTitle)} — §${escHtml(d.sectionNumber)} ${escHtml(d.sectionTitle)}</span>
-              <span class="civic-pill cyan">UK clause · BM25 ${item.hit.score}</span>
-            </div>
-            <div class="civic-pal-snippet">${escHtml(item.hit.snippet)}</div>
-          </div>`;
-      }
+      const source = item.sources?.join(' + ') || item.ref?.collection || 'Workspace';
+      const tone = item.tone ?? (item.ref?.metadataOnly ? '' : 'ok');
+      return `<div class="civic-pal-item${active}" data-idx="${idx}">
+        <div class="civic-pal-row">
+          ${item.identifier ? `<span class="civic-pal-id">${escHtml(item.identifier)}</span>` : ''}
+          <span class="civic-pal-title">${escHtml(item.title)}</span>
+          <span class="civic-pill ${escHtml(tone)}">${escHtml(source)} · ${escHtml(item.badge)}</span></div>
+        ${item.detail ? `<div class="civic-pal-sub">${escHtml(item.detail)}</div>` : ''}
+        ${item.snippet ? `<div class="civic-pal-snippet">${escHtml(item.snippet)}</div>` : ''}</div>`;
     })
     .join("");
 
@@ -431,8 +362,6 @@ async function activatePaletteIndex(idx) {
 }
 
 async function openMatch(item) {
-  if (item.kind === 'act') return openCivicAct(item.hit.act.idPath);
-  if (item.kind === 'section') return openCivicAct(item.hit.doc.actIdPath, item.hit.doc.canonicalUri);
   if (item.kind === 'document') return openStructuredDocument(item.ref, item.target);
   if (civicState.readerOpen) setReaderOpen(false);
   if (item.kind === 'star') return selectMint(item.id);
@@ -440,7 +369,7 @@ async function openMatch(item) {
 }
 
 // ---------------------------------------------------------------------------
-// 3-Column Civic Statute Reader
+// Shared document reader
 // ---------------------------------------------------------------------------
 
 function setReaderOpen(open) {
@@ -490,7 +419,7 @@ function stopCivicLoadingIndicator() {
     clearInterval(civicState.loadingTickTimer);
     civicState.loadingTickTimer = null;
   }
-  civicState.loadingActId = null;
+  civicState.loadingLabel = null;
   civicState.loadingLastDetail = null;
   const pill = document.getElementById("civicDocLoadPill");
   if (pill) {
@@ -500,7 +429,7 @@ function stopCivicLoadingIndicator() {
 }
 
 function updateCivicLoadingDisplay(errorMsg = null) {
-  const idPath = civicState.loadingActId;
+  const idPath = civicState.loadingLabel;
   const bodyEl = document.getElementById("civicReaderBody");
   const pill = document.getElementById("civicDocLoadPill");
   const elapsedSec = civicState.loadingStartedAt
@@ -514,7 +443,7 @@ function updateCivicLoadingDisplay(errorMsg = null) {
     }
     if (bodyEl) {
       bodyEl.innerHTML = `<div class="civic-loading-card is-error">
-        <strong>Could not load ${escHtml(idPath || "statute")}</strong>
+        <strong>Could not load ${escHtml(idPath || "document")}</strong>
         <div class="civic-loading-sub">${escHtml(errorMsg)}</div>
         <button type="button" class="btn small primary" id="civicRetryLoadBtn">Retry</button>
       </div>`;
@@ -570,28 +499,24 @@ function updateCivicLoadingDisplay(errorMsg = null) {
 }
 
 function clearStaleReaderPanelsForLoad(idPath) {
-  // Immediately clear stale headlines/provenance/graph from any previously visited Act
-  // and shade Outline until the new payload arrives.
+  setReaderCapabilities();
   const titleEl = document.getElementById("civicActTitle");
   const metaEl = document.getElementById("civicActMeta");
   const listEl = document.getElementById("civicOutlineList");
   const provEl = document.getElementById("civicProvKv");
   const graphEl = document.getElementById("civicGraphBox");
   const filterInp = document.getElementById("civicOutlineFilter");
-  const pinBtn = document.getElementById("civicPinSkyBtn");
 
   civicState.outlineFilter = "";
   civicState.expandedGroups.clear();
   if (filterInp) filterInp.value = "";
   if (titleEl) titleEl.textContent = `Loading ${idPath}…`;
   if (metaEl) metaEl.textContent = civicState.pendingRead?.ref.loading || 'Loading document…';
-  if (pinBtn) pinBtn.disabled = true;
   const save = document.getElementById('readerSaveItem');
-  if (save) save.hidden = true;
+  if (save) { save.hidden = true; save.onclick = null; }
   if (listEl) listEl.innerHTML = "";
   if (provEl) provEl.innerHTML = `<div class="civic-muted">Loading provenance…</div>`;
   if (graphEl) graphEl.innerHTML = `<div class="civic-muted">Loading relationships…</div>`;
-  document.getElementById('civicContentLabel').textContent = 'Document';
   if (state.highlightedCivicActId) {
     state.highlightedCivicActId = null;
     drawOverlay();
@@ -612,7 +537,7 @@ export async function openStructuredDocument(ref, target = null, push = true) {
   clearLocalCheck();
   if (civicState.pendingRead?.ref.id !== ref.id) civicState.loadingLastDetail?.cancel?.();
   const seq = ++civicState.loadingSeq;
-  const idPath = ref.remote ? ref.title : ref.label || ref.id;
+  const idPath = ref.title || ref.label || ref.id;
   civicState.pendingRead = { ref, target, push };
   try {
     setReaderOpen(true);
@@ -620,12 +545,12 @@ export async function openStructuredDocument(ref, target = null, push = true) {
     civicState.hudShaded.doc = false;
     clearStaleReaderPanelsForLoad(idPath);
 
-    civicState.loadingActId = idPath;
+    civicState.loadingLabel = idPath;
     civicState.loadingStartedAt = performance.now();
     civicState.loadingLastDetail = null;
     if (civicState.loadingTickTimer) clearInterval(civicState.loadingTickTimer);
     civicState.loadingTickTimer = setInterval(() => {
-      if (civicState.loadingSeq === seq && civicState.loadingActId === idPath) {
+      if (civicState.loadingSeq === seq && civicState.loadingLabel === idPath) {
         updateCivicLoadingDisplay();
       }
     }, 350);
@@ -693,6 +618,13 @@ function renderReaderHeader() {
     const links = headerLinksHtml(doc);
     metaEl.innerHTML = [escHtml(doc.meta ?? ''), links].filter(Boolean).join(' · ');
   }
+  setReaderCapabilities(doc, reader.current.ref);
+}
+
+// Clear the previous source's actions and terminology even if the next load fails.
+function setReaderCapabilities(doc = {}, ref = {}) {
+  const el = id => document.getElementById(id);
+  el('civicPopoutBtn').disabled = Boolean(civicState.pendingRead);
   el('civicContentLabel').textContent = doc.contentLabel ?? 'Document';
   el('civicProvenanceLabel').textContent = doc.provenanceLabel ?? 'Provenance';
   el('civicRelationsLabel').textContent = doc.relationsLabel ?? 'Relationships';
@@ -703,7 +635,7 @@ function renderReaderHeader() {
   el('civicPinSkyBtn').title = doc.pinTitle || 'Pin this document in the sky';
   el('civicSyncSkyBtn').hidden = !doc.location;
   el('civicSyncSkyBtn').title = doc.syncTitle || 'Follow the document in the sky';
-  el('civicReaderSearchBtn').hidden = !doc.search && !reader.current.ref.collection;
+  el('civicReaderSearchBtn').hidden = !doc.search && !ref.collection;
   el('civicPopoutBtn').title = doc.popoutHint || 'Open document in external tab';
 }
 
@@ -902,8 +834,9 @@ function syncHudBoxVisibility() {
   ];
   for (const [key, boxId, btnId] of map) {
     const doc = reader.current?.doc;
-    const supported = !doc || key === 'doc' || (key === 'nav' && (reader.current.sections.length || doc.emptyOutline)) ||
-      (key === 'crypto' && (doc.provenance?.length || doc.source)) || (key === 'edges' && doc.relations?.length);
+    const supported = key === 'doc' || (!civicState.pendingRead && (!doc ||
+      (key === 'nav' && (reader.current.sections.length || doc.emptyOutline)) ||
+      (key === 'crypto' && (doc.provenance?.length || doc.source)) || (key === 'edges' && doc.relations?.length)));
     const toggle = document.getElementById(btnId);
     if (toggle) toggle.hidden = !supported;
     const visible = Boolean(supported && civicState.hudVisible[key]);
@@ -986,7 +919,7 @@ async function syncSkyToDocument(ref, baseSpecs) {
       renderMintList();
       renderInspector();
     } else if (state.viewMode !== "2d") {
-      // Fallback: if this Act is still represented as a portal or paginated out of the active slice,
+      // If a document is represented as a portal or outside the active page,
       // aim directly at its matching child portal when available.
       const portal = (state.planPortals || []).find(
         (p) => p.fullLabel && p.fullLabel.startsWith(`${idPath} `),
@@ -1249,7 +1182,7 @@ async function handlePopoutCurrentAct() {
     <div class="topbar-title">${title} · <span id="progressCount">0 / ${sections.length} ${escHtml(unit)}</span></div>
     <div class="topbar-controls">
       <button type="button" class="ctl" id="themeBtn" aria-pressed="false" title="Switch dark / light theme">☀ Light</button>
-      <button type="button" class="ctl" id="colsBtn" aria-pressed="false" title="Toggle 2-column book layout">⫴ 2-Column</button>
+      <button type="button" class="ctl" id="colsBtn" aria-pressed="false" title="Toggle two-column layout">⫴ 2-Column</button>
     </div>
   </div>
   <main>
@@ -1452,52 +1385,17 @@ export function updateSkyHoverSearch(target, screenX, screenY) {
 function deriveHoverScope(target) {
   const ref = target.mint?.structuredDocument;
   const scope = target.portal?.childSpecs ?? target.mint?.baseSpecs;
-  if (scope?.length && scope[0].label !== 'uk') {
-    // Only offer the pill for a mounted collection or a base with searchable children.
-    if (!listLocalCollections().includes(scope[0].label) && !(state.workspaceContainers ?? [])
-      .some(c => c.baseSpecs.length > scope.length && isPrefixOf(scope, c.baseSpecs))) return null;
-    const label = ref?.title || scope.at(-1).label || target.portal?.fullLabel;
-    return { key: `sky:${baseSpecsKey(scope)}:${ref?.id ?? ''}`, bases: scope, documentId: ref?.id, label,
-      placeholder: `Search ${label}…` };
+  // Never route a mounted document's search to an index based on a shared label.
+  const mounted = scope?.length && localCollection(scope[0].label);
+  if (!ref && !mounted) {
+    const indexed = civicState.index?.hoverScope(target);
+    if (indexed) return indexed;
   }
-  if (!civicState.available) return null;
-  if (target.kind === "mint" && target.mint?.civicIdPath) {
-    const idPath = target.mint.civicIdPath;
-    const parts = idPath.split("/");
-    return {
-      key: `act:${idPath}`,
-      label: idPath,
-      placeholder: `search in ${parts[1] || idPath}…`,
-      type: parts[0],
-      yearMin: Number(parts[1]) || undefined,
-      yearMax: Number(parts[1]) || undefined,
-    };
-  }
-  if (target.kind === "portal" && target.portal) {
-    const labels = (target.portal.childSpecs || []).map((s) => String(s.label || "").trim());
-    if (labels[0] !== "uk") return null;
-    const type = labels[1] || undefined;
-    let yearMin;
-    let yearMax;
-    if (labels[2] && /^\d{4}s$/.test(labels[2])) {
-      yearMin = Number(labels[2].slice(0, 4));
-      yearMax = yearMin + 9;
-    }
-    if (labels[3] && /^\d{4}$/.test(labels[3])) {
-      yearMin = Number(labels[3]);
-      yearMax = yearMin;
-    }
-    const label = labels.join(" → ");
-    return {
-      key: `portal:${label}`,
-      label,
-      placeholder: `search ${labels[labels.length - 1]}…`,
-      ...(type ? { type } : {}),
-      ...(yearMin ? { yearMin } : {}),
-      ...(yearMax ? { yearMax } : {}),
-    };
-  }
-  return null;
+  if (!scope?.length || (!mounted && !(state.workspaceContainers ?? [])
+    .some(c => c.baseSpecs.length > scope.length && isPrefixOf(scope, c.baseSpecs)))) return null;
+  const label = ref?.title || scope.at(-1).label || target.portal?.fullLabel;
+  return { key: `sky:${baseSpecsKey(scope)}:${ref?.id ?? ''}`, bases: scope, documentId: ref?.id, label,
+    placeholder: `Search ${label}…` };
 }
 
 async function runSkyHoverSearch() {
@@ -1515,15 +1413,13 @@ async function runSkyHoverSearch() {
     if (scope.bases) {
       hits = skyMatches(q, { scope: scope.bases, documentId: scope.documentId, limit: 8 });
     } else {
-      const res = await backend.civicSearchMounted({ q, mode: 'acts', limit: 8, xmlOnly: true,
-        type: scope.type, yearMin: scope.yearMin, yearMax: scope.yearMax });
+      const result = await scope.search(q);
       if (scope.key !== civicState.hoverScope?.key || inputEl.value.trim() !== q) return;
-      if (!res.searchedCorpora.length) {
-        resEl.innerHTML = '<div class="civic-muted">No loaded title index here. Use Search more in the palette.</div>';
+      if (result.status) {
+        resEl.innerHTML = `<div class="civic-muted">${escHtml(result.status)}</div>`;
         return;
       }
-      hits = res.acts.sort((a, b) => b.score - a.score).slice(0, 8)
-        .map(hit => ({ kind: 'act', hit, title: hit.act.title, badge: hit.act.idPath }));
+      hits = result.hits;
     }
     if (hits.length === 0) {
       resEl.innerHTML = `<div class="civic-muted" style="padding:6px;font-size:11px;">No matches in ${escHtml(scope.label)}</div>`;
@@ -1533,8 +1429,8 @@ async function runSkyHoverSearch() {
       .map(
         (h) => `
       <button type="button" class="sky-hover-hit">
-        <span class="sky-hover-hit-id">${escHtml(h.badge)}</span>
-        <span class="sky-hover-hit-title">${escHtml(h.title)}${h.target ? ` · ${escHtml(h.detail)}` : ''}</span>
+        <span class="sky-hover-hit-id">${escHtml(h.identifier ?? h.badge)}</span>
+        <span class="sky-hover-hit-title">${escHtml(h.title)}${h.target && h.detail ? ` · ${escHtml(h.detail)}` : ''}</span>
       </button>`,
       )
       .join("");
@@ -1575,55 +1471,20 @@ async function handlePinCurrentActToSky() {
 // ---------------------------------------------------------------------------
 
 export async function refreshCivicStatus() {
-  const wasAvailable = civicState.available;
-  try {
-    // Support `?atlas=<manifestOrCatalogUrl>` OR `window.__AESA_CONFIG__.defaultAtlasUrl`
-    // in static browser-worker mode so the `uk` Law Atlas portal appears by default on live sites!
-    const params = new URLSearchParams(window.location.search);
-    const cfg = (typeof window !== "undefined" && window.__AESA_CONFIG__) || {};
-    const atlasParam = params.get("atlas");
-    const targetAtlasUrl =
-      atlasParam === "off" || atlasParam === "none"
-        ? ""
-        : (atlasParam || cfg.defaultAtlasUrl || "");
-    let st;
-    if (backend.isWorker && targetAtlasUrl) {
-      const hudBtn = document.getElementById("hudCivicBtn");
-      if (hudBtn && !civicState.available) hudBtn.title = "Search (loading atlas…)";
-      st = await backend.civicLoadAtlas(targetAtlasUrl);
-    } else {
-      st = await backend.civicStatus();
-    }
-    civicState.available = Boolean(st?.available);
-
-    const hudBtn = document.getElementById("hudCivicBtn");
-    if (hudBtn) {
-      hudBtn.textContent = "⌕ Search";
-      hudBtn.title =
-        civicState.available && st.totals
-          ? `Search (${st.totals.xmlActs.toLocaleString()} indexed statutes · Ctrl/Cmd+K)`
-          : "Search (Ctrl/Cmd+K)";
-    }
-    // In static worker mode with an active atlas URL, reload the active sky frame once hydrated
-    // so the `uk` portal and populated bases appear immediately without a manual refresh!
-    if (backend.isWorker && targetAtlasUrl && civicState.available) {
-      await setContainerStack(state.baseSpecs || [], "force", { resetFlight: false, skipVisitEmit: true });
-    }
-  } catch {
-    civicState.available = false;
-    const hudBtn = document.getElementById("hudCivicBtn");
-    if (hudBtn) {
-      hudBtn.textContent = "⌕ Search";
-      hudBtn.title = "Search (Ctrl/Cmd+K)";
-    }
-  }
-  // A newly available atlas must not pick up a pending local debounce or
-  // a year edit for text entered before the viewer-server notice was visible.
-  if (civicState.paletteOpen && wasAvailable !== civicState.available) {
+  const wasAvailable = Boolean(civicState.index);
+  const index = await loadCivicIndex().catch(() => null);
+  civicState.index = index;
+  // Update the scope and privacy notice before any asynchronous frame refresh.
+  // A newly available index must never receive text entered in a local search.
+  if (civicState.paletteOpen && wasAvailable !== Boolean(index)) {
     const hasQuery = document.getElementById('civicPaletteInput').value.trim();
     setPaletteMode(hasQuery || civicState.paletteMode === 'sky' ? 'sky' : 'all', civicState.collection);
   } else {
     updatePaletteControls();
+  }
+  if (index?.refreshFrame) {
+    try { await setContainerStack(state.baseSpecs || [], 'force', { resetFlight: false, skipVisitEmit: true }); }
+    catch { showToast('Could not refresh the sky. Search is still available.', 3500); }
   }
 }
 
@@ -1669,7 +1530,7 @@ export function initCivicAtlasUi() {
     if (!detail.loaded) updateCivicLoadingDisplay();
   });
   window.addEventListener("aesa:civic-progress", (ev) => {
-    if (!civicState.loadingActId || !civicState.pendingRead?.ref.loading) return;
+    if (!civicState.loadingLabel || civicState.pendingRead?.ref.progressEvent !== ev.type) return;
     civicState.loadingLastDetail = ev?.detail || null;
     updateCivicLoadingDisplay();
   });
@@ -1723,7 +1584,7 @@ export function initCivicAtlasUi() {
   document.getElementById('civicPaletteCollection')?.addEventListener('change', e => {
     const value = e.target.value;
     if (value.startsWith('local:')) setPaletteMode('sky', value.slice(6));
-    else if (value === 'acts' || value === 'fulltext') setPaletteMode(value);
+    else if (indexMode(value)) setPaletteMode(value);
     else setPaletteMode(civicState.paletteMode === 'sky' ? 'sky' : 'all');
   });
   document.getElementById('civicModeAllBtn')?.addEventListener('click', () => setPaletteMode('all'));
@@ -1757,7 +1618,7 @@ export function initCivicAtlasUi() {
   const scheduleQuery = () => {
     clearPaletteResults();
     document.getElementById('civicSearchMoreBtn').disabled = !palInput.value.trim();
-    civicState.searchTimer = setTimeout(runPaletteQuery, civicState.paletteMode === 'acts' ? 60 : 160);
+    civicState.searchTimer = setTimeout(runPaletteQuery, indexMode()?.delay ?? 160);
   };
   palInput?.addEventListener('input', scheduleQuery);
   palInput?.addEventListener("keydown", (e) => {

@@ -218,7 +218,7 @@ window.addEventListener("mousemove", (e) => {
         state.hoveredMintId = nextId;
         drawOverlay();
       }
-      if (hit?.civicIdPath || hit?.structuredDocument?.collection) {
+      if (documentForMint(hit)?.collection) {
         updateSkyHoverSearch({ kind: "mint", mint: hit }, sx, sy);
       } else {
         let hitPortal = null;
@@ -1258,7 +1258,7 @@ async function handleStarHashLink() {
 async function init() {
   buildSphereBackdrop();
   resize();
-  startLoadingLoop("Hydrating #camSphere & Law Atlas…");
+  startLoadingLoop("Opening #camSphere…");
   window.addEventListener("resize", resize);
   window.addEventListener("hashchange", handleStarHashLink);
   let data;

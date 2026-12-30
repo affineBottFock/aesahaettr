@@ -91,6 +91,7 @@ const STATIC_ASSETS: Readonly<Record<string, { file: string; mime: string }>> = 
   "/swarm-ui.js": { file: "swarm-ui.js", mime: "application/javascript; charset=utf-8" },
   "/structured-reader.js": { file: "structured-reader.js", mime: "application/javascript; charset=utf-8" },
   "/civic-document.js": { file: "civic-document.js", mime: "application/javascript; charset=utf-8" },
+  "/civic-search.js": { file: "civic-search.js", mime: "application/javascript; charset=utf-8" },
   "/civic-ui.js": { file: "civic-ui.js", mime: "application/javascript; charset=utf-8" },
   "/verify.html": { file: "../../site/verify.html", mime: "text/html; charset=utf-8" },
   "/chronoscope.html": { file: "../../site/chronoscope.html", mime: "text/html; charset=utf-8" },

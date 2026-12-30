@@ -33,6 +33,7 @@ export function civicDocument(id, title) {
     prefetch: () => prefetchCivicAct(id),
     // Preserve the existing sky event for listeners outside the reader.
     openEvent: () => new CustomEvent('aesa:open-civic-act', { detail: { idPath: id } }),
+    progressEvent: 'aesa:civic-progress',
     loading: `Fetching shard & verifying IPLD blocks for ${id}…`,
     load: async () => {
       const { entry: e, bundle, graph = {}, yearBaseSpecs } = await readCivicAct(id);

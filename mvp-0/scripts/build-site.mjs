@@ -98,6 +98,7 @@ const viewerAssets = [
   "swarm-ui.js",
   "structured-reader.js",
   "civic-document.js",
+  "civic-search.js",
   "civic-ui.js",
   "ui.js",
   "app.js",

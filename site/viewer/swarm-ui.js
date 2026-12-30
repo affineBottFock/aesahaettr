@@ -52,35 +52,35 @@ const availableCopy = h => catalog?.verified(h) ?? mountedCopy(h);
 function renderAvailability() {
   const online = room.openRelays > 0;
   const available = h => availableCopy(h) || (online && room.providers(h).length > 0);
-  const book = selected();
+  const item = selected();
   const fresh = newHeaders().length;
   let message;
   if (room.connecting) message = 'Connecting to relays…';
   else if (!online) message = 'No relay connected. Retry or disconnect to change relays. Tab copies still work.';
-  else if (headers.length) message = `${count(headers.length, 'book')} · ${total(headers)} · Offers do not guarantee a live peer.`;
-  else if (fresh) message = `${count(fresh, 'new book')} available to mount.`;
-  else if (grants.size) message = 'No other books offered yet. Keep this tab open while sharing.';
-  else message = 'No books offered yet. Open a Many Copies library in Sources, then choose Share here.';
+  else if (headers.length) message = `${count(headers.length, 'item')} · ${total(headers)} · Offers do not guarantee a live peer.`;
+  else if (fresh) message = `${count(fresh, 'new item')} available to mount.`;
+  else if (grants.size) message = 'No other items offered yet. Keep this tab open while sharing.';
+  else message = 'No offers yet. Open a supported collection in Sources, then choose Share.';
   el('swarmInventory').textContent = message;
   el('swarmRetry').hidden = online || room.connecting;
   el('swarmRefresh').hidden = !fresh || !online;
   el('swarmRefresh').disabled = Boolean(transfer);
-  el('swarmPick').parentElement.hidden = el('swarmOpen').parentElement.hidden = !book;
-  el('swarmCache').parentElement.hidden = !book;
+  el('swarmPick').parentElement.hidden = el('swarmOpen').parentElement.hidden = !item;
+  el('swarmCache').parentElement.hidden = !item;
   el('swarmPick').disabled = Boolean(transfer);
   el('swarmShare').disabled = el('swarmReseed').disabled = !online;
-  el('swarmOpen').disabled = el('swarmSave').disabled = Boolean(transfer) || !book || !available(book);
+  el('swarmOpen').disabled = el('swarmSave').disabled = Boolean(transfer) || !item || !available(item);
   const allAvailable = headers.every(available);
-  el('swarmFolder').disabled = Boolean(transfer) || !book || !allAvailable;
+  el('swarmFolder').disabled = Boolean(transfer) || !item || !allAvailable;
   const detail = el('swarmItemStatus');
-  detail.hidden = !book;
-  if (!book) return;
-  const status = catalog.verified(book) ? 'Verified in this tab. No download needed.'
-    : mountedCopy(book) ? 'Available here · Mounted local file. No download needed.'
-    : !online ? 'Reconnect to fetch this book.'
-    : !available(book) ? 'No current offer for this book. Wait for a peer to share it again.'
-    : 'Fetch only this book with Open or Save.';
-  detail.textContent = status + (!allAvailable && !el('swarmFolder').hidden ? ' Save all requires every book to be available.' : '');
+  detail.hidden = !item;
+  if (!item) return;
+  const status = catalog.verified(item) ? 'Verified in this tab. No download needed.'
+    : mountedCopy(item) ? 'Available here · Mounted local file. No download needed.'
+    : !online ? 'Reconnect to fetch this item.'
+    : !available(item) ? 'No current offer for this item. Wait for a peer to share it again.'
+    : 'Fetch only this item with Open or Save.';
+  detail.textContent = status + (!allAvailable && !el('swarmFolder').hidden ? ' Save all requires every item to be available.' : '');
 }
 function render() {
   const status = workspace?.getStatus();
@@ -212,6 +212,7 @@ async function start(twoWay) {
       workspace.start({ ...opts, mode: 'workspace' });
     } else {
       source = (await import('./sky-inquiry.js')).roomSource;
+      el('swarmSourceHint').textContent = source.sharingHint;
       room = new mod.ItemRoom(opts.room, opts.relays, { validate: source.validate, changed });
     }
   } catch (err) { disconnect(); throw err; }
@@ -248,7 +249,7 @@ async function request(job, h, prefix = '') {
   return room.fetchItem(h, signal, progress);
 }
 async function fetchForReader(session, h) {
-  if (session !== room || !session.openRelays) throw new Error('Open Swarm and reconnect to the room before fetching this book.');
+  if (session !== room || !session.openRelays) throw new Error('Open Swarm and reconnect to the room before fetching this item.');
   if (!session.providers(h).length) throw new Error('No current offers. Retry when a peer shares this item.');
   if (!window.confirm(`Fetch ${h.title} (${size(h.bytes)}) from “${session.room}” into this tab? ${notice} Use Swarm → Save as to keep a file.`)) throw new Error('Download canceled.');
   return runTransfer(session, job => { job.reader = true; return request(job, h); });
