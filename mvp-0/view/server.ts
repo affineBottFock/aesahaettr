@@ -98,6 +98,7 @@ const STATIC_ASSETS: Readonly<Record<string, { file: string; mime: string }>> = 
   "/app.js": { file: "app.js", mime: "application/javascript; charset=utf-8" },
   "/theatre-sky.js": { file: "../../site/viewer/theatre-sky.js", mime: "application/javascript; charset=utf-8" },
   "/sky-inquiry.js": { file: "../../site/viewer/sky-inquiry.js", mime: "application/javascript; charset=utf-8" },
+  "/collection-worker.js": { file: "../../site/viewer/collection-worker.js", mime: "application/javascript; charset=utf-8" },
   "/sky-camera.js": { file: "sky-camera.js", mime: "application/javascript; charset=utf-8" },
 };
 

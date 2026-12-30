@@ -439,6 +439,10 @@ button.btn:disabled { opacity: 0.45; cursor: not-allowed; }
   overflow-wrap: anywhere;
 }
 .sky-panel::backdrop { background: #03040588; }
+#localCheck [hidden], #readerCheckLocal[hidden] { display: none !important; }
+#localCheck :is(pre, .warning) { max-height: 22dvh; overflow: auto; }
+#localCheck #checkTarget { color: #8adacf; }
+#localCheck #checkStatus { font-variant-numeric: tabular-nums; }
 .sky-panel :is(textarea, select) {
   background: #060709;
   border: 1px solid #dadbd933;

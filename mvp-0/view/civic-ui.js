@@ -31,6 +31,13 @@ import {
 } from "./ui.js";
 
 const reader = createReadingSession();
+let closeLocalCheck;
+function clearLocalCheck() {
+  closeLocalCheck?.();
+  closeLocalCheck = null;
+  const button = document.getElementById('readerCheckLocal');
+  if (button) { button.hidden = true; button.onclick = null; }
+}
 const civicState = {
   available: false,
   paletteOpen: false,
@@ -365,7 +372,7 @@ function renderPaletteResults(status) {
       if (item.kind !== 'act' && item.kind !== 'section') {
         return `<div class="civic-pal-item${active}" data-idx="${idx}">
           <div class="civic-pal-row"><span class="civic-pal-title">${escHtml(item.title)}</span>
-            <span class="civic-pill ok">${escHtml(item.sources?.join(' + ') || item.ref?.collection || 'Workspace')} · ${escHtml(item.badge)}</span></div>
+            <span class="civic-pill${item.ref?.metadataOnly ? '' : ' ok'}">${escHtml(item.sources?.join(' + ') || item.ref?.collection || 'Workspace')} · ${escHtml(item.badge)}</span></div>
           ${item.detail ? `<div class="civic-pal-sub">${escHtml(item.detail)}</div>` : ''}
           ${item.snippet ? `<div class="civic-pal-snippet">${escHtml(item.snippet)}</div>` : ''}</div>`;
       }
@@ -462,6 +469,7 @@ function setReaderOpen(open) {
     civicState.worldlinesBeforeReader = null;
   }
   if (!open) {
+    clearLocalCheck();
     civicState.loadingLastDetail?.cancel?.();
     reader.cancel();
     civicState.loadingSeq++;
@@ -601,6 +609,7 @@ export function openCivicAct(idPath, targetSectionUri = null, pushHistory = true
 }
 
 export async function openStructuredDocument(ref, target = null, push = true) {
+  clearLocalCheck();
   if (civicState.pendingRead?.ref.id !== ref.id) civicState.loadingLastDetail?.cancel?.();
   const seq = ++civicState.loadingSeq;
   const idPath = ref.remote ? ref.title : ref.label || ref.id;
@@ -661,6 +670,18 @@ function renderReaderHeader() {
   const { doc } = reader.current;
   const el = id => document.getElementById(id);
   el('civicActTitle').textContent = doc.title;
+  const check = el('readerCheckLocal');
+  if (check && doc.checkLocal) {
+    check.hidden = false;
+    check.onclick = async () => {
+      try {
+        const { showLocalCheck } = await import('./sky-inquiry.js');
+        if (reader.current?.doc !== doc || !civicState.readerOpen || civicState.pendingRead) return;
+        closeLocalCheck?.();
+        closeLocalCheck = showLocalCheck(doc.checkLocal());
+      } catch (err) { showToast(`Cannot start local check: ${err.message}`, 4500); }
+    };
+  }
   const save = el('readerSaveItem');
   if (save) {
     const item = reader.current.ref.roomItem;

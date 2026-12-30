@@ -30,6 +30,7 @@ export interface ParsedJsonManifest {
 
 export function sanitizeOpenHref(raw: string): string | undefined;
 export function detectPointersInText(rawText: string): DetectedPointer[];
+export function parseSha256SumLine(line: string, strict?: boolean): { hex: string; filename: string } | null;
 export function parseSha256SumsManifest(rawText: string, maxEntries?: number): Sha256SumEntry[];
 export function isChecksumManifestFilename(filename: string): boolean;
 export function isMarkdownFilename(filename: string): boolean;
@@ -70,7 +71,7 @@ export function recomposeMolecules(
 ): RecomposedDocument;
 export function renderBaseDirectoryHtml(
   portals: ReadonlyArray<{ fullLabel: string; step?: { label?: string }; passingCount?: number; descendantCount: number }>,
-  documents: ReadonlyArray<{ title?: string; label?: string; id?: string }>,
+  documents: ReadonlyArray<{ title?: string; label?: string; id?: string; action?: string }>,
 ): string;
 export function renderRecomposedDocumentHtml(recomposed: RecomposedDocument): string;
 export function formatLocalFilePointer(filename: string, sha256Hex: string, byteLength?: number): string;

@@ -1,5 +1,8 @@
 import { manyCopiesLibrary, roomLibrary, validateBookHeader, portableBook, MAX_PORTABLE_BYTES } from './many-copies.ts';
 
+import { MAX_MANIFEST_BYTES, parseManifest } from './collection-manifest.ts';
+import { manifestCollection } from './manifest-sky.ts';
+import { isChecksumManifestFilename } from './pointer-utils.js';
 import type { CollectionMount } from './collection-sky.ts';
 import type { BasePairSpec } from './scene.ts';
 
@@ -20,7 +23,15 @@ type Adapter = {
   read: (file: File, containers: Containers) => Promise<Collection | null>;
 };
 
+const isManifest = (file: File) => isChecksumManifestFilename(file.name) || /\.torrent$/i.test(file.name);
+const manifestSource: Adapter = {
+  extensions: ['.torrent', '.sha256', '.sha256sum', '.sha256sums'],
+  entryPoints: ['SHA256SUMS', 'SHA256SUMS.txt', 'checksums.txt'], maxFileBytes: MAX_MANIFEST_BYTES,
+  read: async (file, containers) => manifestCollection(await parseManifest(file), containers),
+};
+
 export const collectionSources: Adapter[] = [
+  manifestSource,
   { extensions: ['.json'], entryPoints: ['library.json'], maxFileBytes: MAX_PORTABLE_BYTES,
     read: async (file, containers) => manyCopiesLibrary(await file.text(), containers) },
 ];
@@ -49,8 +60,19 @@ export function sourceExtensions() {
   return [...new Set(['.json', '.car', '.md', '.txt', ...collectionSources.flatMap(a => a.extensions)])];
 }
 
+// A mixed drop containing a manifest must not fall through to workspace minting.
+export function routesToSources(files: readonly File[]) {
+  const extensions = sourceExtensions();
+  return files.some(isManifest) || files.every(file => extensions.some(ext => file.name.toLowerCase().endsWith(ext)));
+}
+
 export async function recognizeCollection(files: readonly File[], urls: readonly string[], containers: Containers) {
   const standalone = files.length === 1 && !urls.length;
+  const manifest = files.find(isManifest);
+  if (manifest) {
+    if (!standalone) throw new Error('Open the collection separately from other sources.');
+    return manifestSource.read(manifest, containers);
+  }
   const limit = standalone && /\.car$/i.test(files[0]!.name) ? 40 : 16;
   const overBudget = files.reduce((sum, file) => sum + file.size, 0) > limit * 1024 * 1024;
   // A full-size book plus its reading paths may exceed the ordinary batch

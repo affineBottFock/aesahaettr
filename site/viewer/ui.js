@@ -866,7 +866,7 @@ export async function handlePeerSyncPull() {
 
 export async function emitEmptyVisitForCurrentContainer() {
   const chk = document.getElementById("emitVisitChk");
-  if (!chk || !chk.checked) return;
+  if (!chk || !chk.checked || localCollection(state.baseSpecs[0]?.label)?.metadataOnly) return;
   const key = baseSpecsKey(state.baseSpecs);
   if (key === state.lastVisitedContainerKey) return;
   state.lastVisitedContainerKey = key;
@@ -1392,7 +1392,8 @@ export function renderBaseDocumentOverlay() {
 
   // A branch can contain only portals. Use the exact projected routes (labels
   // need not be unique), without fetching descendants to populate the list.
-  const portals = passing.length ? [] : state.planPortals.filter(p => p.passingCount !== 0);
+  const portals = state.planPortals.filter(p => p.passingCount !== 0 &&
+    (!passing.length || localCollection(p.childSpecs[0]?.label)));
   const refs = passing.map(documentForMint).filter(Boolean);
   const documents = [...new Map(refs.map(ref => [ref.id, ref])).values()];
   const raw = docOverlayRawMode && !!recomposed.rawText;
@@ -1657,12 +1658,12 @@ export function renderInspector() {
   // Structured documents use the same inspector action regardless of source.
   const ptrBox = document.getElementById("inspPointerCard");
   if (ptrBox) {
-    const pointers = detectPointersInText(m.label || "");
     const ref = documentForMint(m);
+    const pointers = ref?.metadataOnly ? [] : detectPointersInText(m.label || "");
     const documentHtml = ref
       ? `<div class="insp-reference">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;">
-            <span class="badge ok">${escapeHtml(ref.badge || 'DOCUMENT')}</span>
+            <span class="badge${ref.metadataOnly ? '' : ' ok'}">${escapeHtml(ref.badge || 'DOCUMENT')}</span>
             <span class="mono" style="font-size:10px;color:var(--emerald);">${escapeHtml(ref.label || ref.id)}</span>
           </div>
           <div style="font-size:11px;color:var(--text);margin-bottom:6px;">${escapeHtml(ref.title || m.label)}</div>

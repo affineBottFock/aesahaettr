@@ -2,8 +2,9 @@ import { focusConstellation } from './constellation.ts';
 import { backend, listLocalCollections, localCollection, mountLocalCollection, unmountLocalCollection } from './backend.js';
 import { recognizeCollection, recognizeFolder, sourceExtensions } from './collection-sources.ts';
 import { sourceLink } from './structured-reader.js';
-export { collectionSources, roomSource, sourceExtensions } from './collection-sources.ts';
+export { collectionSources, roomSource, sourceExtensions, routesToSources } from './collection-sources.ts';
 export { downloadSky } from './sky-inspector.js';
+export { showLocalCheck } from './collection-check-ui.js';
 import { appendInquiry, exportInquiryCar, MAX_SKY_CAR_BYTES, readInquiryUpdate } from './sky-ingest.ts';
 import { mountSkyInspector, downloadSky } from './sky-inspector.js';
 import { state, showToast } from './state.js';
@@ -34,7 +35,8 @@ export function showSources(text, files, folder) {
     <small>Two teaching extracts and one question. No network or model needed.</small>
     <p>Paste HTTP(S) URLs, one per line, or a single JSON or text document. Only listed URLs will be fetched.</p>
     <textarea rows="6" aria-label="URLs or document" placeholder="Paste here, or drop files…" autofocus></textarea>
-    <p>Drop files here, or open a collection folder or its entry file by itself in this tab. Up to 32 sources. 4 MiB per local document, 16 MiB total for files. A single replay CAR can be up to 40 MiB.</p>
+    <p>Open a collection folder or a single entry file. Drop SHA256SUMS or a multi-file v1 .torrent to inspect metadata only. No payloads or trackers.</p>
+    <p>For ordinary documents, drop up to 32 sources. 4 MiB per local document, 16 MiB total for files. A single replay CAR can be up to 40 MiB.</p>
     <div class="sky-row sky-file-row">
       <input type="file" multiple aria-label="Source files" hidden>
       <button type="button" class="btn" id="pickFiles">Choose files</button>
@@ -144,7 +146,7 @@ export function showSources(text, files, folder) {
       if (!dialog.open) return;
       if (found) {
         prepared = found.collection;
-        preview.textContent = `${prepared.name} reader format · ${prepared.summary || 'Collection'} · Only ${found.filename} was read. No disk copy or sharing.`;
+        preview.textContent = `${prepared.name} · ${prepared.summary || 'Collection'} · Only ${found.filename} was read. No disk copy or sharing.`;
         if (prepared.credit) preview.insertAdjacentHTML('beforeend', ' ' + sourceLink(prepared.credit));
         submit.textContent = 'Open in this tab';
       } else if (importFiles) {

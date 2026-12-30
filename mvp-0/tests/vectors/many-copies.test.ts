@@ -197,14 +197,14 @@ describe('portable library in the existing sky', () => {
     const file = new File([json], 'library.json');
     const lookup = vi.fn(async (name: string) => name === file.name ? file : null);
     expect(await recognizeFolder(lookup, [])).toMatchObject({ filename: file.name, collection: { summary: '2 books · 2 reading paths' } });
-    expect(lookup.mock.calls).toEqual([['library.json']]);
+    expect(lookup.mock.calls).toEqual([['SHA256SUMS'], ['SHA256SUMS.txt'], ['checksums.txt'], ['library.json']]);
     expect(await recognizeFolder(async () => null, [])).toBeNull();
     await expect(recognizeFolder(async () => { throw Error('denied'); }, [])).rejects.toThrow('denied');
-    await expect(recognizeFolder(async () => new File(['{}'], file.name), [])).rejects.toThrow('not a supported collection');
+    await expect(recognizeFolder(async n => n === file.name ? new File(['{}'], file.name) : null, [])).rejects.toThrow('not a supported collection');
     const oversized = new File([], file.name);
     Object.defineProperty(oversized, 'size', { value: 30 * 1024 * 1024 });
     const read = vi.spyOn(oversized, 'text');
-    await expect(recognizeFolder(async () => oversized, [])).rejects.toThrow('size limit');
+    await expect(recognizeFolder(async n => n === file.name ? oversized : null, [])).rejects.toThrow('size limit');
     expect(read).not.toHaveBeenCalled();
     const zone = new File(['CH\t+4723+00832\tEurope/Zurich'], 'zone1970.tab');
     collectionSources.push({ ...zoneSource, entryPoints: [zone.name] });

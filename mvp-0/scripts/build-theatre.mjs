@@ -23,7 +23,7 @@ try {
 }
 
 // Loaded only on demand. Share the viewer's single state, camera and canvases.
-for (const entry of ['theatre-sky.js', 'sky-inquiry.js']) {
+for (const entry of ['theatre-sky.js', 'sky-inquiry.js', 'collection-worker.js']) {
   const lens = await rolldown({
     input: join(root, 'view', entry), platform: 'browser', moduleTypes: { '.html': 'text', '.css': 'text' },
     external: ['./state.js', './ui.js', './lorentz.js', './backend.js', './sky-camera.js'],

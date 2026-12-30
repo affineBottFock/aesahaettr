@@ -1022,9 +1022,8 @@ function wireDropTarget(el) {
         if (text) return openSources(text);
       } else {
         try {
-          const { sourceExtensions } = await import('./sky-inquiry.js');
-          const extensions = sourceExtensions();
-          if (files.every(file => extensions.some(ext => file.name.toLowerCase().endsWith(ext)))) return openSources('', files);
+          const { routesToSources } = await import('./sky-inquiry.js');
+          if (routesToSources(files)) return openSources('', files);
         } catch (err) { return showToast(`Sources unavailable: ${err.message}`, 5000); }
       }
     }

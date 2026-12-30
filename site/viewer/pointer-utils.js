@@ -199,6 +199,19 @@ export function detectPointersInText(rawText) {
  * Supports GNU (`<hex>  <file>` / `<hex> *<file>`), BSD (`SHA256 (<file>) = <hex>`),
  * and tagged (`sha256:<hex> <file>`) formats.
  */
+export function parseSha256SumLine(line, strict = false) {
+  // The preview tolerates extra whitespace and anonymous digests. An inventory
+  // must preserve GNU's mode byte and literal filename, including a leading '*'.
+  const gnu = strict ? line.match(/^([0-9a-f]{64}) [ *](.+)$/i) : line.match(/^([0-9a-f]{64})\s+\*?(.+)$/i);
+  if (gnu) return { hex: gnu[1].toLowerCase(), filename: strict ? gnu[2] : gnu[2].trim() };
+  const bsd = line.match(/^SHA256\s*\((.+)\)\s*=\s*([0-9a-f]{64})$/i);
+  if (bsd) return { hex: bsd[2].toLowerCase(), filename: strict ? bsd[1] : bsd[1].trim() };
+  const tagged = strict ? line.match(/^sha256:([0-9a-f]{64}) (.+)$/i) : line.match(/^sha256:([0-9a-f]{64})(?:\s+(.+))?$/i);
+  if (!tagged) return null;
+  const hex = tagged[1].toLowerCase();
+  return { hex, filename: strict ? tagged[2] : tagged[2]?.trim() || `artifact-${hex.slice(0, 8)}` };
+}
+
 export function parseSha256SumsManifest(rawText, maxEntries = 256) {
   const lines = String(rawText || "").split(/\r?\n/);
   const out = [];
@@ -207,29 +220,9 @@ export function parseSha256SumsManifest(rawText, maxEntries = 256) {
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line || line.startsWith("#")) continue;
-
-    let hex = null;
-    let filename = null;
-
-    const gnu = line.match(/^([0-9a-fA-F]{64})\s+\*?(.+)$/);
-    if (gnu) {
-      hex = gnu[1].toLowerCase();
-      filename = gnu[2].trim();
-    } else {
-      const bsd = line.match(/^SHA256\s*\((.+)\)\s*=\s*([0-9a-fA-F]{64})$/i);
-      if (bsd) {
-        filename = bsd[1].trim();
-        hex = bsd[2].toLowerCase();
-      } else {
-        const tagged = line.match(/^sha256:([0-9a-fA-F]{64})(?:\s+(.+))?$/i);
-        if (tagged) {
-          hex = tagged[1].toLowerCase();
-          filename = (tagged[2] || "").trim() || `artifact-${hex.slice(0, 8)}`;
-        }
-      }
-    }
-
-    if (!hex || !filename) continue;
+    const entry = parseSha256SumLine(line);
+    if (!entry?.filename) continue;
+    const { hex, filename } = entry;
     const key = `${hex}:${filename}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -472,7 +465,7 @@ function renderInlineMarkdownSafe(line) {
 /** Directory entries are navigation, never part of the text copied or downloaded. */
 export function renderBaseDirectoryHtml(portals, documents) {
   const rows = documents.map((ref, i) =>
-    `<button type="button" data-doc-open="${i}"><span>${escapeHtmlBasic(ref.title || ref.label || ref.id)}</span>Read</button>`);
+    `<button type="button" data-doc-open="${i}"><span>${escapeHtmlBasic(ref.title || ref.label || ref.id)}</span>${escapeHtmlBasic(ref.action || 'Read')}</button>`);
   portals.forEach((portal, i) => {
     const label = portal.fullLabel || portal.step.label;
     const count = portal.passingCount ?? portal.descendantCount;
