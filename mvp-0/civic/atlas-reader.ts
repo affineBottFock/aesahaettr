@@ -262,6 +262,49 @@ export interface ActSearchFilter {
   readonly limit?: number;
 }
 
+/** Both viewer transports use this path for typeahead. No corpus/slice loader
+ * is supplied, even when the query names an unmounted type explicitly. */
+export function searchMountedAtlas(
+  corpora: Iterable<{ type: string; session: CivicAtlasSession }>,
+  params: Record<string, unknown>,
+) {
+  const raw = String(params['q'] ?? '').trim();
+  const type = String(params['type'] || raw.match(/\btype:([a-z]+)\b/i)?.[1] ||
+    raw.match(/^([a-z]{2,6})\//i)?.[1] || '').toLowerCase();
+  const range = raw.match(/\byear:(\d{4})(?:\.\.(\d{4}))?\b/i);
+  const q = raw.replace(/\b(?:type:[a-z]+|year:\d{4}(?:\.\.\d{4})?)\b/gi, ' ').trim();
+  const min = Number(params['yearMin'] || range?.[1] || 0);
+  const max = Number(params['yearMax'] || range?.[2] || range?.[1] || 9999);
+  const yearMin = Math.min(min, max), yearMax = Math.max(min, max);
+  const limit = Math.max(1, Math.min(50, Number(params['limit']) || 35));
+  const acts: L0ActSearchHit[] = [], sections: L1SectionSearchHit[] = [];
+  const searchedCorpora: string[] = [], searchedSlices: string[] = [], failedCorpora: string[] = [];
+  const hasTerms = tokenizeLegalText(q).length > 0;
+  for (const corpus of corpora) {
+    if (type && type !== corpus.type) continue;
+    const { session } = corpus;
+    try {
+      if (params['mode'] !== 'fulltext') {
+        // An input made entirely of stop words isn't a request to browse all titles.
+        if (!q || hasTerms) acts.push(...session.searchActs(q, {
+          limit, yearMin, yearMax, xmlOnly: Boolean(params['xmlOnly']),
+        }));
+        searchedCorpora.push(corpus.type);
+      }
+      if (params['mode'] !== 'acts' && hasTerms) {
+        const sliceIds = session.getLoadedSliceIds().filter(id => session.hasSearchIndex(id) &&
+          session.getSliceDescriptor(id)?.years.some(y => y >= yearMin && y <= yearMax));
+        if (!sliceIds.length) continue;
+        sections.push(...session.searchSections(q, { sliceIds, yearMin, yearMax, limit }));
+        searchedSlices.push(...sliceIds);
+      }
+    } catch {
+      failedCorpora.push(corpus.type);
+    }
+  }
+  return { acts, sections, searchedCorpora, searchedSlices, failedCorpora };
+}
+
 // ---------------------------------------------------------------------------
 // Headless CivicAtlasSession
 // ---------------------------------------------------------------------------
@@ -751,7 +794,7 @@ export class CivicAtlasSession {
    */
   searchSections(
     query: string,
-    opts: { readonly sliceIds?: readonly string[]; readonly limit?: number } = {},
+    opts: { readonly sliceIds?: readonly string[]; readonly limit?: number; readonly yearMin?: number; readonly yearMax?: number } = {},
   ): L1SectionSearchHit[] {
     const limit = opts.limit ?? 25;
     const targetSlices = opts.sliceIds ?? [...this.sliceL1Index.keys()];
@@ -761,8 +804,14 @@ export class CivicAtlasSession {
     for (const sid of targetSlices) {
       const l1 = this.sliceL1Index.get(sid);
       if (!l1) continue;
-      const hits = queryL1SearchIndex(l1, query, limit);
+      // Mixed-year shards must be filtered before truncating to the top hits.
+      const inRange = (year: number) => year >= (opts.yearMin ?? 0) && year <= (opts.yearMax ?? 9999);
+      const mixed = this.sliceById.get(sid)?.years.some(y => !inRange(y));
+      const hits = queryL1SearchIndex(l1, query, mixed ? l1.docCount : limit);
+      let count = 0;
       for (const h of hits) {
+        if (!inRange(h.doc.year)) continue;
+        if (++count > limit) break;
         const sec = this.getSectionBlock(h.doc.sectionBlockCid);
         const snippet = sec ? extractHighlightSnippet(sec.markdown, queryTerms, 220) : "";
         merged.push({

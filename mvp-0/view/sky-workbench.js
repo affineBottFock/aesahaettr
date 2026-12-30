@@ -1,5 +1,5 @@
 import { canonicalJson } from '../storage/cid-codec.ts';
-import { approveDraft, JOB_LIMIT, LOCAL_MODEL, prepareJob, replayApproval, reviewDraft, runWorker } from './sky-job.ts';
+import { approveDraft, externalPrompt, JOB_LIMIT, LOCAL_MODEL, parseExternalDraft, prepareFollowUp, prepareJob, replayApproval, reviewDraft, runWorker } from './sky-job.ts';
 import { resolvePassage } from './sky-inquiry-record.ts';
 
 // Short teaching extracts from scripts/build-chronoscope-fixture.mjs, not a civic receipt.
@@ -26,7 +26,11 @@ export function workbench(panel, { current, land, select, inspect, download, sig
     <div class="sky-row"><button class="btn primary" id="jobPrepare">Preview request</button><button class="btn" id="jobReset">Clear assignment</button></div>
     <section id="jobPreview" hidden><small></small><pre tabindex="0"></pre>
       <div class="sky-row"><button class="btn primary" id="jobSend"></button><button class="btn" id="jobCancel" hidden>Cancel</button></div>
-      <div id="jobImport" hidden><p>Return JSON with the same jobId and a draft matching request.format. Keep this session open.</p>
+      <div id="jobImport" hidden>
+        <button class="btn" id="jobCopy">Copy prompt + job</button>
+        <small>Paste in a fresh external chat. Only the instructions and packet shown above are copied. No automatic send.</small>
+        <label>Paste returned JSON<textarea rows="3" id="jobPaste" spellcheck="false" placeholder='{"jobId":"…","draft":{…}}'></textarea></label>
+        <button class="btn primary" id="jobCheck">Check draft</button>
         <input type="file" accept=".json" aria-label="Load worker draft"></div>
     </section>
     <p class="warning" aria-live="polite"></p>
@@ -34,7 +38,9 @@ export function workbench(panel, { current, land, select, inspect, download, sig
       <small>Literal quotes checked, not conclusions. Only cited sources will be declared consulted. Your marks stay separate.</small>
       <div class="sky-row"><button class="btn primary" id="jobApprove">Approve &amp; land</button><button class="btn" id="jobReject">Reject draft</button></div>
     </section>
-    <button class="btn" id="jobReceipt" hidden>Save local receipt</button>
+    <div id="jobReceipts" hidden><label>Session approvals<select aria-label="Session approvals"></select></label>
+      <button class="btn" id="jobReceipt">Save local receipt</button>
+      <small>Private to this tab. Save receipts before closing; they are not in the CAR.</small></div>
     <details><summary>Replay a local receipt</summary>
       <small>Load alongside the matching exchange CAR. Receipts include the answer, quotes and source references.</small>
       <input type="file" accept=".json" aria-label="Replay saved receipt" id="replayReceipt">
@@ -49,7 +55,8 @@ export function workbench(panel, { current, land, select, inspect, download, sig
     dest.options[1].disabled = true;
     dest.options[1].textContent = 'Ollama · use local viewer or JSON handoff';
   }
-  let question, job, result, controller, receipt, started;
+  let question, job, result, controller, started;
+  const paste = el('#jobPaste'), receipts = new Map(), savedJobs = el('#jobReceipts select');
   const slots = [];
   const status = text => { el('summary span').textContent = text; activity(text); };
   const warn = text => { el('.warning').textContent = text; };
@@ -61,6 +68,7 @@ export function workbench(panel, { current, land, select, inspect, download, sig
   function editing() {
     reveal();
     if (controller || result) { warn('Cancel the request or review the draft first.'); return false; }
+    if (paste.value) { warn('Check or clear the pasted draft first.'); return false; }
     job = undefined;
     preview.hidden = true;
     warn('');
@@ -101,24 +109,53 @@ export function workbench(panel, { current, land, select, inspect, download, sig
     if (node.record.passage && current().nodes.some(n => n.cid === node.record.subjectCids[0])) add(node.record.subjectCids[0], node.record.passage);
     render();
   }
-  dest.onchange = () => { if (editing()) render(); };
+  dest.onchange = () => { if (editing()) render(); else if (job) dest.value = job.receipt.destination; };
   el('#jobReset').onclick = () => { if (editing()) { slots.length = 0; question = undefined; render(); } };
+  function showPreview(prepared) {
+    job = prepared;
+    const mode = job.receipt.destination;
+    dest.value = mode;
+    el('#jobPreview small').textContent = `${job.receipt.bytes}/${JOB_LIMIT} request bytes · ${dest.selectedOptions[0].textContent} · not sent`;
+    el('pre').textContent = mode === 'external' ? externalPrompt(job.packet) : canonicalJson(job.packet.request);
+    send.textContent = { fixture:'Run offline rehearsal', ollama:'Send once to local Ollama', external:'Save job JSON' }[mode];
+    preview.hidden = send.hidden = false;
+    el('#jobImport').hidden = mode !== 'external';
+    status('Prepared · not sent');
+    preview.scrollIntoView({ block:'nearest' });
+  }
   el('#jobPrepare').onclick = () => {
     if (!editing()) return;
     try {
       const batch = current();
-      job = prepareJob(batch, batch.rootCid, question, slots, dest.value);
-      el('#jobPreview small').textContent = `${job.receipt.bytes}/${JOB_LIMIT} bytes · ${dest.selectedOptions[0].textContent} · not sent`;
-      el('pre').textContent = canonicalJson(dest.value === 'external' ? job.packet : job.packet.request);
-      send.textContent = { fixture:'Run offline rehearsal', ollama:'Send once to local Ollama', external:'Save job JSON' }[dest.value];
-      preview.hidden = send.hidden = false;
-      el('#jobImport').hidden = dest.value !== 'external';
-      status('Prepared · not sent');
+      showPreview(prepareJob(batch, batch.rootCid, question, slots, dest.value));
     } catch (err) { warn(err.message); }
+  };
+  function followUp(selection, author, body, mode) {
+    if (controller || result || paste.value || job) throw new Error('Finish or clear the current worker assignment first.');
+    if (mode === 'ollama' && !local) throw new Error('Use the local viewer for Ollama.');
+    const before = current();
+    const prepared = prepareFollowUp(before, selection, author, body, mode);
+    question = prepared.job.receipt.questionCid;
+    if (before !== prepared.batch) land(prepared.batch, question);
+    slots.splice(0, slots.length, ...prepared.job.receipt.slots);
+    warn(''); render(); reveal(); showPreview(prepared.job);
+  }
+  el('#jobCopy').onclick = async () => {
+    const pending = job;
+    try {
+      await navigator.clipboard.writeText(el('pre').textContent);
+      if (pending === job && !result) status('Copied · not sent');
+    } catch { if (pending === job) warn('Clipboard unavailable. Select and copy the preview above.'); }
+  };
+  el('#jobCheck').onclick = () => {
+    try { receive(parseExternalDraft(paste.value)); }
+    catch (err) { warn(err.message); }
   };
   function receive(value) {
     const proposed = reviewDraft(current(), job, value);
     result = value;
+    paste.value = '';
+    el('#jobImport').hidden = true;
     el('#jobReview p').textContent = `${proposed.record.authorLabel}\n${proposed.record.body}`;
     review.hidden = false;
     dest.disabled = file.disabled = send.hidden = true;
@@ -132,9 +169,11 @@ export function workbench(panel, { current, land, select, inspect, download, sig
     if (!selected) return;
     try {
       if (selected.size > 32768) throw new Error('Draft exceeds 32 KiB');
-      const value = JSON.parse(await selected.text());
-      if (job === pending && !signal.aborted && !result) receive(value);
-    } catch (err) { warn(err.message); }
+      const value = parseExternalDraft(await selected.text());
+      if (job !== pending || signal.aborted || result) return;
+      if (paste.value) return warn('Check or clear the pasted draft before loading a file.');
+      receive(value);
+    } catch (err) { if (job === pending && !signal.aborted && !result) warn(err.message); }
   };
   cancel.onclick = () => controller?.abort();
   signal.addEventListener('abort', () => controller?.abort(), { once:true });
@@ -178,15 +217,23 @@ export function workbench(panel, { current, land, select, inspect, download, sig
     try {
       const before = current();
       const approved = approveDraft(before, job, result);
-      receipt = approved.receipt;
+      const { receipt } = approved;
       if (approved.batch !== before) land(approved.batch, receipt.replyCid);
-      save.hidden = false;
-      save.textContent = `Save local receipt · ${receipt.replyCid.slice(-8)}`;
+      const key = `${receipt.replyCid}:${receipt.jobId}`;
+      if (!receipts.has(key)) {
+        receipts.set(key, receipt);
+        savedJobs.add(new Option(`${receipts.size} · ${receipt.job.destination} · ${receipt.replyCid.slice(-8)}`, key));
+      }
+      savedJobs.value = key;
+      el('#jobReceipts').hidden = false;
       finish(approved.batch === before ? 'Already landed' : 'Approved · landed locally');
       select(receipt.replyCid);
     } catch (err) { warn(err.message); }
   };
-  save.onclick = () => download(canonicalJson(receipt), 'application/json', `${receipt.replyCid}.receipt.json`);
+  save.onclick = () => {
+    const receipt = receipts.get(savedJobs.value);
+    download(canonicalJson(receipt), 'application/json', `${receipt.replyCid}.receipt.json`);
+  };
   el('#replayReceipt').onchange = async event => {
     const input = event.target, selected = input.files[0], output = el('#receiptResult');
     if (!selected) return;
@@ -210,7 +257,7 @@ export function workbench(panel, { current, land, select, inspect, download, sig
     } catch (err) { output.textContent = `Cannot replay: ${err.message}`; }
     finally { input.disabled = false; input.value = ''; }
   };
-  return { add, assign, get dirty() { return !!(controller || result || job); },
+  return { add, assign, followUp, local, get dirty() { return !!(controller || result || job || paste.value); },
     update() { box.hidden = !current()?.rootCid; },
     example(node, docs) {
       assign(node);

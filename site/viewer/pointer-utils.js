@@ -7,7 +7,7 @@
  *   - Parses standard `SHA256SUMS` / `sha256sum` text manifests (`<64-hex>  <filename>`) into
  *     compact ~200-byte verifiable pointer records ready to mint into a named Mandelbrot base.
  *   - Computes local SHA-256 checksums via Web Crypto (`crypto.subtle`) with zero file uploads.
- *   - Parses `?room=<slug>` / `#room=<slug>` URL routing for zero-click swarm entry.
+ *   - Parses `?room=<slug>` / `#room=<slug>` URL routing to prefill a room without joining it.
  */
 
 const HEX64_RE = /\b([0-9a-fA-F]{64})\b/;
@@ -467,6 +467,18 @@ function renderInlineMarkdownSafe(line) {
     return `<a class="doc-link" href="${escapeHtmlBasic(safe)}" target="_blank" rel="noopener noreferrer">${escapeHtmlBasic(clean)}</a>${trail}`;
   });
   return html;
+}
+
+/** Directory entries are navigation, never part of the text copied or downloaded. */
+export function renderBaseDirectoryHtml(portals, documents) {
+  const rows = documents.map((ref, i) =>
+    `<button type="button" data-doc-open="${i}"><span>${escapeHtmlBasic(ref.title || ref.label || ref.id)}</span>Read</button>`);
+  portals.forEach((portal, i) => {
+    const label = portal.fullLabel || portal.step.label;
+    const count = portal.passingCount ?? portal.descendantCount;
+    rows.push(`<button type="button" data-doc-portal="${i}"><span>${escapeHtmlBasic(label)}</span>${escapeHtmlBasic(String(count))} →</button>`);
+  });
+  return rows.length ? `<nav class="doc-directory" aria-label="Base contents">${rows.join('')}</nav>` : '';
 }
 
 /**

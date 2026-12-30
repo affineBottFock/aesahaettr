@@ -66,6 +66,42 @@ export function shouldInitiateOffer(localPubkey: string, remotePubkey: string): 
   return localPubkey < remotePubkey;
 }
 
+// The item room has no workspace messages. One ordered channel per request
+// binds the binary frames to the signed negotiation; offsets are implicit.
+export type ItemHeader = { readonly id: string; readonly sha256: string; readonly bytes: number; readonly title: string };
+export type SharedItem = { readonly header: ItemHeader; readonly read: () => Uint8Array };
+export const MAX_ITEM_BYTES = 16 * 1024 * 1024;
+export const MAX_CATALOG_BYTES = 32 * 1024;
+export const MAX_CATALOG_ITEMS = 128;
+export const itemTopic = (room: string) => `aesa-items-v1:${normalizeSwarmRoom(room)}`;
+
+export function checkItemHeader(header: ItemHeader): ItemHeader {
+  if (!header || typeof header.id !== 'string' || !header.id || header.id.length > 256 ||
+      typeof header.title !== 'string' || !header.title || header.title.length > 512 ||
+      typeof header.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(header.sha256) ||
+      !Number.isSafeInteger(header.bytes) || header.bytes < 1 || header.bytes > MAX_ITEM_BYTES) {
+    throw new Error('Invalid item header or size (maximum 16 MiB).');
+  }
+  return header;
+}
+
+export function encodeCatalog(headers: readonly ItemHeader[]) {
+  const content = JSON.stringify({ type: 'catalog', offers: headers.map(checkItemHeader) });
+  if (headers.length > MAX_CATALOG_ITEMS || new TextEncoder().encode(content).length > MAX_CATALOG_BYTES) {
+    throw new Error('Catalog too large. Share fewer items.');
+  }
+  return content;
+}
+
+export function decodeCatalog(content: string, validate: (raw: unknown) => ItemHeader): ItemHeader[] {
+  if (new TextEncoder().encode(content).length > MAX_CATALOG_BYTES) throw new Error('Oversize catalog.');
+  const msg = JSON.parse(content);
+  if (msg?.type !== 'catalog' || !Array.isArray(msg.offers) || msg.offers.length > MAX_CATALOG_ITEMS) {
+    throw new Error('Invalid catalog.');
+  }
+  return msg.offers.map((h: unknown) => checkItemHeader(validate(h)));
+}
+
 export type SwarmSignalPayload =
   | {
       readonly type: "hello";

@@ -27,7 +27,9 @@ import {
   landPersistedMint,
   resolveStepLocalCenter,
 } from "./scene.ts";
-import type { PopulatedContainerSummary, ViewerPortalEntry } from "./frame-loader.ts";
+import type { LazyFrameResult, PopulatedContainerSummary, ViewerPortalEntry, PortalPreviewNode } from './frame-loader.ts';
+import { type CollectionFrame, type CollectionMount, mountedFrame, parsePair, projectCollection, stepMatches } from './collection-sky.ts';
+export type { PortalPreviewNode } from './frame-loader.ts';
 
 export interface CivicSkyEdge {
   readonly fromIdPath: string;
@@ -42,28 +44,8 @@ export interface CivicSkyEdge {
   readonly toPortalLabel?: string;
 }
 
-export interface PortalPreviewNode {
-  readonly label: string;
-  readonly localCenter: { readonly re: number; readonly im: number };
-  readonly kind: "portal" | "star";
-  readonly count?: number;
-}
-
-export interface CivicSkyFrameMerge {
-  readonly portals: readonly (ViewerPortalEntry & { readonly previewChildren?: readonly PortalPreviewNode[] })[];
-  readonly mints: readonly LandedMintPacket[];
-  readonly containers: readonly PopulatedContainerSummary[];
+export interface CivicSkyFrameMerge extends CollectionFrame {
   readonly civicEdges: readonly CivicSkyEdge[];
-  readonly totalActiveMints: number;
-  readonly totalWorkspaceMints: number;
-  readonly totalWorkspaceWireBytes: number;
-  readonly enrichedActiveBases: readonly BasePairSpec[];
-}
-
-function parsePair(pair: string): { B0: string; B1: string } | null {
-  const idx = pair.indexOf(":");
-  if (idx <= 0) return null;
-  return { B0: pair.slice(0, idx), B1: pair.slice(idx + 1) };
 }
 
 /**
@@ -71,7 +53,7 @@ function parsePair(pair: string): { B0: string; B1: string } | null {
  *   - 5 coords: `["uk", type, decade, year, slug]`
  *   - 6 coords: `["uk", type, decade, year, bucketLabel, slug]` (for dense years > 200 acts, e.g. `uksi`)
  */
-export function labelsForCivicAct(act: CivicActIndexEntry): readonly string[] {
+export function labelsForCivicAct(act: Pick<CivicActIndexEntry, 'year' | 'baseCoords' | 'number' | 'type' | 'slug'>): readonly string[] {
   const decade = act.year > 0 ? `${Math.floor(act.year / 10) * 10}s` : "undated";
   const yearLabel = act.year > 0 ? String(act.year) : "undated";
   if (act.baseCoords.length >= 6) {
@@ -101,30 +83,22 @@ export function buildCivicActYearSpecs(act: CivicActIndexEntry): readonly BasePa
   return out;
 }
 
-function stepMatches(
-  active: BasePairSpec,
-  pair: string,
-  expectedLabel: string,
-): boolean {
-  const parsed = parsePair(pair);
-  if (!parsed) return false;
-  if (active.B0 !== parsed.B0 || active.B1 !== parsed.B1) return false;
-  if (active.label && active.label !== expectedLabel) return false;
-  return true;
-}
-
-function isAtlasPrefix(
-  activeBases: readonly BasePairSpec[],
-  act: CivicActIndexEntry,
-): boolean {
-  if (activeBases.length > act.baseCoords.length) return false;
-  const labels = labelsForCivicAct(act);
-  for (let i = 0; i < activeBases.length; i++) {
-    if (!stepMatches(activeBases[i]!, act.baseCoords[i]!, labels[i]!)) {
-      return false;
-    }
-  }
-  return true;
+// HTTP and worker differ only in how they resolve a corpus and fetch a slice.
+export async function projectMountedFrame(lazy: LazyFrameResult, source: {
+  session: CivicAtlasSession | null;
+  catalog: CivicAtlasCatalog | null;
+  ensureSliceLoaded: (id: string) => Promise<void>;
+  landingCache?: LandingCoordsCacheLike;
+  maxPortals?: number;
+}, mounts: readonly CollectionMount[] = []) {
+  const frame = await mountedFrame(lazy, mounts);
+  const { enrichedActiveBases, ...merged } = await mergeCivicAtlasIntoFrame({
+    ...source, activeBases: frame.enrichedSpecs,
+    existingPortals: frame.portals, existingMints: frame.mints, existingContainers: frame.containers,
+    totalActiveMints: frame.totalActiveMints, totalWorkspaceMints: frame.totalWorkspaceMints,
+    totalWorkspaceWireBytes: frame.totalWorkspaceWireBytes,
+  });
+  return { ...frame, ...merged, enrichedSpecs: enrichedActiveBases };
 }
 
 /**
@@ -240,7 +214,7 @@ export async function mergeCivicAtlasIntoFrame(params: {
       if (depth === 0) {
         const pKey = `civic:${first.ukCoord}#uk@0`;
         const existingByPair = portalMap.get(first.ukCoord);
-        if (existingByPair) {
+        if (existingByPair && stepMatches(existingByPair.step, first.ukCoord, 'uk')) {
           portalMap.set(first.ukCoord, {
             ...existingByPair,
             descendantCount: Math.max(existingByPair.descendantCount, catalog.totals.xmlActs),
@@ -274,7 +248,13 @@ export async function mergeCivicAtlasIntoFrame(params: {
             localCenter: tCenter,
           };
           const pKey = `civic:${entry.typeCoord}#${entry.type}@1`;
-          if (!portalMap.has(pKey)) {
+          const local = portalMap.get(entry.typeCoord);
+          if (local && stepMatches(local.step, entry.typeCoord, entry.type)) {
+            portalMap.set(local.key, { ...local,
+              descendantCount: Math.max(local.descendantCount, entry.totals.xmlActs),
+              passingCount: Math.max(local.passingCount, entry.totals.xmlActs),
+            });
+          } else if (!portalMap.has(pKey)) {
             portalMap.set(pKey, {
               key: pKey,
               depth: 1,
@@ -309,152 +289,44 @@ export async function mergeCivicAtlasIntoFrame(params: {
     };
   }
 
-  const matchingActs = xmlActs.filter((a) => isAtlasPrefix(activeBases, a));
-
-  // Enrich activeBases with human-readable labels if they came in unlabeled
-  if (matchingActs.length > 0 && depth > 0) {
-    const sampleLabels = labelsForCivicAct(matchingActs[0]!);
-    enrichedActiveBases = activeBases.map((s, i) => ({
-      ...s,
-      label: s.label || sampleLabels[i] || `b${i}`,
-    }));
-  }
-
-  // Build child portals from the active session's hierarchy (supports both 5-level and 6-level bucketed trees!)
-  const childAgg = new Map<
-    string,
-    {
-      pair: string;
-      label: string;
-      count: number;
-      isActLeaf: boolean;
-      sampleAct: CivicActIndexEntry;
-      grandChildren: Map<string, { label: string; pair: string; count: number; isActLeaf: boolean }>;
-    }
-  >();
-
-  if (matchingActs.length > 0) {
-    for (const act of matchingActs) {
-      if (depth >= act.baseCoords.length) continue;
-      const pair = act.baseCoords[depth];
-      if (!pair) continue;
-      const labels = labelsForCivicAct(act);
-      const label = labels[depth]!;
-      const isActLeaf = depth === act.baseCoords.length - 1;
-      const aggKey = `${pair}#${label}`;
-      let existing = childAgg.get(aggKey);
-      if (existing) {
-        existing.count++;
-      } else {
-        existing = { pair, label, count: 1, isActLeaf, sampleAct: act, grandChildren: new Map() };
-        childAgg.set(aggKey, existing);
-      }
-      // Record 1-depth-ahead preview children for transparent horizonless portal windows
-      if (depth + 1 < act.baseCoords.length && act.baseCoords[depth + 1]) {
-        const gPair = act.baseCoords[depth + 1]!;
-        const gLabel = labels[depth + 1]!;
-        const gKey = `${gPair}#${gLabel}`;
-        const gCur = existing.grandChildren.get(gKey);
-        if (gCur) {
-          gCur.count++;
-        } else if (existing.grandChildren.size < 42) {
-          existing.grandChildren.set(gKey, {
-            label: gLabel,
-            pair: gPair,
-            count: 1,
-            isActLeaf: depth + 1 === act.baseCoords.length - 1,
-          });
-        }
-      }
-    }
-  }
-
-  const sortedChildren = Array.from(childAgg.values()).sort((a, b) => {
-    if (/^\d{4}s?$/.test(a.label) && /^\d{4}s?$/.test(b.label)) {
-      return b.label.localeCompare(a.label);
-    }
-    if (/^c\d{4}-\d{4}$/.test(a.label) && /^c\d{4}-\d{4}$/.test(b.label)) {
-      return a.label.localeCompare(b.label);
-    }
-    return b.count - a.count || a.label.localeCompare(b.label);
+  const projected = await projectCollection({
+    namespace: 'civic', entries: xmlActs, activeBases: enrichedActiveBases, portals: portalMap,
+    coords: act => act.baseCoords, labels: labelsForCivicAct,
+    title: act => `${act.idPath} · ${act.title.slice(0, 38)}`, size: act => act.sectionCount,
+    maxPortals: Math.max(24, params.maxPortals ?? 96),
+    compare(a, b) {
+      if (/^\d{4}s?$/.test(a.label) && /^\d{4}s?$/.test(b.label)) return b.label.localeCompare(a.label);
+      if (/^c\d{4}-\d{4}$/.test(a.label) && /^c\d{4}-\d{4}$/.test(b.label)) return a.label.localeCompare(b.label);
+      return b.count - a.count || a.label.localeCompare(b.label);
+    },
+    loadLeaves: (acts, bases) => loadActMints(acts, bases, session),
   });
+  enrichedActiveBases = projected.bases;
+  const { matching: matchingActs, leaves: directLeafActs } = projected;
+  // Pinned/imported CIDs already occupy a workspace slot. Keep that packet
+  // (including its media and position), but restore its reader reference.
+  const references = new Map<string, CivicActIndexEntry>();
+  for (const act of directLeafActs) {
+    if (act.actMintCid) references.set(act.actMintCid, act);
+    if (act.anchorMintCid) references.set(act.anchorMintCid, act);
+  }
+  const mergedMints = existingMints.map(mint => {
+    const act = mint.cid && references.get(mint.cid);
+    return act ? { ...mint, ...actReference(act) } : mint;
+  });
+  mergedMints.push(...projected.mints);
 
-  const maxCivicPortals = Math.max(24, params.maxPortals ?? 96);
-  for (const ch of sortedChildren.slice(0, maxCivicPortals)) {
-    const parsed = parsePair(ch.pair);
-    if (!parsed) continue;
-    const localCenter = resolveStepLocalCenter(parsed);
-    const stepSpec: BasePairSpec = {
-      B0: parsed.B0,
-      B1: parsed.B1,
-      label: ch.label,
-      localCenter,
-    };
-    const childSpecs: BasePairSpec[] = [...enrichedActiveBases, stepSpec];
-    const pKey = `civic:${ch.pair}#${ch.label}@${depth}`;
-    const previewChildren: PortalPreviewNode[] = [];
-    for (const gc of Array.from(ch.grandChildren.values())
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 28)) {
-      const gp = parsePair(gc.pair);
-      if (!gp) continue;
-      previewChildren.push({
-        label: gc.label,
-        localCenter: resolveStepLocalCenter(gp),
-        kind: gc.isActLeaf ? "star" : "portal",
-        count: gc.count,
-      });
-    }
-    const existingByPair = portalMap.get(ch.pair);
-    const existingByCivic = portalMap.get(pKey);
-    if (existingByPair) {
-      if (previewChildren.length > 0) {
-        portalMap.set(ch.pair, {
-          ...existingByPair,
-          descendantCount: Math.max(
-            existingByPair.descendantCount,
-            ch.isActLeaf ? Math.max(1, ch.sampleAct.sectionCount) : ch.count,
-          ),
-          passingCount: Math.max(
-            existingByPair.passingCount,
-            ch.isActLeaf ? Math.max(1, ch.sampleAct.sectionCount) : ch.count,
-          ),
-          previewChildren,
-        });
-      }
-    } else if (existingByCivic) {
-      if (previewChildren.length > 0) {
-        portalMap.set(pKey, { ...existingByCivic, previewChildren });
-      }
-    } else {
-      portalMap.set(pKey, {
-        key: pKey,
-        depth,
-        step: stepSpec,
-        fullLabel: ch.isActLeaf
-          ? `${ch.sampleAct.idPath} · ${ch.sampleAct.title.slice(0, 38)}`
-          : ch.label,
-        localCenter,
-        descendantCount: ch.isActLeaf ? Math.max(1, ch.sampleAct.sectionCount) : ch.count,
-        passingCount: ch.isActLeaf ? Math.max(1, ch.sampleAct.sectionCount) : ch.count,
-        populated: true,
-        childSpecs,
-        ...(previewChildren.length > 0 ? { previewChildren } : {}),
-      });
-    }
+  function actReference(act: CivicActIndexEntry) {
+    return { civicIdPath: act.idPath, civicTitle: act.title, civicYear: act.year,
+      civicSectionCount: act.sectionCount, civicRawXmlSha256: act.rawXmlSha256 };
   }
 
-  // Lazy-hydrate real Layer-0 Act mints ONLY when inside a leaf parent (`depth === baseCoords.length - 1`)
-  // or directly inside an Act (`depth === baseCoords.length`)!
-  const directLeafActs = matchingActs.filter(
-    (a) => depth === a.baseCoords.length - 1 || depth === a.baseCoords.length,
-  );
-  const mergedMints: LandedMintPacket[] = [...existingMints];
-  const seenCids = new Set<string>(existingMints.map((m) => m.cid).filter(Boolean) as string[]);
-
-  if (directLeafActs.length > 0) {
-    const cap = directLeafActs.some((a) => depth === a.baseCoords.length) ? 64 : 180;
-    const cappedActs = directLeafActs.slice(0, cap);
+  async function loadActMints(
+    acts: readonly CivicActIndexEntry[], bases: readonly BasePairSpec[], corpus: CivicAtlasSession,
+  ) {
+    const mergedMints: LandedMintPacket[] = [];
+    const seenCids = new Set(existingMints.map(m => m.cid));
+    const cappedActs = acts.some(a => depth === a.baseCoords.length) ? acts.slice(0, 64) : acts;
     const sliceIds = new Set<string>();
     for (const act of cappedActs) {
       if (act.sliceId) sliceIds.add(act.sliceId);
@@ -472,7 +344,7 @@ export async function mergeCivicAtlasIntoFrame(params: {
 
       const wireCid = isInsideAct ? act.actMintCid : (act.anchorMintCid ?? act.actMintCid);
       if (!wireCid || seenCids.has(wireCid)) continue;
-      const wire = session.getBlock(wireCid);
+      const wire = corpus.getBlock(wireCid);
       if (!wire) continue;
       seenCids.add(wireCid);
 
@@ -493,22 +365,18 @@ export async function mergeCivicAtlasIntoFrame(params: {
         ...landed,
         ...(!isInsideAct
           ? {
-              baseSpecs: enrichedActiveBases,
+              baseSpecs: bases,
               localC: resolveStepLocalCenter(leafPair),
               c: resolveStepLocalCenter(leafPair),
             }
           : {}),
-        civicIdPath: act.idPath,
-        civicTitle: act.title,
-        civicYear: act.year,
-        civicSectionCount: act.sectionCount,
-        civicRawXmlSha256: act.rawXmlSha256,
-      } as LandedMintPacket;
+        ...actReference(act),
+      };
 
       mergedMints.push(tagged);
 
       if (isInsideAct && act.anchorMintCid && !seenCids.has(act.anchorMintCid)) {
-        const anchorWire = session.getBlock(act.anchorMintCid);
+        const anchorWire = corpus.getBlock(act.anchorMintCid);
         if (anchorWire) {
           seenCids.add(act.anchorMintCid);
           const anchorLanded = landPersistedMint(anchorWire, {
@@ -521,17 +389,12 @@ export async function mergeCivicAtlasIntoFrame(params: {
             includeRays: false,
             ...(landingCache ? { landingCache } : {}),
           });
-          mergedMints.push({
-            ...anchorLanded,
-            civicIdPath: act.idPath,
-            civicTitle: act.title,
-            civicYear: act.year,
-            civicSectionCount: act.sectionCount,
-            civicRawXmlSha256: act.rawXmlSha256,
-          } as LandedMintPacket);
+          const anchor = { ...anchorLanded, ...actReference(act) };
+          mergedMints.push(anchor);
         }
       }
     }
+    return mergedMints;
   }
 
   // Merge single-session Populated Bases if not already populated by catalog
@@ -737,7 +600,7 @@ export async function mergeCivicAtlasIntoFrame(params: {
       }
     } else if (isSingleActView) {
       const act = directLeafActs[0]!;
-      const anchorMint = mergedMints[0];
+      const anchorMint = mergedMints.find(m => m.cid === act.actMintCid || m.cid === act.anchorMintCid);
       const originC = anchorMint?.localC ?? { re: -0.5, im: 0 };
       const g = session.getActGraph(act.idPath);
       const seen = new Set<string>();

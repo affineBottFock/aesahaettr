@@ -5,7 +5,7 @@
  * `findPrimitiveInArc`, Φ v2 `bitrev-dyadic` grooves, pure-integer micro lightcones) and
  * `numerics/` (external ray tracing, Newton + soft ball cert, Green potential G_M(c), Douady–Hubbard
  * `FrameStack` soft-rebase, arbitrary-precision perturbation tiles) into JSON-serializable
- * scene packets for `view/index.html`.
+ * scene packets for `site/index.html`.
  */
 
 import {
@@ -66,6 +66,25 @@ import {
   cutPayloadPure,
 } from "../userland/cut-pure.ts";
 import type { CachedLandingCoords } from "./landing-cache.ts";
+
+/** Optional display hints from a self-hosting CAR without saved base labels. */
+export function inferQuineLabels(records: readonly { mint: Mint }[]) {
+  const labels = new Map<string, string>();
+  const decoder = new TextDecoder();
+  for (const { mint: { place } } of records) {
+    if (place.bases.length !== 1 || place.kind !== 'tuned-leaf') continue;
+    let text: string;
+    try { text = decoder.decode(bytesFromWord(place.modelWord)).trim(); }
+    catch { continue; } // A valid address need not carry a byte-aligned text payload.
+    const base = place.bases[0]!;
+    const root = `${base.B0}:${base.B1}`;
+    const heading = text.match(/^#\s+(.+?)\s+[—–-]\s+Self-Hosting/i);
+    if (heading?.[1] && !labels.has(root)) labels.set(root, heading[1]);
+    const manifest = text.match(/\[\[([^\[\]]+)\]\]\s*·\s*sha256:[0-9a-fA-F]{64}\s*\(\d+B\)\s*·\s*base:([01]+:[01]+)/);
+    if (manifest?.[1] && manifest[2]) labels.set(`${root}/${manifest[2]}`, manifest[1].trim());
+  }
+  return labels;
+}
 
 /** Minimal structural cache interface accepted by `landPersistedMint` (browser & Node safe). */
 export type LandingCoordsCacheLike = {

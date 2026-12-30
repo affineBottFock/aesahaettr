@@ -50,7 +50,7 @@ python3 -m http.server 8080 --directory site
    HiddenServiceDir /var/lib/tor/aesa-mirror/
    HiddenServicePort 80 127.0.0.1:8080
    ```
-3. Share `http://<your-address>.onion/?room=<slug>` — visitors verify molecules locally with `aesa-verifier.wasm` and exchange `.car` archives without touching GitHub or clearnet domains.
+3. For local verification, share `http://<your-address>.onion/?atlas=off` and exchange `.car` archives offline. Leave Swarm off. The default atlas and public relays use external services; WebRTC can reveal network addresses.
 
 ### Verify the self-hosting kernel quine independently
 Anyone holding `site/aesa-core.car` (183 KiB) can recover the exact 13-file `core/` kernel without GitHub:
@@ -134,8 +134,8 @@ rm -rf /tmp/aesa-circle
 ```
 
 ### Browser workflow (`aesahaettr.com` or any static mirror)
-1. Open `https://aesahaettr.com/?room=oss-index` (or your mirror URL) — auto-joins the `$0` WebRTC + Nostr room.
-2. Drop a `SHA256SUMS` or `manifest.json` file onto `#camSphere` (or hold `Shift` while dropping any local file to mint a 0-byte `sha256:` pointer).
-3. Click **`Copy Link`** in the Swarm card to share `?room=oss-index` with another verifier.
+1. Open `https://aesahaettr.com/?room=oss-index` (or your mirror URL). The room is prefilled, not connected. For this exercise use a fresh workspace containing only material intended for public exchange.
+2. Drop a `SHA256SUMS` or `manifest.json` file onto `#camSphere` (or hold `Shift` while dropping any local file to mint a `sha256:` pointer without the payload).
+3. Use **Copy room link** to invite another verifier. For live pointer exchange, both participants must explicitly choose **Relays and workspace sync → Start two-way sync…**. This shares the whole active workspace history and future mints, merges peer updates, and can expose network addresses. Use **Disconnect** when done. **Browse room** is for [selective book sharing](./06-viewer-status.md#share-one-book-on-the-static-site), not pointer sync.
 4. Click any witnessed `sha256:` star → click **`Verify Local File`** to hash a downloaded artifact client-side (zero upload) and check **`✓ SHA-256 MATCH`** alongside independent zero-import **`aesa-verifier.wasm`** verification.
 5. Export **`.car`** at any time for offline archival, or wire a private Blind Witness Relay (`aesa relay` + `aesa watch`) when you need always-on encrypted availability across machines.

@@ -288,6 +288,31 @@ export function specsEqual(a, b) {
   return Boolean(a && b && a.length === b.length && isPrefixOf(a, b));
 }
 
+// Refreshes may finish after the user has entered another container. Never
+// install a delayed peer frame over a different route, even at the same depth.
+export function isCurrentFrame(frame) {
+  const route = frame?.enrichedSpecs;
+  return Boolean(frame && (!route || (specsEqual(route, state.baseSpecs) && route.every((step, i) =>
+    !step.label || !state.baseSpecs[i].label || step.label === state.baseSpecs[i].label))));
+}
+
+export function applyFrame(frame) {
+  if (!isCurrentFrame(frame)) return false;
+  if (frame.enrichedSpecs) state.baseSpecs = frame.enrichedSpecs;
+  state.mints = frame.mints;
+  state.projectionPlan = frame.plan;
+  state.planPortals = frame.portals;
+  state.workspaceContainers = frame.containers;
+  state.civicEdges = frame.civicEdges ?? [];
+  state.totalActiveMints = frame.totalActiveMints;
+  state.activeOffset = frame.activeOffset;
+  state.hasMoreActiveMints = frame.hasMoreActiveMints;
+  state.totalWorkspaceMints = frame.totalWorkspaceMints;
+  state.totalWorkspaceWireBytes = frame.totalWorkspaceWireBytes;
+  if (!state.mints.some(m => m.id === state.selectedMintId)) state.selectedMintId = state.mints[0]?.id ?? null;
+  return true;
+}
+
 export function isSameContainer(m) {
   return specsEqual(m.baseSpecs || [], state.baseSpecs);
 }

@@ -68,6 +68,10 @@ export function recomposeMolecules(
     readonly timelineLabel?: string;
   }>,
 ): RecomposedDocument;
+export function renderBaseDirectoryHtml(
+  portals: ReadonlyArray<{ fullLabel: string; step?: { label?: string }; passingCount?: number; descendantCount: number }>,
+  documents: ReadonlyArray<{ title?: string; label?: string; id?: string }>,
+): string;
 export function renderRecomposedDocumentHtml(recomposed: RecomposedDocument): string;
 export function formatLocalFilePointer(filename: string, sha256Hex: string, byteLength?: number): string;
 export function parseRoomSlugFromLocation(search: string, hash?: string): string | null;

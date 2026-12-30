@@ -1,434 +1,430 @@
-/**
- * Browser Swarm UI Controller (`view/swarm-ui.js`).
- *
- * Bridges the zero-server `AesaBrowserSwarm` (`../aesa-swarm.js` bundle) with the `#camSphere`
- * viewer (`backend.js`, `state.js`, `wasm-client.js`, `ui.js`).
- *
- * Every incoming CAR v1 archive or v4 wire list from a WebRTC peer or public Nostr dead-drop is
- * independently verified by:
- *   1. `aesa-verifier.wasm` (formally checked Bend 2 kernel, zero imports) when available, AND
- *   2. Layer-1 CIDv1 SHA-256 multihash + Layer-0 `core/` groove validation inside the Web Worker.
- */
+// Browsing a room never constructs the legacy workspace client. Its callbacks
+// can only be installed by the separate, confirmed two-way sync action.
+import { backend, isBrowserWorkerMode, listLocalCollections, localCollection, mountLocalCollection, unmountLocalCollection } from './backend.js';
+import { applyFrame, state, showToast } from './state.js';
+import { hexToBytes, getBrowserWasmVerifier } from './wasm-client.js';
+import { parseRoomSlugFromLocation } from './pointer-utils.js';
+import { drawOverlay, renderBreadcrumbs, renderInspector, renderMintList, renderPopulatedBasesAndResources, setContainerStack } from './ui.js';
 
-import { backend, isBrowserWorkerMode } from "./backend.js";
-import { state, showToast } from "./state.js";
-import { hexToBytes, getBrowserWasmVerifier } from "./wasm-client.js";
-import { parseRoomSlugFromLocation } from "./pointer-utils.js";
-import {
-  drawOverlay,
-  renderBreadcrumbs,
-  renderInspector,
-  renderMintList,
-  renderPopulatedBasesAndResources,
-} from "./ui.js";
+const el = id => document.getElementById(id);
+const size = n => n >= 1048576 ? `${(n / 1048576).toFixed(2)} MiB` : `${Math.ceil(n / 1024)} KiB`;
+const total = headers => size(headers.reduce((sum, h) => sum + h.bytes, 0));
+const count = (n, label) => `${n} ${label}${n === 1 ? '' : 's'}`;
+const notice = 'WebRTC may expose your IP to peers and public signaling relays.';
+let room, workspace, source, catalog, transfer, starting = false;
+let headers = [], localChoices = [], leftCatalog = false;
+const grants = new Map();
+const copies = () => catalog?.swarmItems() ?? [];
+const selected = () => headers.find(h => h.id === el('swarmPick').value);
 
-function escapeHtml(s) {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+function error(err) {
+  if (err?.name === 'AbortError') return;
+  el('swarmErr').textContent = err.message || String(err);
+  showToast(el('swarmErr').textContent, 4500);
 }
-
-let swarmModulePromise = null;
-let swarmInstance = null;
-let lastStatus = null;
-let wasmVerifyEnabled = true;
-
-function getSwarmBundleUrl() {
-  const cfg = (typeof window !== "undefined" && window.__AESA_CONFIG__) || {};
-  const rel = cfg.swarmUrl || "./aesa-swarm.js";
-  return typeof window !== "undefined" ? new URL(rel, window.location.href).href : rel;
-}
-
-async function loadSwarmModule() {
-  if (!swarmModulePromise) {
-    swarmModulePromise = import(getSwarmBundleUrl());
-  }
-  return swarmModulePromise;
-}
-
-function applyIncomingFrame(res) {
-  if (!res) return;
-  if (res.dag) state.dagSummary = res.dag;
-  if (res.frame) {
-    const fr = res.frame;
-    if (Array.isArray(fr.enrichedSpecs) && fr.enrichedSpecs.length === state.baseSpecs.length) {
-      state.baseSpecs = fr.enrichedSpecs;
-      renderBreadcrumbs();
-    }
-    if (Array.isArray(fr.mints)) state.mints = fr.mints;
-    if (fr.plan) state.projectionPlan = fr.plan;
-    if (Array.isArray(fr.portals)) state.planPortals = fr.portals;
-    if (Array.isArray(fr.containers)) state.workspaceContainers = fr.containers;
-    if (typeof fr.totalActiveMints === "number") state.totalActiveMints = fr.totalActiveMints;
-    if (typeof fr.activeOffset === "number") state.activeOffset = fr.activeOffset;
-    state.hasMoreActiveMints = Boolean(fr.hasMoreActiveMints);
-    if (typeof fr.totalWorkspaceMints === "number") state.totalWorkspaceMints = fr.totalWorkspaceMints;
-    if (typeof fr.totalWorkspaceWireBytes === "number") {
-      state.totalWorkspaceWireBytes = fr.totalWorkspaceWireBytes;
-    }
-    if (!state.mints.some((m) => m.id === state.selectedMintId)) {
-      state.selectedMintId = state.mints[0]?.id ?? null;
-    }
-  }
-  renderMintList();
-  renderPopulatedBasesAndResources();
-  renderInspector();
-  drawOverlay();
-}
-
-async function verifyWiresWithWasm(wiresHex) {
-  if (!wasmVerifyEnabled || !Array.isArray(wiresHex) || wiresHex.length === 0) {
-    return { validHex: wiresHex || [], rejected: 0 };
-  }
-  try {
-    const verifier = await getBrowserWasmVerifier();
-    const validHex = [];
-    let rejected = 0;
-    for (const hex of wiresHex) {
-      try {
-        const rep = verifier.verifyMintWire(hexToBytes(hex), { Q: 1n, r: 0n });
-        if (rep.ok && rep.consistent) {
-          validHex.push(hex);
-        } else {
-          rejected++;
-        }
-      } catch {
-        rejected++;
-      }
-    }
-    return { validHex, rejected };
-  } catch {
-    // WASM unavailable (e.g. offline/CSP) — worker still enforces Layer-0 core/ groove verification!
-    return { validHex: wiresHex, rejected: 0 };
-  }
-}
-
-export function renderSwarmStatus(status = lastStatus) {
-  lastStatus = status;
-  const badge = document.getElementById("swarmStatusBadge");
-  const hudBtn = document.getElementById("hudSwarmBtn");
-  const toggleBtn = document.getElementById("swarmToggleBtn");
-  const publishBtn = document.getElementById("swarmPublishBtn");
-  const kv = document.getElementById("swarmStatusKv");
-  const peersEl = document.getElementById("swarmPeersList");
-
-  const active = Boolean(status?.active);
-  const connected = status?.connectedPeerCount ?? 0;
-  const openRelays = status?.openRelayCount ?? 0;
-  const totalRelays = status?.relays?.length ?? 0;
-
-  if (badge) {
-    if (!active) {
-      badge.textContent = "OFFLINE";
-      badge.className = "badge";
-    } else if (connected > 0) {
-      badge.textContent = `LIVE · ${connected} P2P`;
-      badge.className = "badge ok";
-    } else if (openRelays > 0) {
-      badge.textContent = `RELAYS ${openRelays}/${totalRelays}`;
-      badge.className = "badge tl";
-    } else {
-      badge.textContent = "CONNECTING";
-      badge.className = "badge tl";
-    }
-  }
-
-  if (hudBtn) {
-    const roomTag = status?.room && status.room !== "commons" ? `${status.room} · ` : "";
-    if (!active) {
-      hudBtn.textContent = "⚡ Swarm: Off";
-      hudBtn.classList.remove("primary");
-      hudBtn.title = "Join/Leave $0 Serverless WebRTC + Nostr P2P Swarm";
-    } else if (connected > 0) {
-      hudBtn.textContent = `⚡ ${roomTag}${connected} P2P`;
-      hudBtn.classList.add("primary");
-      hudBtn.title = `Swarm room "${status.room}" — ${connected} direct WebRTC peer(s), ${openRelays}/${totalRelays} Nostr relays`;
-    } else {
-      hudBtn.textContent = `⚡ ${roomTag}${openRelays}R`;
-      hudBtn.classList.add("primary");
-      hudBtn.title = `Swarm room "${status.room}" — ${openRelays}/${totalRelays} Nostr relays listening`;
-    }
-  }
-
-  if (toggleBtn) {
-    toggleBtn.textContent = active ? "Leave Swarm" : "Join Swarm ($0)";
-    toggleBtn.classList.toggle("primary", !active);
-  }
-  if (publishBtn) {
-    publishBtn.disabled = !active;
-  }
-
-  if (kv) {
-    if (!status) {
-      kv.innerHTML = `<span class="k">Status</span><span class="v">Zero-server WebRTC + Nostr P2P mesh (click Join Swarm).</span>`;
-    } else {
-      kv.innerHTML = `
-        <span class="k">Room</span><span class="v">${escapeHtml(status.room)} · id ${escapeHtml(status.localShortId)}</span>
-        <span class="k">Nostr Relays</span><span class="v">${openRelays}/${totalRelays} open (signaling + async drops)</span>
-        <span class="k">WebRTC Tabs</span><span class="v">${connected} direct / ${status.seenPeerCount} seen</span>
-        <span class="k">Verified Sync</span><span class="v">+${status.receivedMints} mints · ${status.rejectedMints} rejected · ${status.publishedDrops} drops</span>
-        <span class="k">Last Event</span><span class="v">${escapeHtml(status.lastEventText)}</span>
-      `;
-    }
-  }
-
-  if (peersEl) {
-    const peers = status?.peers || [];
-    if (!active || peers.length === 0) {
-      peersEl.style.display = "none";
-      peersEl.innerHTML = "";
-    } else {
-      peersEl.style.display = "block";
-      peersEl.innerHTML = peers
-        .slice(0, 8)
-        .map((p) => {
-          const resPct = typeof p.resonance === "number" ? ` · ${(p.resonance * 100).toFixed(0)}% wave` : "";
-          const color =
-            p.state === "connected" ? "var(--emerald)" : p.state === "connecting" ? "var(--cyan)" : "var(--muted)";
-          return `<div class="mint-sub" style="display:flex;justify-content:space-between;gap:6px;">
-            <span style="color:${color};">● ${escapeHtml(p.shortId)}… (${escapeHtml(p.state)})</span>
-            <span>${p.mintCount}m${resPct}</span>
-          </div>`;
-        })
-        .join("");
-    }
-  }
-}
-
-function collectLocalBaseLabels() {
-  const out = {};
-  const addSpecs = (specs) => {
-    if (!Array.isArray(specs)) return;
-    let prefix = "";
-    for (const s of specs) {
-      if (!s || !s.B0 || !s.B1) continue;
-      const stepKey = `${s.B0}:${s.B1}`;
-      prefix = prefix ? `${prefix}/${stepKey}` : stepKey;
-      const lbl = (s.label || "").trim();
-      if (lbl && !/^P\d+/.test(lbl) && !/^χ\d+$/.test(lbl)) {
-        out[prefix] = lbl;
-      }
-    }
+function action(id, fn) {
+  el(id).onclick = async () => {
+    el('swarmErr').textContent = '';
+    try { await fn(); } catch (err) { error(err); }
   };
-  addSpecs(state.baseSpecs);
-  for (const c of state.workspaceContainers || []) addSpecs(c.baseSpecs);
-  for (const m of state.mints || []) addSpecs(m.baseSpecs);
-  return out;
+}
+function settings() {
+  const name = el('swarmRoomInput').value.trim().toLowerCase() || 'commons';
+  if (!/^[a-z0-9._:/-]{1,64}$/.test(name)) throw new Error('Use letters, numbers or . _ : / - in room names.');
+  const relays = [...new Set(el('swarmRelaysInput').value.split(/[\s,]+/).filter(Boolean))];
+  if (!relays.length || relays.length > 8 || relays.some(u => !/^wss?:\/\//.test(u) || !URL.canParse(u) || new URL(u).hash)) {
+    throw new Error('Enter one to eight WebSocket relay addresses.');
+  }
+  return { room: name, relays };
+}
+function position() {
+  const panel = el('swarmPanel');
+  const rect = el('hudSwarmBtn').getBoundingClientRect();
+  panel.style.left = `${Math.max(10, Math.min(innerWidth - panel.offsetWidth - 10, rect.right - panel.offsetWidth))}px`;
+  panel.style.top = `${rect.bottom + 7}px`;
+  panel.style.maxHeight = `${innerHeight - rect.bottom - 17}px`;
+}
+function showPanel() {
+  el('swarmPanel').showPopover();
+  position();
+}
+function renderAvailability(cached) {
+  const online = room.openRelays > 0;
+  const local = new Set(cached.map(item => item.header.sha256));
+  const available = h => local.has(h.sha256) || (online && room.providers(h).length > 0);
+  const book = selected();
+  const fresh = newHeaders().length;
+  let message;
+  if (room.connecting) message = 'Connecting to relays…';
+  else if (!online) message = 'No relay connected. Retry or disconnect to change relays. Tab copies still work.';
+  else if (headers.length) message = `${count(headers.length, 'book')} · ${total(headers)} · Offers do not guarantee a live peer.`;
+  else if (fresh) message = `${count(fresh, 'new book')} available to mount.`;
+  else if (grants.size) message = 'No other books offered yet. Keep this tab open while sharing.';
+  else message = 'No books offered yet. Open a Many Copies library in Sources, then choose Share here.';
+  el('swarmInventory').textContent = message;
+  el('swarmRetry').hidden = online || room.connecting;
+  el('swarmRefresh').hidden = !fresh || !online;
+  el('swarmRefresh').disabled = Boolean(transfer);
+  el('swarmPick').parentElement.hidden = el('swarmOpen').parentElement.hidden = !book;
+  el('swarmCache').parentElement.hidden = !book;
+  el('swarmPick').disabled = Boolean(transfer);
+  el('swarmShare').disabled = el('swarmReseed').disabled = !online;
+  el('swarmOpen').disabled = el('swarmSave').disabled = Boolean(transfer) || !book || !available(book);
+  const allAvailable = headers.every(available);
+  el('swarmFolder').disabled = Boolean(transfer) || !book || !allAvailable;
+  const detail = el('swarmItemStatus');
+  detail.hidden = !book;
+  if (!book) return;
+  const status = local.has(book.sha256) ? 'Verified in this tab. No download needed.'
+    : !online ? 'Reconnect to fetch this book.'
+    : !available(book) ? 'No current offer for this book. Wait for a peer to share it again.'
+    : 'Fetch only this book with Open or Save.';
+  detail.textContent = status + (!allAvailable && !el('swarmFolder').hidden ? ' Save all requires every book to be available.' : '');
+}
+function render() {
+  const status = workspace?.getStatus();
+  const active = Boolean(room || workspace);
+  const open = room?.openRelays ?? status?.openRelayCount ?? 0;
+  const sharing = Boolean(workspace || grants.size);
+  const mode = workspace ? 'Two-way sync' : room ? (sharing ? 'Sharing' : 'Listen') : 'Off';
+  const button = el('hudSwarmBtn');
+  const connection = !active ? 'Off' : room && !open ? (room.connecting ? 'Connecting…' : 'Offline') : `${open}R`;
+  button.textContent = `Swarm ${sharing ? '↑ ' : ''}${transfer ? `↓ ${transfer.pct}%` : connection}`;
+  button.toggleAttribute('data-sharing', sharing);
+  button.title = `${mode} · Room and sharing`;
+  el('swarmStatusBadge').textContent = mode;
+  el('swarmStatusKv').textContent = active ? `${mode} · ${room?.room ?? status.room} · ${count(open, 'relay')} · ${count(room?.connections ?? status.connectedPeerCount, 'peer link')}${workspace ? ` · +${status.receivedMints} mints · ${status.publishedDrops} published` : ''}` : 'Off · Nothing shared';
+  el('swarmToggleBtn').textContent = active ? 'Disconnect' : 'Browse room';
+  el('swarmToggleBtn').disabled = starting;
+  el('swarmRoomInput').disabled = el('swarmRelaysInput').disabled = el('swarmWorkspace').disabled = active || starting;
+  el('swarmWorkspaceTools').hidden = !workspace;
+  el('swarmAvailable').hidden = el('swarmSharing').hidden = !room;
+  el('swarmTransfer').hidden = !transfer;
+  if (!room) return;
+  const cached = copies();
+  el('swarmRefresh').textContent = leftCatalog && !catalog ? 'Mount offers' : 'Include new offers';
+  const items = el('swarmPick');
+  const previous = items.value;
+  items.replaceChildren(...headers.map(h => new Option(`${h.title} · ${size(h.bytes)} · ${count(room.providers(h).length, 'offer')}`, h.id)));
+  if (headers.some(h => h.id === previous)) items.value = previous;
+  renderAvailability(cached);
+  el('swarmCache').textContent = `In tab: ${cached.length} · ${total(cached.map(i => i.header))}`;
+  el('swarmClear').disabled = Boolean(transfer) || !cached.length;
+  el('swarmShared').replaceChildren(...[...grants.values()].map(({ item }) => {
+    const row = document.createElement('div'), label = document.createElement('span'), stop = document.createElement('button');
+    row.className = 'swarm-line';
+    label.textContent = `${item.header.title} · ${size(item.header.bytes)}`;
+    stop.className = 'btn'; stop.textContent = 'Stop';
+    stop.onclick = () => revoke(g => g.item === item);
+    row.append(label, stop);
+    return row;
+  }));
+  if (!grants.size) el('swarmShared').textContent = 'Nothing shared. Your files stay private.';
+  const local = el('swarmLocal');
+  const choice = local.value;
+  localChoices = [];
+  for (const name of listLocalCollections()) {
+    const collection = localCollection(name);
+    if (collection === catalog || !collection.swarmItems) continue;
+    try {
+      const items = collection.swarmItems().filter(i => !grants.has(i.header.sha256));
+      if (items.length > 1) localChoices.push({ name, items, label: `${name} · all ${items.length}` });
+      for (const item of items) localChoices.push({ name, items: [item], label: item.header.title });
+    } catch (err) { el('swarmErr').textContent = err.message; }
+  }
+  local.replaceChildren(...localChoices.map(c => new Option(c.label, `${c.name}:${c.items.length}:${c.items[0].header.sha256}`)));
+  if (localChoices.some((_, i) => local.options[i].value === choice)) local.value = choice;
+  local.parentElement.hidden = !localChoices.length;
+  el('swarmReseed').hidden = !cached.some(i => !grants.has(i.header.sha256));
 }
 
-async function ensureSwarmInstance() {
-  if (swarmInstance) return swarmInstance;
-  const mod = await loadSwarmModule();
-  swarmInstance = new mod.AesaBrowserSwarm({
-    getLocalState: () => ({
-      headCid: state.dagSummary?.headCid ?? null,
-      mintCount: state.totalWorkspaceMints || state.dagSummary?.activeMintCount || state.mints.length,
-      spectrum: state.dagSummary?.activeSpectrum ?? state.dagSummary?.latestSpectrum ?? null,
-      baseLabels: collectLocalBaseLabels(),
-    }),
+function share(choice) {
+  if (!choice?.items.length || !room) return;
+  const { name, items, label } = choice;
+  if (!window.confirm(`Share ${label} (${total(items.map(i => i.header))}) in “${room.room}”? Public relays may keep these headers. Peers can request the selected contents. ${notice} Only share material you have permission to distribute.`)) return;
+  const next = new Map(grants);
+  for (const item of items) next.set(item.header.sha256, { item, name });
+  room.setSharing([...next.values()].map(g => g.item));
+  for (const [key, grant] of next) grants.set(key, grant);
+  render();
+}
+function revoke(matches) {
+  let changed = false;
+  for (const [key, grant] of grants) if (matches(grant)) { grants.delete(key); changed = true; }
+  if (changed) room?.setSharing([...grants.values()].map(g => g.item));
+  render();
+}
+function newHeaders() {
+  const seen = new Set(headers.map(h => h.id));
+  return room.offers.filter(h => !seen.has(h.id) && seen.add(h.id));
+}
+async function refreshSky(leaving = false) {
+  await setContainerStack(leaving ? [] : state.baseSpecs, 'force', { resetFlight: leaving, skipVisitEmit: true });
+}
+async function mountOffers(clear = false) {
+  const session = room;
+  const next = clear ? headers : [...headers, ...newHeaders()];
+  if (!session || !next.length || transfer) return;
+  const name = `${source.label} · ${session.room}`;
+  if (localCollection(name) && localCollection(name) !== catalog) throw new Error('Collection name already in use.');
+  const mounted = await source.mount(next, h => fetchForReader(session, h), state.workspaceContainers, name, clear ? undefined : catalog);
+  if (room !== session || transfer) return;
+  if (clear) revoke(g => g.name === name);
+  leftCatalog = false;
+  headers = next;
+  catalog = mounted;
+  mountLocalCollection(mounted);
+  render();
+  await refreshSky();
+}
+function changed() {
+  if (!room) return;
+  render();
+  if (!catalog && room.offers.length && !leftCatalog) void mountOffers().catch(error);
+}
+function disconnect() {
+  const old = room, sync = workspace, previous = catalog;
+  room = workspace = catalog = null;
+  transfer?.controller.abort();
+  grants.clear(); headers = []; localChoices = []; leftCatalog = false;
+  el('swarmAutoPublishChk').checked = false;
+  old?.stop(); sync?.stop();
+  if (previous && localCollection(previous.name) === previous) {
+    unmountLocalCollection(previous.name);
+    void refreshSky(state.baseSpecs[0]?.label === previous.name).catch(error);
+  }
+  for (const id of ['swarmPick', 'swarmLocal', 'swarmShared']) el(id).replaceChildren();
+  render();
+}
+async function start(twoWay) {
+  if (starting || workspace || room) return;
+  const opts = settings();
+  const active = state.dagSummary?.activeWorkspace;
+  if (twoWay && !window.confirm(`Two-way sync “${active}” (${state.dagSummary?.activeMintCount ?? 0} mints) with public room “${opts.room}”? This exposes the head and spectrum, serves the full workspace history and future mints, and merges peer and relay updates automatically. ${notice}`)) return;
+  starting = true;
+  render();
+  try {
+    const mod = await import(new URL(window.__AESA_CONFIG__.swarmUrl, location.href).href);
+    if (twoWay) {
+      if (active !== state.dagSummary?.activeWorkspace) throw new Error('Workspace changed.');
+      workspace = workspaceClient(mod, active);
+      workspace.start({ ...opts, mode: 'workspace' });
+    } else {
+      source = (await import('./sky-inquiry.js')).roomSource;
+      room = new mod.ItemRoom(opts.room, opts.relays, { validate: source.validate, changed });
+    }
+  } catch (err) { disconnect(); throw err; }
+  finally { starting = false; render(); }
+}
+
+async function runTransfer(session, task) {
+  if (session !== room || !session) throw new Error('Room closed.');
+  if (transfer) throw new Error('Another transfer is running.');
+  const job = { controller: new AbortController(), pct: 0 };
+  transfer = job;
+  render();
+  try { return await task(job); }
+  finally {
+    transfer = null;
+    render();
+  }
+}
+async function request(job, h, prefix = '') {
+  const signal = job.controller.signal;
+  signal.throwIfAborted();
+  const cached = copies().find(i => i.header.sha256 === h.sha256);
+  if (cached) return cached.read();
+  const progress = loaded => {
+    job.pct = Math.floor(100 * loaded / h.bytes);
+    el('swarmProgress').textContent = `${prefix}${h.title} · ${size(loaded)} / ${size(h.bytes)}`;
+    el('hudSwarmBtn').textContent = `Swarm ${grants.size ? '↑ ' : ''}↓ ${job.pct}%`;
+    if (job.reader) window.dispatchEvent(new CustomEvent('aesa:item-progress', { detail: {
+      id: h.id, label: h.title, loaded, total: h.bytes, cancel: () => job.controller.abort(),
+    } }));
+  };
+  progress(0);
+  return room.fetchItem(h, signal, progress);
+}
+async function fetchForReader(session, h) {
+  if (session !== room || !session.openRelays) throw new Error('Open Swarm and reconnect to the room before fetching this book.');
+  if (!session.providers(h).length) throw new Error('No current offers. Retry when a peer shares this item.');
+  if (!window.confirm(`Fetch ${h.title} (${size(h.bytes)}) from “${session.room}” into this tab? ${notice} Use Swarm → Save as to keep a file.`)) throw new Error('Download canceled.');
+  return runTransfer(session, job => { job.reader = true; return request(job, h); });
+}
+
+// Picker calls must happen in the click task. No network fallback after a
+// canceled picker. A folder job verifies and commits one portable item at a
+// time, never pushing the batch through IndexedDB or the tab's reading cache.
+function initDownloads() {
+  const picker = typeof window.showSaveFilePicker === 'function';
+  el('swarmFolder').hidden = typeof window.showDirectoryPicker !== 'function';
+  if (!picker) el('readerSaveItem').textContent = el('swarmSave').textContent = 'Download';
+  window.addEventListener('aesa:save-item', ({ detail }) => {
+    const h = headers.find(h => h.id === detail.id && h.sha256 === detail.sha256);
+    if (h && room) void saveItems([h], false).catch(error);
+  });
+  action('swarmSave', () => saveItems([selected()], false));
+  action('swarmFolder', () => saveItems(headers.slice(), true));
+
+  async function saveItems(items, batch) {
+    const session = room;
+    const filename = h => `aesa-${h.title.replace(/[^a-z0-9_-]+/gi, '-').slice(0, 64)}-${h.sha256.slice(0, 12)}${source.extension}`;
+    const missing = items.filter(h => !copies().some(c => c.header.sha256 === h.sha256));
+    if (missing.length && !session.openRelays) throw new Error('Open Swarm and reconnect to the room before fetching missing items.');
+    if (missing.some(h => !session.providers(h).length)) throw new Error('Some items have no current offers. Select an available item instead.');
+    if (missing.length && !window.confirm(`Fetch ${batch ? `${missing.length} items` : missing[0].title} (${total(missing)}) from “${session.room}” for disk only? ${notice}`)) return;
+    await runTransfer(session, async job => {
+      const signal = job.controller.signal;
+      el('swarmProgress').textContent = 'Choose a destination…';
+      const folder = batch ? await window.showDirectoryPicker({ mode: 'readwrite', id: 'aesa-room' }) : null;
+      const target = !batch && picker ? await window.showSaveFilePicker({ suggestedName: filename(items[0]), id: 'aesa-room',
+        types: [{ description: 'Sources file', accept: { [source.mime]: [source.extension] } }] }) : null;
+      let saved = 0;
+      try {
+        // Check before spending bandwidth, then check again before creation.
+        async function ensureFree(name) {
+          try { await folder.getFileHandle(name); throw new Error(`${name} already exists. Choose an empty folder.`); }
+          catch (err) { if (err.name !== 'NotFoundError') throw err; }
+        }
+        if (folder) for (const h of items) await ensureFree(filename(h));
+        for (const h of items) {
+          signal.throwIfAborted();
+          const name = filename(h);
+          const bytes = await request(job, h, batch ? `${saved + 1}/${items.length} · ` : '');
+          const data = await source.portable(h, bytes);
+          signal.throwIfAborted();
+          let file = target;
+          if (folder) {
+            await ensureFree(name);
+            signal.throwIfAborted();
+            file = await folder.getFileHandle(name, { create: true });
+          }
+          if (file) {
+            const writer = await file.createWritable({ mode: 'exclusive' });
+            try {
+              signal.throwIfAborted();
+              await writer.write(data);
+              signal.throwIfAborted();
+              await writer.close();
+            } catch (err) { await writer.abort().catch(() => {}); throw err; }
+          } else {
+            const { downloadSky } = await import('./sky-inquiry.js');
+            signal.throwIfAborted();
+            downloadSky(data, source.mime, name);
+          }
+          saved++;
+        }
+      } catch (err) {
+        if (saved) throw new Error(`${saved} of ${items.length} saved. ${err.message}`);
+        throw err;
+      }
+      showToast(`${folder || target ? `Saved ${saved}` : 'Download requested'} · Reopen through Sources.`);
+    });
+  }
+}
+
+function workspaceClient(mod, active) {
+  const current = () => workspace === client && state.dagSummary?.activeWorkspace === active;
+  const options = label => ({ note: `Swarm: ${label}`, baseSpecs: state.baseSpecs,
+    timelineModulus: state.lensModulus.toString(), timelineResidue: state.lensResidue.toString() });
+  function apply(res) {
+    if (current()) {
+      state.dagSummary = res.dag;
+      if (applyFrame(res.frame)) {
+        renderBreadcrumbs(); renderMintList(); renderPopulatedBasesAndResources(); renderInspector(); drawOverlay();
+      }
+    }
+    return res.imported;
+  }
+  const client = new mod.AesaBrowserSwarm({
+    getLocalState: () => ({ headCid: state.dagSummary?.headCid ?? null,
+      mintCount: state.dagSummary?.activeMintCount ?? 0, spectrum: state.dagSummary?.activeSpectrum ?? null }),
     exportLocalCar: async () => {
-      if (!isBrowserWorkerMode) return null;
-      const out = await backend.dagExportCar();
-      return out?.bytes instanceof Uint8Array ? out.bytes : null;
+      const out = await backend.dagExportCar({ includeMedia: false });
+      return current() && out.workspace === active ? out.bytes : null;
     },
     exportRecentWiresHex: async () => {
-      if (!isBrowserWorkerMode) return [];
       const out = await backend.dagExportWires(64);
-      return Array.isArray(out?.wiresHex) ? out.wiresHex : [];
+      return current() ? out.wiresHex : [];
     },
-    importVerifiedCar: async (carBytes, sourceLabel, baseLabels) => {
-      const res = await backend.dagImportCar(carBytes, {
-        note: `Swarm CAR from ${sourceLabel}`,
-        baseSpecs: state.baseSpecs,
-        timelineModulus: state.lensModulus.toString(),
-        timelineResidue: state.lensResidue.toString(),
-        ...(baseLabels ? { baseLabels } : {}),
-      });
-      const importedWires = res?.imported?.importedWiresHex || [];
-      let wasmRejected = 0;
-      if (importedWires.length > 0) {
-        const w = await verifyWiresWithWasm(importedWires);
-        wasmRejected = w.rejected;
-      }
-      const importedMints = res?.imported?.importedMints ?? 0;
-      const rejectedMints = (res?.imported?.rejectedMints ?? 0) + wasmRejected;
-      if (importedMints > 0) {
-        applyIncomingFrame(res);
-        showToast(`⚡ Swarm (${sourceLabel}): +${importedMints} verified mint${importedMints === 1 ? "" : "s"} ✓`, 4000);
-      }
-      return { importedMints, rejectedMints };
+    importVerifiedCar: async (bytes, label) => {
+      if (!current()) throw new Error('Workspace closed.');
+      return apply(await backend.dagImportCar(bytes, options(label)));
     },
-    importVerifiedWires: async (wiresHex, sourceLabel, baseLabels) => {
-      const { validHex, rejected: wasmRejected } = await verifyWiresWithWasm(wiresHex);
-      if (validHex.length === 0) {
-        return { importedMints: 0, rejectedMints: wasmRejected };
-      }
-      const res = await backend.importWires(validHex, {
-        note: `Swarm wires from ${sourceLabel}`,
-        baseSpecs: state.baseSpecs,
-        timelineModulus: state.lensModulus.toString(),
-        timelineResidue: state.lensResidue.toString(),
-        ...(baseLabels ? { baseLabels } : {}),
-      });
-      const importedMints = res?.imported?.importedMints ?? 0;
-      const rejectedMints = (res?.imported?.rejectedMints ?? 0) + wasmRejected;
-      if (importedMints > 0) {
-        applyIncomingFrame(res);
-        showToast(`⚡ Swarm (${sourceLabel}): +${importedMints} verified star${importedMints === 1 ? "" : "s"} ✓`, 4000);
-      }
-      return { importedMints, rejectedMints };
+    importVerifiedWires: async (wires, label) => {
+      const verifier = await getBrowserWasmVerifier().catch(() => null);
+      if (!current()) throw new Error('Workspace closed.');
+      const valid = verifier ? wires.filter(hex => {
+        try { const result = verifier.verifyMintWire(hexToBytes(hex), { Q: 1n, r: 0n }); return result.ok && result.consistent; }
+        catch { return false; }
+      }) : wires;
+      const res = valid.length ? apply(await backend.importWires(valid, options(label))) : { importedMints: 0, rejectedMints: 0 };
+      return { importedMints: res.importedMints, rejectedMints: res.rejectedMints + wires.length - valid.length };
     },
-    onStatus: (st) => {
-      renderSwarmStatus(st);
-    },
+    onStatus: render,
   });
-  return swarmInstance;
+  return client;
 }
-
-export async function toggleBrowserSwarm(forceOn = null) {
-  if (!isBrowserWorkerMode) {
-    showToast("Serverless browser swarm runs in static worker mode (site/). Local Node uses `aesa mesh`.", 4500);
-    return;
-  }
-  const errEl = document.getElementById("swarmErr");
-  if (errEl) errEl.textContent = "";
-
-  try {
-    const sw = await ensureSwarmInstance();
-    const currentlyActive = sw.getStatus().active;
-    const roomInput = document.getElementById("swarmRoomInput");
-    const relaysInput = document.getElementById("swarmRelaysInput");
-    const room = roomInput ? roomInput.value.trim() || "commons" : "commons";
-    const nextActive = forceOn === null ? !currentlyActive : Boolean(forceOn);
-    if (!nextActive) {
-      sw.stop();
-      showToast("Disconnected from P2P swarm.");
-      return;
-    }
-
-    const relays = relaysInput
-      ? relaysInput.value
-          .split(/[\s,]+/)
-          .map((s) => s.trim())
-          .filter(Boolean)
-      : undefined;
-    sw.start({ room, relays });
-    showToast(`Joining $0 P2P swarm room "${room}" via public Nostr + WebRTC…`, 4000);
-  } catch (err) {
-    if (errEl) errEl.textContent = String(err?.message || err);
-    showToast(`Swarm error: ${err?.message || err}`, 5000);
-  }
-}
-
-export async function publishToSwarmNow() {
-  if (!swarmInstance || !swarmInstance.getStatus().active) {
-    showToast("Join the swarm first to publish your sky!");
-    return;
-  }
-  const r = await swarmInstance.announceLocalUpdate({ publishDeadDrop: true });
-  showToast(
-    `Published sky to ${r.rtcPeersNotified} WebRTC peer(s) & ${r.relaysPublished} Nostr relay(s) ✓`,
-    4000,
-  );
-}
-
-/** Notify active swarm after local minting/ingesting (no-op if swarm is offline). */
-export function notifySwarmLocalMint(wiresHex = undefined) {
-  if (!swarmInstance || !swarmInstance.getStatus().active) return;
-  const autoChk = document.getElementById("swarmAutoPublishChk");
-  const publishDeadDrop = autoChk ? Boolean(autoChk.checked) : true;
-  void swarmInstance
-    .announceLocalUpdate({
-      publishDeadDrop,
-      ...(Array.isArray(wiresHex) && wiresHex.length > 0 ? { wiresHex } : {}),
-    })
-    .catch(() => {});
-}
-
-export function getActiveSwarmRoom() {
-  if (swarmInstance && swarmInstance.getStatus().active) {
-    return swarmInstance.getStatus().room;
-  }
-  const roomInput = document.getElementById("swarmRoomInput");
-  const fromInput = (roomInput?.value || "").trim();
-  return fromInput || null;
-}
-
-export function buildSwarmRoomUrl(roomOverride = null) {
-  const room = (roomOverride || getActiveSwarmRoom() || "commons").trim();
-  const url = new URL(window.location.href);
-  url.searchParams.set("room", room);
-  url.hash = "";
-  return url.toString();
-}
-
-export async function copySwarmRoomLink() {
-  const room = (document.getElementById("swarmRoomInput")?.value || "").trim() || "commons";
-  const link = buildSwarmRoomUrl(room);
-  try {
-    await navigator.clipboard.writeText(link);
-    showToast(`Copied room link (?room=${room}) — anyone opening it auto-joins! 🔗`, 4500);
-  } catch {
-    showToast(link, 5000);
-  }
+export function notifySwarmLocalMint(wiresHex) {
+  if (!workspace || !Array.isArray(wiresHex) || !wiresHex.length) return;
+  void workspace.announceLocalUpdate({ wiresHex, publishDeadDrop: el('swarmAutoPublishChk').checked }).catch(error);
 }
 
 export function initSwarmControls() {
-  const toggleBtn = document.getElementById("swarmToggleBtn");
-  const publishBtn = document.getElementById("swarmPublishBtn");
-  const copyLinkBtn = document.getElementById("swarmCopyLinkBtn");
-  const hudBtn = document.getElementById("hudSwarmBtn");
-  const wasmChk = document.getElementById("swarmWasmChk");
-  const roomInput = document.getElementById("swarmRoomInput");
-
-  if (wasmChk) {
-    wasmVerifyEnabled = Boolean(wasmChk.checked);
-    wasmChk.addEventListener("change", () => {
-      wasmVerifyEnabled = Boolean(wasmChk.checked);
-    });
-  }
-  toggleBtn?.addEventListener("click", () => {
-    void toggleBrowserSwarm(null);
-  });
-  hudBtn?.addEventListener("click", () => {
-    void toggleBrowserSwarm(null);
-  });
-  publishBtn?.addEventListener("click", () => {
-    void publishToSwarmNow();
-  });
-  copyLinkBtn?.addEventListener("click", () => {
-    void copySwarmRoomLink();
-  });
-
-  // Pressing Enter in the room field while active immediately switches rooms (rejoins the new room!)
-  const rejoinIfActive = () => {
-    if (swarmInstance && swarmInstance.getStatus().active) {
-      const nextRoom = (roomInput?.value || "").trim() || "commons";
-      if (nextRoom !== swarmInstance.getStatus().room) {
-        void toggleBrowserSwarm(true);
-      }
-    }
+  if (!isBrowserWorkerMode) return;
+  const panel = el('swarmPanel');
+  panel.addEventListener('keydown', e => e.stopPropagation());
+  panel.ontoggle = () => {
+    el('hudSwarmBtn').setAttribute('aria-expanded', String(panel.matches(':popover-open')));
+    if (panel.matches(':popover-open')) { render(); position(); }
   };
-  roomInput?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      if (swarmInstance && swarmInstance.getStatus().active) {
-        rejoinIfActive();
-      } else {
-        void toggleBrowserSwarm(true);
-      }
-    }
+  window.addEventListener('resize', position);
+  el('hudSwarmBtn').setAttribute('popovertarget', panel.id);
+  action('swarmSettingsBtn', showPanel);
+  action('swarmToggleBtn', () => room || workspace ? disconnect() : start(false));
+  action('swarmWorkspace', () => start(true));
+  action('swarmCopyLinkBtn', async () => {
+    const url = new URL(location.pathname, location.origin);
+    url.searchParams.set('room', settings().room);
+    try { await navigator.clipboard.writeText(url.href); showToast('Room link copied. Opening it does not connect.'); }
+    catch { showToast(url.href, 7000); }
   });
-  roomInput?.addEventListener("change", rejoinIfActive);
-
-  renderSwarmStatus(null);
-
-  // Zero-click URL room entry: `?room=<slug>` or `#room=<slug>` auto-fills & joins the swarm!
-  const urlRoom = parseRoomSlugFromLocation(window.location.search, window.location.hash);
-  if (urlRoom && isBrowserWorkerMode) {
-    if (roomInput) roomInput.value = urlRoom;
-    void toggleBrowserSwarm(true);
-  }
+  action('swarmPublishBtn', async () => {
+    if (!workspace || !window.confirm(`Publish workspace data to public relays in “${workspace.getStatus().room}”? Copies may persist after disconnect.`)) return;
+    const sent = await workspace.publishDeadDrop();
+    showToast(`Sent to ${sent} relays.`);
+  });
+  el('swarmAutoPublishChk').onchange = e => {
+    if (e.target.checked && (!workspace || !window.confirm('Publish future mints to public relays until disconnect? Copies may persist.'))) e.target.checked = false;
+  };
+  action('swarmRetry', () => { room.retryRelays(); render(); });
+  el('swarmPick').onchange = () => renderAvailability(copies());
+  action('swarmRefresh', () => mountOffers());
+  action('swarmClear', () => mountOffers(true));
+  action('swarmShare', () => share(localChoices[el('swarmLocal').selectedIndex]));
+  action('swarmReseed', () => {
+    const items = copies().filter(i => !grants.has(i.header.sha256));
+    share({ name: catalog.name, items, label: items.map(i => i.header.title).join(', ') });
+  });
+  action('swarmOpen', () => {
+    const ref = catalog.search('', { documentId: selected().id })[0].ref;
+    panel.hidePopover();
+    window.dispatchEvent(new CustomEvent('aesa:open-document', { detail: ref }));
+  });
+  action('swarmCancel', () => transfer?.controller.abort());
+  initDownloads();
+  window.addEventListener('aesa:workspace-changing', () => { if (workspace) disconnect(); });
+  window.addEventListener('aesa:collection-mounted', render);
+  window.addEventListener('aesa:collection-removed', ({ detail: name }) => {
+    const replacedRoom = catalog?.name === name && localCollection(name) === catalog;
+    if (catalog?.name === name && !replacedRoom) {
+      transfer?.controller.abort(); catalog = null; headers = []; leftCatalog = true;
+    }
+    if (!replacedRoom) revoke(g => g.name === name);
+  });
+  window.addEventListener('aesa:item-loaded', render);
+  window.addEventListener('pagehide', disconnect);
+  render();
+  const slug = parseRoomSlugFromLocation(location.search, location.hash);
+  if (slug) { el('swarmRoomInput').value = slug; showPanel(); }
 }

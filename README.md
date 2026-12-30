@@ -12,6 +12,10 @@
 
 **The DB is its own interface.** In the sky, open **Theatre** ([standalone](https://aesahaettr.com/theatre.html) or inside `#camSphere`) and choose **Act III**. Switch from **Canonical** to **By observer**. The references to Bree’s and Dale’s decisions move into different neighbourhoods. The water survey they both read is still one record. Select a star to trace its inputs, or open **Sources** to drop local files, CARs, or URLs into the same sky, compare two stars, select exact passages, and exchange portable offline inquiry notes (`aesa-sky-inquiry-v1`).
 
+**Got a book room link?** Choose **Browse room**, pick a title and **Open in tab**. No library file or workspace sync needed. To help the next reader, choose **Re-seed tab copies…** and keep the tab open. [Share a Many Copies collection](./docs/06-viewer-status.md#share-one-book-on-the-static-site) or [add your own short text](./docs/06-viewer-status.md#contribute-a-short-text). Opening a room link alone does not join or publish anything.
+
+**Read locally.** Open a Many Copies `library.json` by itself in **Sources**. Press `Ctrl/Cmd+K` to search the books and loaded UK indexes together. Swarm can stay off.
+
 *Press `B` outside the Theatre to toggle Black Sky. Changing the view leaves the addresses intact.*
 
 **tldr:** Core spec ([`laws.md`](./mvp-0/spec/laws.md) · [`conventions.md`](./mvp-0/spec/conventions.md) · [`glossary.md`](./mvp-0/spec/glossary.md)) · [Paper](./PAPER.md) · [Chronoscope](./CHRONOSCOPE.md) · [WASM verifier](https://aesahaettr.com/verify.html) · [Implementation](./mvp-0/README.md)
@@ -69,7 +73,7 @@ bash mvp-0/scripts/demo-chronoscope-offline.sh
 - **Two Acts of Parliament.** In the synthetic teaching example both say “Community law”. A later instruction removes “or with EU law” from Scotland’s text; a different one removes Northern Ireland’s whole §24(1)(b). Look for `discrepancy_found`: the replay checks both instructions, but the example lacks the intermediate editions.
 - **This repository.** A simulated edit to one source file flags one of seven documented capabilities for review. Repeating the observation flags none. The demo identifies what to recheck; it doesn’t run those tests.
 
-[Read the UK audit and replay two real cases](./docs/uk-audit/report.md) · [Inspect the evidence and the limits of the check](./CHRONOSCOPE.md) · [Browse the live UK Law Atlas](https://aesahaettr.com) via **Law Atlas** inside the viewer. The live atlas fetches data; the demo uses bundled excerpts.
+[Read the UK audit and replay two real cases](./docs/uk-audit/report.md) · [Inspect the evidence and the limits of the check](./CHRONOSCOPE.md) · [Browse the live UK Law Atlas](https://aesahaettr.com) via **Search** inside the viewer. The live atlas fetches data; the demo uses bundled excerpts.
 
 **Check the implementation.** From `mvp-0/`, run `npm ci` followed by `npm run --silent verify:substrate`. The [conformance guide](./docs/08-conformance.md) explains the finite experiments, raw benchmark samples and what a passing run cannot establish.
 

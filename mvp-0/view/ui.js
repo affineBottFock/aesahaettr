@@ -1,6 +1,7 @@
 // UI Panels, HUD, Inspector, Breadcrumbs, Populated Bases, Mint/API Actions & Replay
 
-import { backend, prefetchCivicAct, resolveMediaContentUrl } from "./backend.js";
+import { backend, resolveMediaContentUrl } from "./backend.js";
+import { documentForMint } from './civic-document.js';
 import {
   getBrowserWasmVerifier,
   hexToBytes,
@@ -15,6 +16,7 @@ import {
   parseMarkdownNote,
   parseSha256SumsManifest,
   recomposeMolecules,
+  renderBaseDirectoryHtml,
   renderRecomposedDocumentHtml,
   sha256HexClient,
 } from "./pointer-utils.js";
@@ -43,6 +45,8 @@ import {
   MAX_IN_BASE_RHO,
   aimCameraAtCamDir,
   aimCameraAtDir,
+  applyFrame,
+  isCurrentFrame,
   baseSpecsKey,
   boostSkyCameraZ,
   complexToS2,
@@ -222,18 +226,19 @@ export async function flyHyperbolic(stepRho, allowDiscovery = false) {
         approach.opened = true;
         state.lastHandoffAt = now;
         state.keysDown.clear();
-        if (mint.civicIdPath) {
+        const ref = documentForMint(mint);
+        if (ref) {
           drawOverlay(); // Clear the approach hint even with reader camera sync off.
-          window.dispatchEvent(new CustomEvent('aesa:open-civic-act', { detail: { idPath: mint.civicIdPath } }));
+          window.dispatchEvent(ref.openEvent?.() ?? new CustomEvent('aesa:open-document', { detail: ref }));
         } else {
           selectMint(mint.id);
           toggleBaseDocumentMinimized(false);
           toggleBaseDocumentOverlay(true);
           document.querySelector('#docBody .active-star')?.scrollIntoView({ block:'center' });
         }
-      } else if (mint.civicIdPath && travel >= PORTAL_ENTER_RHO * .4 && !approach.prefetched) {
+      } else if (travel >= PORTAL_ENTER_RHO * .4 && !approach.prefetched) {
         approach.prefetched = true;
-        prefetchCivicAct(mint.civicIdPath);
+        documentForMint(mint)?.prefetch?.();
       }
       return;
     }
@@ -701,6 +706,7 @@ export async function switchWorkspace(name) {
   state.dagSummary = data.dag || null;
   state.projectionPlan = data.plan || null;
   state.planPortals = data.portals || [];
+  state.civicEdges = data.civicEdges ?? [];
   state.workspaceContainers = data.containers || [];
   state.totalActiveMints = data.totalActiveMints ?? state.mints.length;
   state.activeOffset = data.activeOffset ?? 0;
@@ -748,16 +754,7 @@ export async function handleBrokerDiscover() {
     });
     const d = data.discovered;
     if (data.dag) state.dagSummary = data.dag;
-    if (data.frame) {
-      const fr = data.frame;
-      if (Array.isArray(fr.mints)) state.mints = fr.mints;
-      if (fr.plan) state.projectionPlan = fr.plan;
-      if (Array.isArray(fr.portals)) state.planPortals = fr.portals;
-      if (Array.isArray(fr.containers)) state.workspaceContainers = fr.containers;
-      if (typeof fr.totalActiveMints === "number") state.totalActiveMints = fr.totalActiveMints;
-      if (typeof fr.totalWorkspaceMints === "number") state.totalWorkspaceMints = fr.totalWorkspaceMints;
-      if (typeof fr.totalWorkspaceWireBytes === "number") state.totalWorkspaceWireBytes = fr.totalWorkspaceWireBytes;
-    }
+    if (applyFrame(data.frame)) renderBreadcrumbs();
     const okCount = (d.synced || []).filter((x) => x.ok).length;
     const totalImported = (d.synced || []).reduce((acc, x) => acc + (x.importedMints || 0), 0);
     if (badge) {
@@ -818,21 +815,7 @@ export async function handlePeerSyncPull() {
     const s = data.sync;
     state.lastSyncResult = s;
     if (data.dag) state.dagSummary = data.dag;
-    if (data.frame) {
-      const fr = data.frame;
-      if (Array.isArray(fr.mints)) state.mints = fr.mints;
-      if (fr.plan) state.projectionPlan = fr.plan;
-      if (Array.isArray(fr.portals)) state.planPortals = fr.portals;
-      if (Array.isArray(fr.containers)) state.workspaceContainers = fr.containers;
-      if (typeof fr.totalActiveMints === "number") state.totalActiveMints = fr.totalActiveMints;
-      if (typeof fr.activeOffset === "number") state.activeOffset = fr.activeOffset;
-      state.hasMoreActiveMints = Boolean(fr.hasMoreActiveMints);
-      if (typeof fr.totalWorkspaceMints === "number") state.totalWorkspaceMints = fr.totalWorkspaceMints;
-      if (typeof fr.totalWorkspaceWireBytes === "number") state.totalWorkspaceWireBytes = fr.totalWorkspaceWireBytes;
-      if (!state.mints.some((m) => m.id === state.selectedMintId)) {
-        state.selectedMintId = state.mints[0]?.id ?? null;
-      }
-    }
+    if (applyFrame(data.frame)) renderBreadcrumbs();
 
     const resVal = typeof s.spectralResonance === "number" ? s.spectralResonance : null;
     const eqCount = (s.equivocations || []).length;
@@ -1060,34 +1043,15 @@ export async function setContainerStack(newSpecs, focusCamera = true, opts = {})
   finally {
     if (shouldSpin) stopLoadingLoop();
   }
+  if (frame && !applyFrame(frame)) return;
   if (frame) {
-    if (Array.isArray(frame.enrichedSpecs) && frame.enrichedSpecs.length === state.baseSpecs.length) {
-      state.baseSpecs = frame.enrichedSpecs;
-      renderBreadcrumbs();
-    }
+    renderBreadcrumbs();
     state.frameInfo = {
       depth: frame.depth,
       totalPeriod: frame.totalPeriod || String(frame.period),
       log10Scale: frame.log10Scale,
       fitsInGlobalF64: frame.fitsInGlobalF64 !== false,
     };
-    // Update active frame mints & server-computed ProjectionPlan portals (lazy frame fetch!)
-    if (Array.isArray(frame.mints)) {
-      state.mints = frame.mints;
-      if (!state.mints.some((m) => m.id === state.selectedMintId)) {
-        state.selectedMintId = state.mints[0]?.id ?? null;
-      }
-    }
-    if (frame.plan) state.projectionPlan = frame.plan;
-    if (Array.isArray(frame.portals)) state.planPortals = frame.portals;
-    if (Array.isArray(frame.containers)) state.workspaceContainers = frame.containers;
-    state.civicEdges = Array.isArray(frame.civicEdges) ? frame.civicEdges : [];
-    state.totalActiveMints =
-      typeof frame.totalActiveMints === "number" ? frame.totalActiveMints : state.mints.length;
-    state.activeOffset = typeof frame.activeOffset === "number" ? frame.activeOffset : 0;
-    state.hasMoreActiveMints = Boolean(frame.hasMoreActiveMints);
-    if (typeof frame.totalWorkspaceMints === "number") state.totalWorkspaceMints = frame.totalWorkspaceMints;
-    if (typeof frame.totalWorkspaceWireBytes === "number") state.totalWorkspaceWireBytes = frame.totalWorkspaceWireBytes;
 
     // Frame the newly entered container's mints & portals panoramically in H³ so entering any base
     // never drops the camera at (0,0,0) staring into empty void!
@@ -1425,11 +1389,21 @@ export function renderBaseDocumentOverlay() {
   const recomposed = recomposeMolecules(passing);
   docLastRecomposed = recomposed;
 
+  // A branch can contain only portals. Use the exact projected routes (labels
+  // need not be unique), without fetching descendants to populate the list.
+  const portals = passing.length ? [] : state.planPortals.filter(p => p.passingCount !== 0);
+  const refs = passing.map(documentForMint).filter(Boolean);
+  const documents = [...new Map(refs.map(ref => [ref.id, ref])).values()];
+  const raw = docOverlayRawMode && !!recomposed.rawText;
+  for (const id of ['docRawToggleBtn', 'docCopyBtn', 'docDownloadBtn']) {
+    document.getElementById(id).hidden = !recomposed.rawText;
+  }
   const totalWire = recomposed.entries.reduce((acc, e) => acc + (e.wireBytes || 0), 0);
   const lensTag = state.lensModulus > 1n ? ` · ${formatLensLabel()}` : "";
   if (titleEl) titleEl.textContent = state.containerLabel || "Root M";
   if (metaEl) {
-    metaEl.textContent = `${recomposed.entries.length} molecule${recomposed.entries.length === 1 ? "" : "s"} · ${fmtBytes(totalWire)} wire · ascending prime p${lensTag}`;
+    metaEl.textContent = portals.length ? `${portals.length} portal${portals.length === 1 ? '' : 's'}${lensTag}`
+      : `${recomposed.entries.length} molecule${recomposed.entries.length === 1 ? "" : "s"} · ${fmtBytes(totalWire)} wire · ascending prime p${lensTag}`;
   }
   const backBtn = document.getElementById("docBackBtn");
   if (backBtn) {
@@ -1438,15 +1412,30 @@ export function renderBaseDocumentOverlay() {
     backBtn.textContent = docNavHistory.length > 0 ? "← Back" : "↑ Up";
   }
 
-  bodyEl.classList.toggle("raw-mode", docOverlayRawMode);
-  if (docOverlayRawMode) {
-    bodyEl.textContent = recomposed.rawText || "(No molecules in this base under active lens)";
+  bodyEl.classList.toggle("raw-mode", raw);
+  if (raw) {
+    bodyEl.textContent = recomposed.rawText;
     return;
   }
 
   const prevScroll = bodyEl.scrollTop;
-  bodyEl.innerHTML = renderRecomposedDocumentHtml(recomposed);
+  const directory = renderBaseDirectoryHtml(portals, documents);
+  bodyEl.innerHTML = directory + (directory && refs.length === passing.length ? '' : renderRecomposedDocumentHtml(recomposed));
   bodyEl.scrollTop = prevScroll;
+  bodyEl.querySelectorAll('[data-doc-portal]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const portal = portals[btn.dataset.docPortal];
+      docNavHistory.push([...state.baseSpecs]);
+      await setContainerStack([...portal.childSpecs], 'force', { resetFlight: true });
+      bodyEl.scrollTop = 0;
+    });
+  });
+  bodyEl.querySelectorAll('[data-doc-open]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const ref = documents[btn.dataset.docOpen];
+      window.dispatchEvent(ref.openEvent?.() ?? new CustomEvent('aesa:open-document', { detail: ref }));
+    });
+  });
 
   // Highlight currently selected star inside the reader
   if (state.selectedMintId) {
@@ -1537,6 +1526,8 @@ export function renderInspector() {
   const wasmTamperBtn = document.getElementById("inspWasmTamperBtn");
   const wasmResultKv = document.getElementById("inspWasmResultKv");
   if (!m) {
+    kv.innerHTML = '<span class="k">Hint</span><span class="v">Click any star (double-click to fly in) or glowing portal.</span>';
+    document.getElementById("inspTimeline").textContent = "|p, a⟩";
     centerBtn.disabled = true;
     recoverBtn.disabled = true;
     if (wasmVerifyBtn) wasmVerifyBtn.disabled = true;
@@ -1661,29 +1652,30 @@ export function renderInspector() {
   }
 
   // Actionable Pointer & Checksum Verification Card (magnet:, ipfs://, sha256:, CID, URL)
-  // + Native Civic Statute Reader Card when selecting a UK Atlas Act star directly in `#camSphere`
+  // Structured documents use the same inspector action regardless of source.
   const ptrBox = document.getElementById("inspPointerCard");
   if (ptrBox) {
     const pointers = detectPointersInText(m.label || "");
-    const civicHtml = m.civicIdPath
-      ? `<div style="border:1px solid rgba(16,185,129,0.45);border-radius:6px;padding:7px 8px;margin-top:6px;background:rgba(16,185,129,0.10);">
+    const ref = documentForMint(m);
+    const documentHtml = ref
+      ? `<div class="insp-reference">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;">
-            <span class="badge ok">⚖ UK STATUTE</span>
-            <span class="mono" style="font-size:10px;color:var(--emerald);">${escapeHtml(m.civicIdPath)}</span>
+            <span class="badge ok">${escapeHtml(ref.badge || 'DOCUMENT')}</span>
+            <span class="mono" style="font-size:10px;color:var(--emerald);">${escapeHtml(ref.label || ref.id)}</span>
           </div>
-          <div style="font-size:11px;color:var(--text);margin-bottom:6px;">${escapeHtml(m.civicTitle || m.label)}</div>
+          <div style="font-size:11px;color:var(--text);margin-bottom:6px;">${escapeHtml(ref.title || m.label)}</div>
           <div class="row" style="gap:5px;">
-            <button class="btn emerald small" type="button" data-open-civic-act="${escapeHtml(m.civicIdPath)}">Open in Law Reader ↗</button>
+            <button class="btn emerald small" type="button" data-open-document>${escapeHtml(ref.action || 'Open in Reader')}</button>
           </div>
         </div>`
       : "";
-    if (pointers.length === 0 && !civicHtml) {
+    if (pointers.length === 0 && !documentHtml) {
       ptrBox.style.display = "none";
       ptrBox.innerHTML = "";
     } else {
       ptrBox.style.display = "block";
       ptrBox.innerHTML =
-        civicHtml +
+        documentHtml +
         pointers
         .map((p, idx) => {
           const openBtn = p.openHref
@@ -1696,7 +1688,7 @@ export function renderInspector() {
             ? `<button class="btn violet small" type="button" data-jump-wikilink="${escapeHtml(p.wikilinkTarget)}" title="Fly into named minibrot base '${escapeHtml(p.wikilinkTarget)}' (or jump to matching star)">Jump to [[${escapeHtml(p.wikilinkTarget)}]] ↗</button>`
             : "";
           return `
-            <div style="border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin-top:6px;background:rgba(10,16,30,0.65);">
+            <div class="insp-reference">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
                 <span class="badge ${p.kind === "wikilink" ? "tl" : "ok"}">${escapeHtml(p.badge)}</span>
                 <span class="mono" style="font-size:10px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(p.value)}">${escapeHtml(p.displayLabel)}</span>
@@ -1713,13 +1705,8 @@ export function renderInspector() {
         })
         .join("");
 
-      ptrBox.querySelectorAll("[data-open-civic-act]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const idPath = (btn.getAttribute("data-open-civic-act") || "").trim();
-          if (idPath) {
-            window.dispatchEvent(new CustomEvent("aesa:open-civic-act", { detail: { idPath } }));
-          }
-        });
+      ptrBox.querySelector('[data-open-document]')?.addEventListener('click', () => {
+        window.dispatchEvent(ref.openEvent?.() ?? new CustomEvent('aesa:open-document', { detail: ref }));
       });
 
       ptrBox.querySelectorAll("[data-jump-wikilink]").forEach((btn) => {
@@ -1867,10 +1854,10 @@ export async function ensureSelectedMintRays(mintId) {
   }
 }
 
-export function selectMint(id) {
+export function selectMint(id, { center = true } = {}) {
   state.selectedMintId = id;
   const m = state.mints.find((x) => x.id === id);
-  if (m && !document.getElementById("lockCameraChk").checked) {
+  if (center && m && !document.getElementById("lockCameraChk").checked) {
     centerCameraOnMint(m, true);
   }
   renderMintList();
@@ -2178,13 +2165,14 @@ export async function handleMint(overrideText = null, overrideProfile = null) {
           timelineResidue: state.lensResidue.toString(),
           maxActiveMints: state.framePageSize,
         });
-        if (refreshed) {
+        if (isCurrentFrame(refreshed)) {
           if (Array.isArray(refreshed.enrichedSpecs) && refreshed.enrichedSpecs.length === state.baseSpecs.length) {
             state.baseSpecs = refreshed.enrichedSpecs;
             renderBreadcrumbs();
           }
           if (refreshed.plan) state.projectionPlan = refreshed.plan;
-          if (Array.isArray(refreshed.portals)) state.planPortals = refreshed.portals;
+          state.planPortals = refreshed.portals;
+          state.civicEdges = refreshed.civicEdges ?? [];
           if (Array.isArray(refreshed.containers)) state.workspaceContainers = refreshed.containers;
           if (typeof refreshed.totalWorkspaceMints === "number") {
             state.totalWorkspaceMints = refreshed.totalWorkspaceMints;
@@ -2351,13 +2339,14 @@ async function mintLinesIntoNamedBase(lines, baseLabel, pStart, searchCellBits, 
       timelineResidue: state.lensResidue.toString(),
       maxActiveMints: state.framePageSize,
     });
-    if (refreshed) {
+    if (isCurrentFrame(refreshed)) {
       if (Array.isArray(refreshed.enrichedSpecs) && refreshed.enrichedSpecs.length === state.baseSpecs.length) {
         state.baseSpecs = refreshed.enrichedSpecs;
         renderBreadcrumbs();
       }
       if (refreshed.plan) state.projectionPlan = refreshed.plan;
-      if (Array.isArray(refreshed.portals)) state.planPortals = refreshed.portals;
+      state.planPortals = refreshed.portals;
+      state.civicEdges = refreshed.civicEdges ?? [];
       if (Array.isArray(refreshed.containers)) state.workspaceContainers = refreshed.containers;
       if (typeof refreshed.totalActiveMints === "number") state.totalActiveMints = refreshed.totalActiveMints;
       if (typeof refreshed.totalWorkspaceMints === "number") state.totalWorkspaceMints = refreshed.totalWorkspaceMints;
@@ -2478,15 +2467,9 @@ export async function handleFileIngest(file, opts = {}) {
         timelineResidue: state.lensResidue.toString(),
       });
       if (res.dag) state.dagSummary = res.dag;
-      if (res.frame) {
-        const fr = res.frame;
-        if (Array.isArray(fr.mints)) state.mints = fr.mints;
-        if (fr.plan) state.projectionPlan = fr.plan;
-        if (Array.isArray(fr.portals)) state.planPortals = fr.portals;
-        if (Array.isArray(fr.containers)) state.workspaceContainers = fr.containers;
-        if (typeof fr.totalActiveMints === "number") state.totalActiveMints = fr.totalActiveMints;
-        if (typeof fr.totalWorkspaceMints === "number") state.totalWorkspaceMints = fr.totalWorkspaceMints;
-        if (typeof fr.totalWorkspaceWireBytes === "number") state.totalWorkspaceWireBytes = fr.totalWorkspaceWireBytes;
+      if (applyFrame(res.frame)) {
+        renderBreadcrumbs();
+        renderPopulatedBasesAndResources();
       }
       renderMintList();
       renderInspector();
@@ -2683,7 +2666,8 @@ export function applyPruferLens(modStr, resStr, color = "#f59e0b") {
         timelineResidue: r.toString(),
       })
       .then((frame) => {
-        if (!frame) return;
+        if (!isCurrentFrame(frame)) return;
+        state.civicEdges = frame.civicEdges ?? [];
         if (frame.plan) state.projectionPlan = frame.plan;
         if (Array.isArray(frame.portals)) state.planPortals = frame.portals;
         renderPopulatedBasesAndResources();
@@ -2804,17 +2788,23 @@ export function toggleBlackSky(forceVal = null) {
 export function toggleMinimalMode(forceVal = null) {
   state.minimalMode = forceVal !== null ? forceVal : !state.minimalMode;
   dom.appRoot.classList.toggle("minimal-mode", state.minimalMode);
+  // The Inspector shortcut should always reveal the drawer, even after a header collapse.
+  if (!state.minimalMode && state.drawerCollapsed) setDrawerCollapsed(false);
   setTimeout(resize, 175);
   updateHud();
 }
 
+function setDrawerCollapsed(collapsed) {
+  state.drawerCollapsed = collapsed;
+  dom.appRoot.classList.toggle("drawer-collapsed", collapsed);
+  const toggle = document.getElementById("toggleDrawerBtn");
+  toggle.textContent = collapsed ? "Show Inspector" : "Hide Inspector";
+  toggle.setAttribute("aria-expanded", String(!collapsed));
+}
+
 export function toggleDrawer() {
-  if (state.minimalMode) {
-    toggleMinimalMode(false);
-    return;
-  }
-  state.drawerCollapsed = !state.drawerCollapsed;
-  dom.appRoot.classList.toggle("drawer-collapsed", state.drawerCollapsed);
+  if (state.minimalMode) return toggleMinimalMode(false);
+  setDrawerCollapsed(!state.drawerCollapsed);
   setTimeout(resize, 175);
 }
 

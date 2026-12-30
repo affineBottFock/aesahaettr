@@ -5,7 +5,11 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { BrowserWitnessDagStore } from '../../view/browser-store.ts';
+import { buildCivicActYearSpecs } from '../../view/civic-sky.ts';
+import { mintAndLandPlace } from '../../view/scene.ts';
+import { ROOT_TIMELINE } from '../../core/time/index.ts';
 
 import {
   CANONICAL_UK_TYPE_ORDER,
@@ -155,6 +159,92 @@ describe("civic/atlas-reader headless query, graph & surgical receipt CAR", () =
 
       return { tmp, outDir, session };
     }
+
+    fixture('keeps the mounted UK sky through worker navigation, swarm imports, pull and pin', async ({ atlas }) => {
+      // Drive the actual worker message handler with a disposable in-memory DAG and local fixture CARs.
+      const { session, outDir } = atlas;
+      const act = session.getActEntry('ukpga/2024/99')!;
+      const baseSpecs = buildCivicActYearSpecs(act);
+      const peer = new BrowserWitnessDagStore();
+      await peer.init();
+      const packet = (text: string) => mintAndLandPlace({ presetId: 'root', timeline: ROOT_TIMELINE,
+        mode: 'text', text, pStart: 1009n, searchCellBits: 6 });
+      const { cid } = await peer.putMintWire(Buffer.from(packet('peer').wireHex, 'hex'));
+      await peer.commitSnapshot({ mintCids: [cid], reason: 'mint-close' });
+      const requests: string[] = [];
+      const fetchFixture = async (url: string) => {
+        requests.push(url);
+        if (url === 'catalog.json') return Response.json({
+          kind: 'aesa-civic-catalog-v1', defaultCorpusId: 'uk-ukpga', corpora: [
+            { corpusId: 'uk-ukpga', type: 'ukpga', manifestPath: 'atlas-manifest.json' },
+            { corpusId: 'uk-uksi', type: 'uksi', manifestPath: 'unmounted.json' },
+          ],
+        });
+        return new Response(url === 'peer.car' ? Buffer.from(peer.exportCarV1()) : readFileSync(join(outDir, url)));
+      };
+      const messages = vi.fn();
+      const listeners = vi.fn();
+      vi.stubGlobal('fetch', fetchFixture);
+      vi.stubGlobal('addEventListener', listeners);
+      vi.stubGlobal('postMessage', messages);
+      try {
+        await import('../../view/browser-worker.ts');
+        const handle = listeners.mock.calls.find(([event]) => event === 'message')![1];
+        let id = 0;
+        async function rpc(method: string, params = {}) {
+          await handle({ data: { id: ++id, method, params } });
+          const reply = messages.mock.calls.find(([msg]) => msg.id === id)![0];
+          expect(reply.ok, reply.error).toBe(true);
+          return reply.data;
+        }
+        await rpc('init', { genesisUrl: null });
+        await rpc('civic-load-atlas', { manifestUrl: 'atlas-manifest.json' });
+        for (let depth = 0; depth < baseSpecs.length; depth++) {
+          const frame = await rpc('frame', { baseSpecs: baseSpecs.slice(0, depth) });
+          expect(frame.portals).toContainEqual(expect.objectContaining({ step: expect.objectContaining({ label: baseSpecs[depth]!.label }) }));
+        }
+        const find = (q: string, params = {}) => rpc('civic-search-mounted', { q, ...params });
+        const rights = await find('Human Rights Act 1998');
+        expect(rights.acts[0].act.idPath).toBe('ukpga/1998/42');
+        expect(rights).toMatchObject({ sections: [], searchedSlices: [] });
+        expect(await find('receipts')).toMatchObject({ sections: [], searchedSlices: [] });
+        expect(await find('the')).toMatchObject({ acts: [] });
+        expect(requests).toHaveLength(2); // manifest and index, no slices
+        const imported = await rpc('dag-import-car', { bytes: peer.exportCarV1(), baseSpecs: [] });
+        expect(imported.imported.importedMints).toBe(1);
+        expect(imported.frame.portals[0].step.label).toBe('uk');
+        expect(imported.frame.totalWorkspaceMints).toBe(3);
+        const year = await rpc('frame', { baseSpecs });
+        expect(year.mints[0].civicIdPath).toBe(act.idPath);
+        expect(year.civicEdges.length).toBeGreaterThan(0);
+        expect(await find('receipts')).toMatchObject({
+          sections: [{ doc: { canonicalUri: 'ukpga/2024/99#section-1' } }], searchedSlices: ['ukpga-2024'],
+        });
+        expect(await find('receipts', { yearMin: 1998, yearMax: 1998 })).toMatchObject({ sections: [], searchedSlices: [] });
+        expect(await find('audit year:1998')).toMatchObject({ acts: [], sections: [] });
+        expect(await find('audit', { mode: 'acts' })).toMatchObject({ sections: [], searchedSlices: [] });
+        expect(requests.slice(2)).toEqual([`/${session.getSliceDescriptor(act.sliceId!)!.filename}`]);
+        const wires = await rpc('import-wires', { wiresHex: [packet('swarm').wireHex], baseSpecs });
+        expect(wires.imported.importedMints).toBe(1);
+        expect(wires.frame).toEqual(await rpc('frame', { baseSpecs }));
+        expect(wires.frame.civicEdges).toEqual(year.civicEdges);
+        const pull = await rpc('dag-sync-pull', { peerUrl: 'peer.car', baseSpecs });
+        expect(pull.frame.mints).toEqual(year.mints);
+        expect(requests).toHaveLength(4); // no extra shard read
+        const shared = await rpc('import-wire', { wireHex: packet('shared').wireHex });
+        expect(shared.frame.portals[0].step.label).toBe('uk');
+        const pinned = await rpc('civic-pin-act', { idPath: act.idPath });
+        expect(pinned.frame.mints).toHaveLength(2);
+        for (const mint of pinned.frame.mints) expect(mint.civicIdPath).toBe(act.idPath);
+        expect(pinned.frame).toEqual(await rpc('frame', { baseSpecs: pinned.baseSpecs }));
+        await rpc('civic-load-atlas', { manifestUrl: 'catalog.json' });
+        const before = requests.length;
+        expect(await find('type:uksi audit')).toMatchObject({ acts: [], sections: [], searchedCorpora: [] });
+        expect(await find('uksi/2024/12')).toMatchObject({ acts: [], sections: [], searchedCorpora: [] });
+        expect(await rpc('civic-status')).toMatchObject({ loadedCorpora: ['ukpga'], loadedSlices: [] });
+        expect(requests).toHaveLength(before);
+      } finally { vi.unstubAllGlobals(); }
+    });
 
     fixture("searches L0 and resolves embedded and external Act references", ({ atlas }) => {
       const { session, outDir } = atlas;

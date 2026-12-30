@@ -23,7 +23,7 @@ import type { Complex } from "../numerics/index.ts";
 import type { FrameStep } from "../session/projection.ts";
 
 /** Bump whenever ray landing / greenPotential / FrameStack math changes to auto-invalidate stale caches. */
-export const NUMERICS_CACHE_VERSION = "numerics-v1" as const;
+export const NUMERICS_CACHE_VERSION = "numerics-v2" as const;
 
 export type CachedLandingCoords = {
   readonly c: Complex;

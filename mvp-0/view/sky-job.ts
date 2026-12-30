@@ -53,6 +53,28 @@ export function prepareJob(batch: SkyBatch, rootCid: string, questionCid: string
 export type Job = ReturnType<typeof prepareJob>;
 export type Packet = Job['packet'];
 
+/** A follow-up is a new question about exactly one passage, not a transcript export.
+ * Validate even the request budget before the caller lands the question. */
+export function prepareFollowUp(batch: SkyBatch, selection: Selection, authorLabel: string, body: string, destination: Destination) {
+  const { sourceCid, startUtf16, endUtf16 } = selection;
+  const question = createInquiryNote({ kind: 'question', authorLabel, body, subjectCids: [sourceCid],
+    passage: { startUtf16, endUtf16 }, consultedCids: [] });
+  const updated = appendInquiry(batch, question);
+  const job = prepareJob(updated, updated.rootCid!, question.cid, [selection], destination);
+  return { batch: updated, job };
+}
+
+export function externalPrompt(packet: Packet) {
+  return 'Answer the enclosed assignment yourself using only request.messages. Do not call another model or search. ' +
+    'Return only JSON with the original jobId and a draft matching request.format. Use short literal quotes from the numbered extracts.\n\n' + canonicalJson(packet);
+}
+
+export function parseExternalDraft(text: string): Result {
+  if (encoder.encode(text).length > 32768) throw new Error('Draft exceeds 32 KiB');
+  try { return JSON.parse(text) as Result; }
+  catch { throw new Error('Expected a JSON object with jobId and draft, without Markdown.'); }
+}
+
 export function replayJob(batch: SkyBatch, receipt: Job['receipt'], jobId: string) {
   const rebuilt = prepareJob(batch, receipt.rootCid, receipt.questionCid, receipt.slots, receipt.destination);
   if (rebuilt.packet.jobId !== jobId || cid(receipt) !== jobId) throw new Error('Job receipt mismatch');

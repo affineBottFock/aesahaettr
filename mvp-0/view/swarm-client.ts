@@ -22,6 +22,11 @@
  */
 
 import { spectralSimilarity, type SpectralDigest } from "../storage/spectrum.ts";
+import { sha256Async } from '../storage/cid-codec.ts';
+import {
+  checkItemHeader, decodeCatalog, encodeCatalog, itemTopic, RTC_CHUNK_BYTES,
+  type ItemHeader, type SharedItem,
+} from './swarm-protocol.ts';
 import {
   type NostrEvent,
   createSignedNostrEvent,
@@ -113,7 +118,12 @@ export type SwarmCallbacks = {
 
 interface RtcDataChannelLike {
   readonly readyState: string;
-  send(data: string): void;
+  readonly bufferedAmount: number;
+  bufferedAmountLowThreshold: number;
+  binaryType: string;
+  addEventListener(type: 'bufferedamountlow', listener: () => void): void;
+  removeEventListener(type: 'bufferedamountlow' | 'close', listener: () => void): void;
+  send(data: string | Uint8Array): void;
   close(): void;
   addEventListener(type: "open", listener: () => void): void;
   addEventListener(type: "close", listener: () => void): void;
@@ -199,7 +209,7 @@ export class AesaBrowserSwarm {
   private receivedMints = 0;
   private rejectedMints = 0;
   private publishedDrops = 0;
-  private lastEventText = "Idle — click Join Swarm to connect over public Nostr + WebRTC ($0).";
+  private lastEventText = "Idle — start two-way sync to exchange workspace updates.";
   private transferSeq = 0;
 
   constructor(callbacks: SwarmCallbacks) {
@@ -231,7 +241,9 @@ export class AesaBrowserSwarm {
     this.cb.onStatus?.(this.getStatus());
   }
 
-  start(opts: { readonly room?: string; readonly relays?: readonly string[] } = {}): void {
+  // This legacy transport always exchanges entire workspaces. Never use it to browse.
+  start(opts: { readonly mode: 'workspace'; readonly room?: string; readonly relays?: readonly string[] }): void {
+    if (opts?.mode !== 'workspace') throw new Error('Explicit two-way workspace consent required.');
     this.stop();
     this.room = normalizeSwarmRoom(opts.room ?? SWARM_ROOM_DEFAULT);
     this.relayUrls =
@@ -394,7 +406,7 @@ export class AesaBrowserSwarm {
 
     // 3. Optional async Nostr dead-drop (kind 30078)
     let relaysPublished = 0;
-    if (opts.publishDeadDrop !== false && local.mintCount > 0) {
+    if (this.active && opts.publishDeadDrop === true && local.mintCount > 0) {
       relaysPublished = await this.publishDeadDrop(directWires ?? undefined);
     }
 
@@ -628,6 +640,7 @@ export class AesaBrowserSwarm {
   }
 
   private publishNostrEvent(ev: NostrEvent, onlySocket?: WebSocket): number {
+    if (!this.active) return 0;
     const frame = JSON.stringify(["EVENT", ev]);
     let count = 0;
     if (onlySocket) {
@@ -1073,3 +1086,312 @@ export class AesaBrowserSwarm {
 }
 
 export { DEFAULT_NOSTR_RELAYS, SWARM_ROOM_DEFAULT };
+
+// Unlike workspace sync this transport has no access to a DAG, a tab bridge,
+// or even a local collection. Only explicit grants can supply bytes.
+type RoomCallbacks = {
+  validate: (raw: unknown) => ItemHeader;
+  changed: () => void;
+};
+type Listing = { timestamp: number; headers: ItemHeader[] };
+type Link = {
+  peer: string; token: string; header: ItemHeader; pc: RtcPeerConnectionLike;
+  grant?: SharedItem; dc?: RtcDataChannelLike; timeout?: ReturnType<typeof setTimeout>;
+  finish: (reason: string, bytes?: Uint8Array) => void;
+};
+const seconds = () => Math.floor(Date.now() / 1000);
+const lease = 75;
+
+// Background tabs throttle timers. Let SCTP wake the sender when its queue
+// drains, and release the waiter on cancellation, timeout, or disconnect.
+function waitForDrain(dc: RtcDataChannelLike) {
+  return new Promise<void>(resolve => {
+    const done = () => {
+      dc.removeEventListener('bufferedamountlow', done);
+      dc.removeEventListener('close', done);
+      resolve();
+    };
+    dc.addEventListener('bufferedamountlow', done);
+    dc.addEventListener('close', done);
+    if (dc.bufferedAmount <= dc.bufferedAmountLowThreshold || dc.readyState !== 'open') done();
+  });
+}
+function resetTimeout(link: Link) {
+  clearTimeout(link.timeout);
+  link.timeout = setTimeout(() => link.finish('Peer timed out.'), 30_000);
+}
+const sameItem = (a: ItemHeader, b: ItemHeader) => a.id === b.id && a.sha256 === b.sha256 && a.bytes === b.bytes;
+
+export class ItemRoom {
+  private readonly keys = generateNostrKeypair();
+  private readonly sockets = new Set<WebSocket>();
+  private readonly seen = new Set<string>();
+  private readonly listings = new Map<string, Listing>();
+  private readonly links = new Map<string, Link>();
+  private sharedItems = new Map<string, SharedItem>();
+  private readonly cb: RoomCallbacks;
+  private readonly topic: string;
+  private readonly sub = `items-${this.keys.pubkeyHex.slice(0, 12)}`;
+  private readonly heartbeat: ReturnType<typeof setInterval>;
+  private readonly relayUrls: string[];
+  private connectDeadline?: ReturnType<typeof setTimeout>;
+  private closed = false;
+  private stamp = 0;
+  readonly room: string;
+
+  constructor(room: string, relays: readonly string[], callbacks: RoomCallbacks) {
+    this.cb = callbacks;
+    this.room = normalizeSwarmRoom(room);
+    this.topic = itemTopic(this.room);
+    this.relayUrls = [...new Set(relays)];
+    this.retryRelays();
+    this.heartbeat = setInterval(() => {
+      if (this.sharedItems.size) this.advertise();
+      for (const [peer, entry] of this.listings) if (entry.timestamp < seconds() - lease) this.listings.delete(peer);
+      this.cb.changed();
+    }, HELLO_INTERVAL_MS);
+  }
+
+  // Retry only on request. Keep the room identity, authorized offers and tab
+  // copies; never re-enter workspace sync or repeat a failed item request.
+  retryRelays() {
+    if (this.closed || this.sockets.size) return;
+    for (const url of this.relayUrls) {
+      let ws: WebSocket;
+      try { ws = new WebSocket(url); } catch { continue; }
+      this.sockets.add(ws);
+      ws.addEventListener('open', () => {
+        if (!this.sockets.has(ws) || this.closed) return;
+        const filter = { '#t': [this.topic], since: seconds() - lease, limit: 32 };
+        ws.send(JSON.stringify(['REQ', this.sub, { ...filter, kinds: [NOSTR_KIND_DEADDROP] },
+          { ...filter, kinds: [NOSTR_KIND_SIGNAL], '#p': [this.keys.pubkeyHex] }]));
+        if (this.sharedItems.size) this.advertise();
+        this.cb.changed();
+      });
+      ws.addEventListener('message', e => {
+        if (this.closed || !this.sockets.has(ws) || typeof e.data !== 'string') return;
+        this.receive(ws, e.data);
+      });
+      ws.addEventListener('close', () => {
+        this.sockets.delete(ws);
+        if (!this.sockets.size) clearTimeout(this.connectDeadline);
+        if (!this.closed) this.cb.changed();
+      });
+    }
+    if (!this.sockets.size) throw new Error('Could not open any relay. Check relay addresses and permissions.');
+    this.connectDeadline = setTimeout(() => {
+      for (const ws of this.sockets) if (ws.readyState === WebSocket.CONNECTING) ws.close();
+    }, 12_000);
+  }
+
+  get connecting() { return this.sockets.size > 0 && !this.openRelays; }
+  get openRelays() { return [...this.sockets].filter(ws => ws.readyState === WebSocket.OPEN).length; }
+  get connections() { return this.links.size; }
+  get offers() { return [...this.listings.values()].flatMap(entry => entry.headers); }
+  providers(header: ItemHeader) {
+    return [...this.listings].filter(([, entry]) => entry.timestamp >= seconds() - lease &&
+      entry.headers.some(h => sameItem(h, header))).map(([peer]) => peer);
+  }
+
+  setSharing(items: readonly SharedItem[]) {
+    if (this.closed) throw new Error('Room closed.');
+    const next = new Map(items.map(item => [item.header.sha256, item]));
+    const content = encodeCatalog([...next.values()].map(item => this.cb.validate(item.header)));
+    const wasSharing = this.sharedItems.size > 0;
+    this.sharedItems = next;
+    for (const link of this.links.values()) {
+      if (link.grant && next.get(link.header.sha256) !== link.grant) link.finish('Sharing stopped.');
+    }
+    if (wasSharing || next.size) this.advertise(content);
+  }
+
+  stop() {
+    if (this.closed) return;
+    this.setSharing([]);
+    this.closed = true;
+    clearInterval(this.heartbeat);
+    clearTimeout(this.connectDeadline);
+    for (const link of this.links.values()) link.finish('Room closed.');
+    for (const ws of this.sockets) ws.close();
+    this.sockets.clear();
+    this.listings.clear();
+  }
+
+  private publish(content: string, peer?: string) {
+    if (this.closed || !this.openRelays) return;
+    const tags = [['t', this.topic], peer ? ['p', peer] : ['d', this.topic]];
+    // NIP-33 replacements must increase created_at even on a quick Stop.
+    const created_at = peer ? seconds() : (this.stamp = Math.max(this.stamp + 1, seconds()));
+    const event = createSignedNostrEvent({ tags, content, created_at,
+      kind: peer ? NOSTR_KIND_SIGNAL : NOSTR_KIND_DEADDROP }, this.keys.privKey);
+    const frame = JSON.stringify(['EVENT', event]);
+    for (const ws of this.sockets) if (ws.readyState === WebSocket.OPEN) ws.send(frame);
+  }
+  private advertise(content = encodeCatalog([...this.sharedItems.values()].map(item => this.cb.validate(item.header)))) {
+    this.publish(content);
+  }
+
+  private receive(ws: WebSocket, raw: string) {
+    if (raw.length > 80_000) return;
+    try {
+      const [op, sub, event] = JSON.parse(raw);
+      // A relay can reject the subscription without closing the socket.
+      if (op === 'CLOSED' && sub === this.sub) return ws.close();
+      const ev: NostrEvent = event;
+      if (op !== 'EVENT' || sub !== this.sub || !ev || this.seen.has(ev.id) || ev.pubkey === this.keys.pubkeyHex ||
+          !Number.isSafeInteger(ev.created_at) || ev.created_at < seconds() - lease || ev.created_at > seconds() + 30 ||
+          !ev.tags.some(t => t[0] === 't' && t[1] === this.topic) || !verifyNostrEvent(ev)) return;
+      this.seen.add(ev.id);
+      if (this.seen.size > 1024) this.seen.delete(this.seen.values().next().value!);
+      if (ev.kind === NOSTR_KIND_DEADDROP && ev.tags.some(t => t[0] === 'd' && t[1] === this.topic)) {
+        const old = this.listings.get(ev.pubkey);
+        if (old ? old.timestamp >= ev.created_at : this.listings.size >= 32) return;
+        const headers = decodeCatalog(ev.content, this.cb.validate);
+        this.listings.set(ev.pubkey, { timestamp: ev.created_at, headers });
+        this.cb.changed();
+      } else if (ev.kind === NOSTR_KIND_SIGNAL && ev.tags.some(t => t[0] === 'p' && t[1] === this.keys.pubkeyHex)) {
+        const { type, token, sha256, sdp } = JSON.parse(ev.content);
+        if (typeof token !== 'string' || !/^[a-f0-9]{32}$/.test(token) || typeof sdp !== 'string' || sdp.length > 16384) return;
+        const link = this.links.get(token);
+        if (type === 'offer' && !link) {
+          const grant = this.sharedItems.get(sha256);
+          if (!grant || [...this.links.values()].filter(l => l.grant).length >= 2) return;
+          const upload = this.connect(ev.pubkey, token, grant.header, grant);
+          void this.negotiate(upload, sdp);
+        } else if (type === 'answer' && link && !link.grant && link.peer === ev.pubkey && link.header.sha256 === sha256 &&
+                   link.pc.signalingState === 'have-local-offer') {
+          void link.pc.setRemoteDescription({ type: 'answer', sdp }).catch(() => link.finish('Invalid peer answer.'));
+        }
+      }
+    } catch { /* Ignore unrelated or malformed relay messages. */ }
+  }
+
+  private connect(peer: string, token: string, header: ItemHeader, grant?: SharedItem,
+    settle?: (reason: string, bytes?: Uint8Array) => void): Link {
+    const Ctor = getRtcPeerConnectionCtor();
+    if (!Ctor) throw new Error('WebRTC unavailable.');
+    const pc = new Ctor({ iceServers: [...DEFAULT_ICE_SERVERS] });
+    const link: Link = { pc, token, peer, header, ...(grant ? { grant } : {}), finish: (reason, bytes) => {
+      if (this.links.get(token) !== link) return;
+      this.links.delete(token);
+      clearTimeout(link.timeout);
+      link.dc?.close();
+      pc.close();
+      settle?.(reason, bytes);
+      this.cb.changed();
+    } };
+    this.links.set(token, link);
+    resetTimeout(link);
+    pc.addEventListener('connectionstatechange', () => {
+      if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) link.finish('Peer disconnected.');
+    });
+    this.cb.changed();
+    return link;
+  }
+
+  private async negotiate(link: Link, remote?: string) {
+    const { pc, token, peer, header } = link;
+    try {
+      if (remote !== undefined) {
+        pc.addEventListener('datachannel', e => this.serve(link, e.channel));
+        await pc.setRemoteDescription({ type: 'offer', sdp: remote });
+      }
+      const type = link.grant ? 'answer' : 'offer';
+      await pc.setLocalDescription(await (link.grant ? pc.createAnswer() : pc.createOffer()));
+      await waitForIceGathering(pc);
+      if (!this.links.has(token)) return;
+      const sdp = pc.localDescription?.sdp;
+      if (!sdp) throw new Error('Missing peer description.');
+      this.publish(JSON.stringify({ type, token, sha256: header.sha256, sdp }), peer);
+    } catch { link.finish('Could not connect to peer.'); }
+  }
+
+  private serve(link: Link, dc: RtcDataChannelLike) {
+    const { header, grant, token } = link;
+    if (link.dc || !grant || !this.links.has(token)) return dc.close();
+    link.dc = dc;
+    dc.addEventListener('close', () => link.finish('Closed.'));
+    let started = false;
+    dc.addEventListener('message', async ({ data }) => {
+      if (started) return;
+      started = true;
+      const allowed = () => this.sharedItems.get(header.sha256) === grant &&
+        this.links.get(token) === link && dc.readyState === 'open';
+      try {
+        const msg = typeof data === 'string' && data.length < 1024 ? JSON.parse(data) : null;
+        if (!allowed() || msg?.type !== 'want-item' || !sameItem(header, msg)) return link.finish('Not shared.');
+        const bytes = grant.read();
+        if (bytes.length !== header.bytes) return link.finish('Item changed.');
+        dc.send(JSON.stringify({ type: 'item-meta', id: header.id, bytes: bytes.length, sha256: header.sha256 }));
+        dc.bufferedAmountLowThreshold = 64 * 1024;
+        for (let offset = 0; offset < bytes.length; offset += RTC_CHUNK_BYTES) {
+          if (dc.bufferedAmount > 128 * 1024) {
+            resetTimeout(link);
+            await waitForDrain(dc);
+          }
+          if (!allowed()) return;
+          dc.send(bytes.subarray(offset, offset + RTC_CHUNK_BYTES));
+        }
+        dc.send(JSON.stringify({ type: 'item-done' }));
+        // The receiver closes after item-done; don't discard queued bytes.
+      } catch { link.finish('Upload failed.'); }
+    });
+  }
+
+  async fetchItem(header: ItemHeader, signal: AbortSignal, progress: (loaded: number) => void) {
+    checkItemHeader(header);
+    let failure = 'No current offers for this item. Retry when a peer shares it.';
+    for (const peer of this.providers(header)) {
+      if (signal.aborted || this.closed) break;
+      if (!this.openRelays) throw new Error('No relay connected.');
+      if ([...this.links.values()].some(l => !l.grant)) throw new Error('Another download is running.');
+      try {
+        const bytes = await this.pull(peer, header, signal, progress);
+        const digest = Array.from(await sha256Async(bytes), b => b.toString(16).padStart(2, '0')).join('');
+        if (digest !== header.sha256) throw new Error('Peer returned incorrect SHA-256.');
+        if (signal.aborted || this.closed) break;
+        return bytes;
+      } catch (e) { failure = e instanceof Error ? e.message : 'Transfer failed.'; }
+    }
+    throw new Error(signal.aborted || this.closed ? 'Download canceled.' : failure);
+  }
+
+  private pull(peer: string, header: ItemHeader, signal: AbortSignal, progress: (loaded: number) => void) {
+    return new Promise<Uint8Array>((resolve, reject) => {
+      const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+      const cancel = () => link.finish('Download canceled.');
+      const link = this.connect(peer, token, header, undefined, (reason, bytes) => {
+        signal.removeEventListener('abort', cancel);
+        if (bytes) resolve(bytes); else reject(new Error(reason));
+      });
+      signal.addEventListener('abort', cancel, { once: true });
+      let bytes: Uint8Array | undefined, offset = 0;
+      const { id, sha256 } = header;
+      const dc = link.pc.createDataChannel('aesa-item-v1', { ordered: true });
+      link.dc = dc;
+      dc.binaryType = 'arraybuffer';
+      dc.addEventListener('close', () => link.finish('Incomplete transfer.'));
+      dc.addEventListener('open', () => dc.send(JSON.stringify({ type: 'want-item', id, sha256, bytes: header.bytes })));
+      dc.addEventListener('message', ({ data }) => {
+        if (!this.links.has(token)) return;
+        try {
+          if (bytes && data instanceof ArrayBuffer && data.byteLength && data.byteLength <= RTC_CHUNK_BYTES) {
+            bytes.set(new Uint8Array(data), offset);
+            resetTimeout(link);
+            offset += data.byteLength;
+            progress(offset);
+            return;
+          }
+          const msg = typeof data === 'string' && data.length < 1024 ? JSON.parse(data) : null;
+          if (!bytes && msg?.type === 'item-meta' && sameItem(msg, header)) {
+            bytes = new Uint8Array(header.bytes);
+            return;
+          }
+          if (bytes && msg?.type === 'item-done' && offset === bytes.length) return link.finish('', bytes);
+        } catch { /* Invalid frame or out of bounds write. */ }
+        link.finish('Invalid item transfer.');
+      });
+      void this.negotiate(link);
+    });
+  }
+}

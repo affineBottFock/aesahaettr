@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ROOT_TIMELINE } from "../../core/time/index.ts";
+import { addressFromModelWord } from '../../core/address/index.ts';
+import { createMint } from '../../core/record/index.ts';
+import { PERIOD2_ALPHABET } from '../../core/tuning/index.ts';
+import { wordFromBitString } from '../../core/word/index.ts';
+import { inferQuineLabels } from '../../view/scene.ts';
 import { WitnessDagStore, exportCarV1, importCarV1 } from "../../storage/index.ts";
+import { loadLazyFrame } from "../../view/frame-loader.ts";
 import {
   mintSourceTreeQuine,
   recomposeQuineFromWires,
@@ -16,6 +22,11 @@ function sha256Hex(buf: Uint8Array | string): string {
 }
 
 describe("Pillar 5: Self-Hosting Source Quine (CAR v1 round-trip + byte-identical SHA-256)", () => {
+  it('skips non-byte leaves when recovering optional quine labels', () => {
+    const place = addressFromModelWord('tuned-leaf', wordFromBitString(2, 1, '110'), [PERIOD2_ALPHABET]);
+    expect(inferQuineLabels([{ mint: createMint({ place, p: 1009n }) }]).size).toBe(0);
+  });
+
   it("mints real core/ TypeScript modules under one root minibrot, exports CAR v1, re-imports cold, and recomposes byte-for-byte identically", () => {
     const coreRoot = resolve(import.meta.dirname, "../../core");
     const sampleRelPaths = [
@@ -83,6 +94,17 @@ describe("Pillar 5: Self-Hosting Source Quine (CAR v1 round-trip + byte-identica
       const imp = importCarV1(storeB, car.carBytes, { workspace: "commons", pinCausal: true });
       expect(imp.importedMints).toBe(quine.allMints.length);
 
+      // Frame projection recovers both root and child file labels straight from the wire manifest
+      const rootFrame = loadLazyFrame(storeB, { activeBases: [], timeline: ROOT_TIMELINE });
+      expect(rootFrame.portals.map((p) => p.fullLabel)).toContain("aesahaettr");
+      const childFrame = loadLazyFrame(storeB, {
+        activeBases: [rootFrame.portals[0]!.step],
+        timeline: ROOT_TIMELINE,
+      });
+      for (const orig of files) {
+        expect(childFrame.portals.map((p) => p.fullLabel)).toContain(orig.relPath);
+      }
+
       // Recompose strictly from raw v4 wire bytes (in scrambled reverse order to prove prime p ordering!)
       const wireRecords = storeB
         .collectReachableMints()
@@ -104,5 +126,5 @@ describe("Pillar 5: Self-Hosting Source Quine (CAR v1 round-trip + byte-identica
       rmSync(tmpA, { recursive: true, force: true });
       rmSync(tmpB, { recursive: true, force: true });
     }
-  });
+  }, 20000);
 });

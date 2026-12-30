@@ -93,6 +93,27 @@ export function inquiryNode(id: string, value: unknown): ConstellationNode {
     subjects: record.subjectCids, record, meta: { excerpt: record.body.slice(0, 480) } };
 }
 
+/** Display dependencies before their readers, not a timeline. A citation is not a reply. */
+export function conversationTurns(nodes: readonly ConstellationNode[]) {
+  const notes = new Map<string, InquiryNote>();
+  for (const node of nodes) if (node.kind === INQUIRY_TYPE) notes.set(node.cid, node.record as InquiryNote);
+  const seen = new Set<string>();
+  const turns: { cid: string; note: InquiryNote; links: { kind: string; cid: string }[] }[] = [];
+  function visit(id: string) {
+    const note = notes.get(id);
+    if (!note || seen.has(id)) return;
+    seen.add(id);
+    const links = [];
+    if (note.inReplyToCid) links.push({ kind: 'Reply to', cid: note.inReplyToCid });
+    else for (const cid of note.subjectCids) if (notes.has(cid)) links.push({ kind: 'About', cid });
+    for (const cid of note.consultedCids) if (notes.has(cid)) links.push({ kind: 'Consulted', cid });
+    for (const link of links) visit(link.cid);
+    turns.push({ cid: id, note, links });
+  }
+  for (const id of [...notes.keys()].sort()) visit(id);
+  return turns;
+}
+
 // Follow declared consultation only. A thread parent is context, not a read;
 // neither its subject nor its author's sources are independent confirmations.
 export function classifySupport(graph: Pick<Constellation, 'nodes'>, left: string, right: string) {

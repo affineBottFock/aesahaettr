@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-backend="worker">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -17,48 +17,43 @@
   <meta name="twitter:title" content="Æsahættr — a Mandelbrot map for data" />
   <meta name="twitter:description" content="Agree on a place without sharing history. Open the sky, mint a record in your browser, and check evidence offline." />
   <meta name="twitter:image" content="https://aesahaettr.com/og.jpg" />
+  <!-- Remote typography is optional; the local viewer stays offline. -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./viewer/styles.css" />
   <style>
+    .civic-reader-overlay [hidden], #tab-resources [hidden] { display: none !important; }
     /* Compact HUD Info Popover (toggled via Æ button or H / ?) */
     .hud-brand-btn {
       font-family: "IBM Plex Mono", ui-monospace, monospace;
-      border-color: rgba(94, 224, 168, 0.45) !important;
-      color: #5ee0a8 !important;
+      border-color: rgba(138, 218, 207, 0.35) !important;
+      color: #8adacf !important;
     }
-    .hud-top a.btn {
-      display: inline-flex;
-      align-items: center;
-      background: #1a2942;
-      color: #d8dce0;
-      border: 1px solid #2e456b;
-      border-radius: 6px;
-      padding: 4px 7px;
-      font-size: 11px;
-      font-weight: 600;
-      text-decoration: none;
-      white-space: nowrap;
+    .hud-sep {
+      width: 1px;
+      height: 14px;
+      background: rgba(236, 236, 231, 0.16);
+      margin: 0 2px;
+      flex-shrink: 0;
     }
-    .hud-top a.btn:hover { background: #233759; border-color: #3f6094; color: #e8f7ff; }
     .info-popover {
       position: fixed;
       top: 48px;
       left: 14px;
       z-index: 40;
-      width: min(360px, calc(100vw - 28px));
+      width: min(410px, calc(100vw - 28px));
       max-height: calc(100vh - 68px);
       overflow-y: auto;
-      font-family: "IBM Plex Mono", ui-monospace, monospace;
-      background: rgba(7, 11, 20, 0.92);
-      border: 1px solid rgba(142, 163, 195, 0.28);
-      border-radius: 8px;
-      padding: 0.95rem 1.05rem;
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
-      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
-      color: #c8d6ec;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: rgba(5, 6, 8, 0.88);
+      border: 0;
+      border-radius: 6px;
+      padding: 1.05rem 1.2rem;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      box-shadow: 0 0 32px 12px rgba(3, 4, 5, 0.82);
+      color: #dadbd9;
       transition: opacity 150ms ease, transform 150ms ease, visibility 150ms ease;
     }
     .info-popover.hidden {
@@ -72,101 +67,119 @@
       align-items: center;
       justify-content: space-between;
       gap: 0.5rem;
-      margin-bottom: 0.55rem;
-      padding-bottom: 0.5rem;
-      border-bottom: 1px solid rgba(216, 220, 224, 0.14);
+      margin-bottom: 0.6rem;
+      padding-bottom: 0.55rem;
+      border-bottom: 1px solid rgba(236, 236, 231, 0.08);
     }
     .info-pop-brand {
-      font-size: 1rem;
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 1.12rem;
       font-weight: 500;
-      color: #e6eefc;
+      color: #ecece7;
       letter-spacing: 0.02em;
     }
     .info-pop-close {
       background: transparent;
-      border: 1px solid rgba(142, 163, 195, 0.28);
-      color: #9cb0ce;
+      border: 1px solid transparent;
+      color: #9da3a1;
       border-radius: 4px;
-      padding: 0.12rem 0.42rem;
+      padding: 0.14rem 0.44rem;
       font-family: inherit;
-      font-size: 0.72rem;
+      font-size: 0.85rem;
       cursor: pointer;
     }
-    .info-pop-close:hover { color: #e6eefc; border-color: rgba(94, 224, 168, 0.45); }
+    .info-pop-close:hover { color: #ecece7; border-color: rgba(138, 218, 207, 0.32); }
     .info-pop-lede {
-      font-size: 0.73rem;
+      font-size: 0.86rem;
       line-height: 1.55;
-      color: #9cb0ce;
-      margin: 0 0 0.75rem;
+      color: #b7bcba;
+      margin: 0 0 0.85rem;
     }
     .info-pop-section {
-      font-size: 0.64rem;
-      letter-spacing: 0.09em;
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 0.72rem;
+      letter-spacing: 0.08em;
       text-transform: uppercase;
-      color: #5ee0a8;
-      margin: 0.7rem 0 0.4rem;
+      color: #8adacf;
+      margin: 0.85rem 0 0.45rem;
     }
     .info-pop-links {
       display: flex;
       flex-wrap: wrap;
-      gap: 0.4rem 0.65rem;
-      font-size: 0.73rem;
+      gap: 0.45rem 0.85rem;
+      font-size: 0.86rem;
     }
     .info-pop-links a {
-      color: #d8e4f6;
+      color: #ecece7;
       text-decoration: none;
-      border-bottom: 1px solid rgba(216, 220, 224, 0.24);
+      border-bottom: 1px solid rgba(236, 236, 231, 0.20);
       padding-bottom: 1px;
     }
-    .info-pop-links a:hover { color: #5ee0a8; border-bottom-color: #5ee0a8; }
+    .info-pop-links a:hover { color: #8adacf; border-bottom-color: #8adacf; }
     .info-pop-spinoffs {
       display: grid;
-      gap: 0.35rem;
-      font-size: 0.7rem;
-      line-height: 1.45;
-      color: #9cb0ce;
+      gap: 0.5rem;
+      font-size: 0.84rem;
+      line-height: 1.5;
+      color: #b7bcba;
     }
-    .info-pop-spinoffs a {
-      color: #e6eefc;
+    .info-pop-spinoffs a,
+    .info-pop-action {
+      color: #ecece7;
       text-decoration: none;
-      border-bottom: 1px solid rgba(94, 224, 168, 0.32);
+      border: 0;
+      border-bottom: 1px solid rgba(138, 218, 207, 0.36);
+      background: transparent;
+      padding: 0 0 1px;
+      font: inherit;
+      font-weight: 500;
+      cursor: pointer;
     }
-    .info-pop-spinoffs a:hover { color: #5ee0a8; }
+    .info-pop-spinoffs a:hover,
+    .info-pop-action:hover { color: #8adacf; border-bottom-color: #8adacf; }
+    .info-pop-action:disabled { opacity: 0.45; cursor: not-allowed; }
     .info-kbd-grid {
       display: grid;
       grid-template-columns: auto 1fr;
-      gap: 0.3rem 0.75rem;
+      gap: 0.35rem 0.85rem;
       align-items: baseline;
-      font-size: 0.69rem;
-      line-height: 1.42;
+      font-size: 0.82rem;
+      line-height: 1.48;
     }
-    .info-kbd-keys { white-space: nowrap; color: #e6eefc; }
+    .info-kbd-keys { white-space: nowrap; color: #ecece7; }
     .info-kbd-grid kbd {
-      background: rgba(15, 23, 42, 0.92);
-      border: 1px solid rgba(148, 163, 184, 0.34);
+      background: rgba(236, 236, 231, 0.06);
+      border: 1px solid rgba(236, 236, 231, 0.14);
       border-radius: 3px;
-      padding: 0.05rem 0.3rem;
-      font-family: inherit;
-      font-size: 0.64rem;
-      color: #e6eefc;
+      padding: 0.06rem 0.36rem;
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 0.74rem;
+      color: #ecece7;
     }
-    .info-kbd-desc { color: #9cb0ce; }
+    .info-kbd-desc { color: #b7bcba; }
+    .info-kbd-desc code,
+    .info-pop-spinoffs code {
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 0.78rem;
+      color: #dadbd9;
+    }
     .info-pop-foot {
-      margin-top: 0.75rem;
-      padding-top: 0.55rem;
-      border-top: 1px solid rgba(216, 220, 224, 0.14);
-      font-size: 0.64rem;
-      color: #7c91b2;
+      margin-top: 0.9rem;
+      padding-top: 0.6rem;
+      border-top: 1px solid rgba(236, 236, 231, 0.08);
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 0.74rem;
+      color: #8f9593;
       line-height: 1.55;
     }
-    .info-pop-foot code { color: #c8d6ec; font-family: inherit; }
+    .info-pop-foot code { color: #c7ccc9; font-family: inherit; }
   </style>
 </head>
 <body>
 <div class="app minimal-mode" id="appRoot">
   <header>
     <div class="brand">
-      <button class="btn small" id="toggleDrawerBtn" title="Toggle Dev Inspector Drawer">☰ Dev</button>
+      <button class="btn small" id="toggleDrawerBtn" aria-controls="inspectorDrawer" aria-expanded="true">Hide Inspector</button>
       <span>Æsahættr</span>
       <span class="pill">core v0.4</span>
       <span class="pill violet">Prüfer Ẑ_odd</span>
@@ -186,7 +199,7 @@
     </div>
   </header>
 
-  <aside>
+  <aside id="inspectorDrawer" aria-label="Inspector">
     <div class="tabs">
       <button class="active" data-tab="space">Space</button>
       <button data-tab="timeline">Prüfer</button>
@@ -252,7 +265,7 @@
           <label for="sideBaseLabel">Base Label (optional — empty = current lineage)</label>
           <input type="text" id="sideBaseLabel" class="mono" placeholder="empty = continue current base (e.g. root, p2, custom)" />
           <label for="mintText">UTF-8 Payload (Enter to mint · Shift+Enter newline)</label>
-          <textarea id="mintText" class="mono" placeholder="e.g. A, π, 🔥, or any text — minted locally in IndexedDB"></textarea>
+          <textarea id="mintText" class="mono" data-http-placeholder="Mint text in the local workspace" placeholder="e.g. A, π, 🔥, or any text — minted locally in IndexedDB"></textarea>
         </div>
         <div id="centerModeInputs" style="display:none;">
           <div class="row">
@@ -281,7 +294,7 @@
           <button class="btn primary" id="mintBtn">CRT AP-Jump Mint |p, a⟩</button>
         </div>
         <div class="media-dropzone" id="mediaDropzone" title="Drop .md / Obsidian folder (→ named bases + [[links]]), SHA256SUMS / manifest.json (→ batch pointers), .car archive (→ import DAG), any file (→ CID leaf), or Shift+drop (→ zero-upload SHA-256 pointer)">
-          📎 Drop <code>.md</code> / folder, <code>SHA256SUMS</code>, <code>manifest.json</code>, or <code>.car</code> · Shift+drop = hash-only
+          📎 Drop <code>.md</code> / folder, <code>SHA256SUMS</code>, <code>manifest.json</code>, or <code data-http-label="file">.car</code> · Shift+drop = hash-only
           <input type="file" id="mediaFileInput" multiple style="display:none;" />
         </div>
         <div class="row" style="margin-top:6px;">
@@ -396,7 +409,7 @@
           <label><input type="checkbox" id="chkGroove" checked /> Φ v2 Groove wedge</label>
           <label><input type="checkbox" id="chkWakes" checked /> Default landmarks (P2/P3/P4)</label>
           <label><input type="checkbox" id="chkRays" checked /> Selected mint rays</label>
-          <label><input type="checkbox" id="chkWorldline" checked /> Worldlines &amp; Legal Edges (W)</label>
+          <label><input type="checkbox" id="chkWorldline" /> Worldlines &amp; Legal Edges (W)</label>
           <label><input type="checkbox" id="chkLabels" checked /> Place labels</label>
           <label><input type="checkbox" id="chkDeclutterLabels" checked /> Declutter dense labels</label>
           <label><input type="checkbox" id="chkHopfFibers" checked /> Hopf S¹ phase circles</label>
@@ -470,17 +483,17 @@
     <div class="tab-pane" id="tab-resources">
       <div class="card">
         <h2>
-          <span>Browser Witness DAG (IndexedDB)</span>
+          <span data-http-label="Layer 1 Witness DAG (Append-Only)">Browser Witness DAG (IndexedDB)</span>
           <span class="badge ok" id="dagStatusBadge">IPLD ✓</span>
         </h2>
         <div class="kv" id="dagSummaryKv"></div>
-        <label for="workspaceSelect">Local Workspace (persists in browser IndexedDB)</label>
+        <label for="workspaceSelect" data-http-label="Local Workspace (persists on disk)">Local Workspace (persists in browser IndexedDB)</label>
         <div class="row">
           <select id="workspaceSelect"></select>
           <button class="btn small shrink" id="newWorkspaceBtn">+ New</button>
         </div>
         <div class="row" style="margin-top:8px;">
-          <button class="btn primary small" id="exportDagBtn">Export CAR v1</button>
+          <button class="btn primary small" id="exportDagBtn" data-http-label="Export DAG Bundle">Export CAR v1</button>
           <button class="btn small" id="refreshDagBtn">Refresh DAG</button>
         </div>
         <div class="row" style="margin-top:6px;">
@@ -490,49 +503,26 @@
 
       <div class="card">
         <h2>
-          <span>$0 Serverless P2P Swarm (WebRTC + Nostr)</span>
-          <span class="badge" id="swarmStatusBadge">OFFLINE</span>
+          <span>Swarm</span><span class="badge" id="swarmStatusBadge">OFF</span>
         </h2>
-        <label for="swarmRoomInput">Swarm Room (shared sky topic)</label>
-        <input type="text" id="swarmRoomInput" class="mono" value="commons" placeholder="commons or private room slug" />
-        <label for="swarmRelaysInput">Public Nostr Relays (signaling + async wire dead-drops)</label>
-        <input
-          type="text"
-          id="swarmRelaysInput"
-          class="mono"
-          value="wss://relay.damus.io, wss://nos.lol, wss://relay.primal.net, wss://relay.snort.social"
-        />
-        <div class="checks" style="margin-top:6px;">
-          <label><input type="checkbox" id="swarmAutoPublishChk" checked /> Auto-broadcast new mints</label>
-          <label><input type="checkbox" id="swarmWasmChk" checked /> Verify incoming via WASM</label>
-        </div>
-        <div class="row" style="margin-top:7px;">
-          <button class="btn primary small" id="swarmToggleBtn">Join Swarm ($0)</button>
-          <button class="btn emerald small" id="swarmPublishBtn" disabled>Publish Sky</button>
-          <button class="btn small shrink" id="swarmCopyLinkBtn" title="Copy shareable ?room=<slug> link that auto-joins this room">Copy Link</button>
-        </div>
-        <div class="kv" id="swarmStatusKv" style="margin-top:6px;">
-          <span class="k">Status</span><span class="v">Zero-server WebRTC + Nostr P2P mesh (click Join Swarm).</span>
-        </div>
-        <div id="swarmPeersList" style="display:none;margin-top:6px;padding-top:6px;border-top:1px solid var(--line);"></div>
-        <div class="error-msg" id="swarmErr"></div>
+        <button class="btn small" id="swarmSettingsBtn">Room and sharing…</button>
       </div>
 
       <div class="card">
         <h2>
-          <span>Pull CAR v1 / Peer Relay</span>
+          <span data-http-label="Peer Sync &amp; Wave Resonance (Delta)">Pull CAR v1 / Peer Relay</span>
           <span class="badge ok" id="syncStatusBadge">IDLE</span>
         </h2>
-        <label for="peerUrlInput">Remote Peer / Blind Witness Relay / .car URL</label>
-        <input type="text" id="peerUrlInput" class="mono" placeholder="./genesis.car or https://relay.example/v/…/v1/car" />
+        <label for="peerUrlInput" data-http-label="Remote Æsahættr API URL">Remote Peer / Blind Witness Relay / .car URL</label>
+        <input type="text" id="peerUrlInput" class="mono" data-http-placeholder="http://127.0.0.1:4180" placeholder="./genesis.car or https://relay.example/v/…/v1/car" />
         <label for="peerTokenInput">Bearer Token (optional)</label>
         <input type="password" id="peerTokenInput" class="mono" placeholder="optional Bearer secret" />
         <div class="row" style="margin-top:7px;">
-          <button class="btn emerald small" id="syncPullBtn">Pull CAR v1</button>
+          <button class="btn emerald small" id="syncPullBtn" data-http-label="Pull Delta">Pull CAR v1</button>
           <button class="btn primary small" id="brokerDiscoverBtn" title="Spectral Broker auto-discovery (Node peer)">Broker</button>
         </div>
         <div class="kv" id="syncResultKv">
-          <span class="k">Status</span><span class="v">Pull any CORS-enabled peer CAR v1 or drop a .car file onto the sky.</span>
+          <span class="k">Status</span><span class="v" data-http-label="Enter a peer URL to pull delta snapshots, mints and media.">Pull any CORS-enabled peer CAR v1 or drop a .car file onto the sky.</span>
         </div>
         <div class="bar-meter" id="syncResonanceMeter" style="display:none;">
           <div class="bar-fill" id="syncResonanceBar"></div>
@@ -596,12 +586,11 @@
         <button class="btn small" data-view-mode="ball" title="Bulk Ball H³ (2)">Ball</button>
         <button class="btn small" data-view-mode="2d" title="2D Mandelbrot Plane (3)">2D</button>
         <button class="btn small" data-view-mode="hopf" title="Hopf S³ GodMode (4)">Hopf</button>
+        <span class="hud-sep" id="hudSwarmSep" aria-hidden="true"></span>
+        <button class="btn small" id="hudSwarmBtn" data-http-label="Peer Sync" aria-controls="swarmPanel" aria-expanded="false" title="Room and sharing">⚡ Swarm: Off</button>
       </div>
-      <button class="btn small" id="hudTheatreBtn" title="Deliberation Theatre · The mill at Bywater" disabled>Theatre</button>
-      <a class="btn small" href="./chronoscope.html" target="_blank" rel="noopener noreferrer" title="Check evidence offline in Chronoscope (opens in new tab)">Chronoscope</a>
-      <button class="btn small" id="hudCivicBtn" title="Search UK Civic Legislation Atlas (Ctrl/Cmd+K)">⚖ Law Atlas</button>
-      <button class="btn small" id="hudSwarmBtn" title="Join/Leave $0 Serverless WebRTC + Nostr P2P Swarm">⚡ Swarm: Off</button>
-      <button class="btn small" id="hudDocBtn" title="Recompose active base's |p, a⟩ molecules in ascending prime order (D)">📄 Read Base</button>
+      <button class="btn small" id="hudCivicBtn" title="Search (Ctrl/Cmd+K)">⌕ Search</button>
+      <button class="btn small" id="hudDocBtn" title="Browse a branch or read the active base in ascending prime order (D)">📄 Read Base</button>
       <button class="btn small" id="hudMinimalBtn" title="Toggle Dev Inspector Drawer (M)">☰ Inspector</button>
       <button class="btn small" id="hudBlackSkyBtn" title="Toggle Black Sky — hide backdrop graphics (B)">◼ Black Sky</button>
       <button class="btn small" id="hudAscendBtn" disabled title="Ascend to parent container (Alt+Enter)">↑ Ascend</button>
@@ -610,7 +599,7 @@
       <button class="btn small" id="hudResetBtn">⌂ Root</button>
     </div>
 
-    <!-- Civic Legislation Atlas Command Palette (Ctrl/Cmd+K) -->
+    <!-- Shared sky and collection search (Ctrl/Cmd+K) -->
     <div class="civic-palette-overlay" id="civicPaletteOverlay" aria-hidden="true">
       <div class="civic-palette-box">
         <div class="civic-palette-head">
@@ -618,19 +607,27 @@
             type="text"
             id="civicPaletteInput"
             class="civic-palette-input"
-            placeholder="Search UK Statutes (e.g. online safety, year:2020..2026, ukpga/1998/42)…"
+            placeholder="Title, passage, base or star…"
+            aria-label="Search"
+            aria-describedby="civicPalettePrivacy"
             autocomplete="off"
+            spellcheck="false"
           />
-          <div class="civic-mode-tabs">
-            <button type="button" class="btn small active" id="civicModeActsBtn">Acts (L0)</button>
-            <button type="button" class="btn small" id="civicModeFulltextBtn">Full-Text BM25 (L1)</button>
+          <div class="civic-mode-tabs" role="group" aria-label="Search scope">
+            <button type="button" class="btn small active" id="civicModeAllBtn">All</button>
+            <button type="button" class="btn small" id="civicModeSkyBtn">Tab only</button>
           </div>
+          <label id="civicCollectionWrap" hidden>
+            <select id="civicPaletteCollection" class="civic-year-input" aria-label="Filter by source"></select>
+          </label>
           <div class="civic-year-wrap" id="civicPaletteYearWrap" style="display:none;">
-            <input type="text" id="civicPaletteYear" class="civic-year-input mono" placeholder="Year (opt)" maxlength="4" />
+            <input type="text" id="civicPaletteYear" class="civic-year-input mono" placeholder="UK year" aria-label="UK year (optional)" inputmode="numeric" maxlength="4" />
           </div>
+          <button type="button" class="btn small" id="civicSearchMoreBtn" title="Load more UK indexes or selected text slices, not the entire atlas" hidden>Search more</button>
           <button type="button" class="btn small" id="civicPaletteCloseBtn" title="Close (Esc)">✕</button>
         </div>
-        <div class="civic-palette-meta" id="civicPaletteMeta">Press ↑/↓ to select · Enter to open verified statute · Esc to close</div>
+        <div class="civic-palette-meta" id="civicPalettePrivacy"></div>
+        <div class="civic-palette-meta" id="civicPaletteMeta" role="status"></div>
         <div class="civic-palette-results" id="civicPaletteResults"></div>
       </div>
     </div>
@@ -645,15 +642,9 @@
             <div class="civic-act-meta" id="civicActMeta">—</div>
           </div>
         </div>
-        <div class="civic-hud-toggles" title="Toggle independent translucent HUD boxes">
-          <button type="button" class="btn small active" id="civicToggleNavBtn">Nav</button>
-          <button type="button" class="btn small active" id="civicToggleDocBtn">Doc</button>
-          <button type="button" class="btn small active" id="civicToggleCryptoBtn">Crypto</button>
-          <button type="button" class="btn small active" id="civicToggleEdgesBtn">Edges</button>
-          <button type="button" class="btn small active" id="civicSyncSkyBtn" title="Automatically fly #camSphere to the Act currently being read (on by default)">◎ Sync Sky</button>
-        </div>
         <div class="civic-reader-actions">
-          <button type="button" class="btn small" id="civicReaderSearchBtn" title="Search Atlas (Ctrl/Cmd+K)">⌕ ⌘K</button>
+          <button type="button" class="btn small" id="readerSaveItem" hidden>Save as…</button>
+          <button type="button" class="btn small" id="civicReaderSearchBtn" title="Search (Ctrl/Cmd+K)">⌕ ⌘K</button>
           <button type="button" class="btn small" id="civicPopoutBtn" title="Open clean statute document in external tab">↗ Pop-Out</button>
           <button type="button" class="btn small primary" id="civicPinSkyBtn" title="Fly to Act in #camSphere &amp; pin Layer-0 mints">✦ Fly &amp; Pin</button>
           <button type="button" class="btn small" id="civicReaderCloseBtn" title="Close HUD Lenses (Esc)">✕</button>
@@ -673,7 +664,7 @@
         </nav>
         <section class="civic-hud-box civic-reader-body-wrap" id="civicBoxDoc">
           <div class="civic-box-head" title="Drag to move · double-click to shade">
-            <span class="civic-box-title-wrap"><span>Statute Clauses</span><span class="civic-load-pill" id="civicDocLoadPill"></span></span>
+            <span class="civic-box-title-wrap"><span id="civicContentLabel">Statute Clauses</span><span class="civic-load-pill" id="civicDocLoadPill"></span></span>
             <div class="civic-box-head-btns">
               <button type="button" class="civic-box-min" data-shade-box="doc" title="Minimize to title bar">▾</button>
               <button type="button" class="civic-box-min" data-hide-box="doc" title="Hide Document">✕</button>
@@ -684,7 +675,7 @@
         <div class="civic-hud-right-stack">
           <aside class="civic-hud-box civic-prov-card" id="civicBoxCrypto">
             <div class="civic-box-head" title="Drag to move · double-click to shade">
-              <span>Cryptographic Provenance</span>
+              <span id="civicProvenanceLabel">Cryptographic Provenance</span>
               <div class="civic-box-head-btns">
                 <button type="button" class="civic-box-min" data-shade-box="crypto" title="Minimize to title bar">▾</button>
                 <button type="button" class="civic-box-min" data-hide-box="crypto" title="Hide Provenance">✕</button>
@@ -694,7 +685,7 @@
           </aside>
           <aside class="civic-hud-box civic-prov-card civic-graph-card" id="civicBoxEdges">
             <div class="civic-box-head" title="Drag to move · double-click to shade">
-              <span>Worldlines &amp; Citations</span>
+              <span id="civicRelationsLabel">Worldlines &amp; Citations</span>
               <div class="civic-box-head-btns">
                 <button type="button" class="civic-box-min" data-shade-box="edges" title="Minimize to title bar">▾</button>
                 <button type="button" class="civic-box-min" data-hide-box="edges" title="Hide Edges">✕</button>
@@ -703,6 +694,13 @@
             <div class="civic-graph-scroll" id="civicGraphBox"></div>
           </aside>
         </div>
+      </div>
+      <div class="civic-hud-toggles" title="Toggle independent translucent HUD boxes">
+        <button type="button" class="btn small active" id="civicToggleNavBtn">Nav</button>
+        <button type="button" class="btn small active" id="civicToggleDocBtn">Doc</button>
+        <button type="button" class="btn small active" id="civicToggleCryptoBtn">Provenance</button>
+        <button type="button" class="btn small active" id="civicToggleEdgesBtn">Edges</button>
+        <button type="button" class="btn small active" id="civicSyncSkyBtn" title="Automatically fly #camSphere to the Act currently being read (on by default)">◎ Sync Sky</button>
       </div>
     </div>
 
@@ -790,7 +788,7 @@
     <button type="button" class="info-pop-close" id="infoPopCloseBtn" title="Close (Esc)">✕</button>
   </div>
   <p class="info-pop-lede">
-    The Mandelbrot set as a deterministic pure-integer map for data. Everything runs locally in your browser (WebAssembly + IndexedDB · zero server).
+    The Mandelbrot set as a deterministic pure-integer map for data. <span data-http-label="Using the local viewer server and its on-disk workspace.">Everything runs locally in your browser (WebAssembly + IndexedDB · zero server).</span>
   </p>
 
   <div class="info-pop-section">Project</div>
@@ -803,8 +801,9 @@
 
   <div class="info-pop-section">Tools &amp; Spinoffs</div>
   <div class="info-pop-spinoffs">
+    <div><button type="button" class="info-pop-action" id="hudTheatreBtn" title="Deliberation Theatre · The mill at Bywater" disabled>Deliberation Theatre</button> — explore the mill at Bywater in the sky</div>
+    <div><a href="./chronoscope.html" target="_blank" rel="noopener noreferrer">Chronoscope ↗</a> — check evidence offline · <a href="https://github.com/affineBottFock/aesahaettr/blob/main/CHRONOSCOPE.md" target="_blank" rel="noopener noreferrer">Guide ↗</a></div>
     <div><a href="./verify.html" target="_blank" rel="noopener noreferrer">WASM Checker (verify.html) ↗</a> — freestanding zero-import Bend 2 wire verifier</div>
-    <div><a href="./chronoscope.html" target="_blank" rel="noopener noreferrer">Try Chronoscope ↗</a> — check evidence offline · <a href="https://github.com/affineBottFock/aesahaettr/blob/main/CHRONOSCOPE.md" target="_blank" rel="noopener noreferrer">Guide ↗</a></div>
     <div><a href="https://github.com/affineBottFock/aesahaettr/blob/main/docs/04-api-and-cli.md" target="_blank" rel="noopener noreferrer">Blind Witness Relay (BWR) ↗</a> — ciphertext-only CAR relay &amp; <code>aesa watch</code></div>
   </div>
 
@@ -827,11 +826,48 @@
   </div>
 </aside>
 
+<section id="swarmPanel" aria-label="Swarm" popover="auto">
+  <div class="swarm-line"><strong>Swarm</strong><button class="btn" id="swarmCopyLinkBtn">Copy room link</button><button class="btn" popovertarget="swarmPanel" popovertargetaction="hide" aria-label="Close Swarm">×</button></div>
+  <div id="swarmStatusKv" role="status"></div>
+  <div class="swarm-line"><input id="swarmRoomInput" aria-label="Public room" maxlength="64" value="commons" spellcheck="false" />
+    <button class="btn" id="swarmToggleBtn">Browse room</button></div>
+  <p>Relays see your connection and room. Browsing sends no files. Fetching or sharing can reveal your IP to peers and public signaling relays.</p>
+  <div id="swarmTransfer" hidden><div class="swarm-line"><span id="swarmProgress"></span><button class="btn" id="swarmCancel">Cancel</button></div></div>
+  <div id="swarmErr" role="alert"></div>
+  <section id="swarmAvailable" hidden>
+    <strong>Room books</strong>
+    <div id="swarmInventory" role="status"></div>
+    <button class="btn" id="swarmRetry" hidden>Retry relays</button>
+    <button class="btn" id="swarmRefresh" hidden>Include new offers</button>
+    <div class="swarm-line"><select id="swarmPick" aria-label="Room items" aria-describedby="swarmItemStatus"></select></div>
+    <p id="swarmItemStatus" role="status"></p>
+    <div class="swarm-line"><button class="btn" id="swarmOpen">Open in tab</button><button class="btn" id="swarmSave">Save as…</button><button class="btn" id="swarmFolder">Save all to folder…</button></div>
+    <div class="swarm-line"><span id="swarmCache"></span><button class="btn" id="swarmClear">Clear tab copies</button></div>
+  </section>
+  <section id="swarmSharing" hidden>
+    <strong>Sharing from you</strong>
+    <p>Up to 16 MiB per book. Saved JSON files reopen through Sources, one at a time.</p>
+    <div id="swarmShared"></div>
+    <div class="swarm-line"><select id="swarmLocal" aria-label="What to share"></select><button class="btn" id="swarmShare">Share…</button></div>
+    <button class="btn" id="swarmReseed">Re-seed tab copies…</button>
+  </section>
+  <details id="swarmSettings"><summary>Relays and workspace sync</summary>
+    <label for="swarmRelaysInput">Public Nostr relays</label>
+    <input id="swarmRelaysInput" value="wss://relay.damus.io, wss://nos.lol, wss://relay.primal.net, wss://relay.snort.social" />
+    <p>Separate two-way sync shares the entire active workspace, including future mints, and automatically merges peer updates. It does not share mounted books.</p>
+    <button class="btn" id="swarmWorkspace">Start two-way sync…</button>
+    <div id="swarmWorkspaceTools" hidden>
+      <label><input type="checkbox" id="swarmAutoPublishChk" /> Also publish new mints to public relays</label>
+      <button class="btn" id="swarmPublishBtn">Publish workspace to relays…</button>
+    </div>
+  </details>
+</section>
 <script>
-  window.__AESA_CONFIG__ = {
+  const localServer = document.documentElement.dataset.backend === "http";
+  window.__AESA_CONFIG__ = localServer ? { mode: "http" } : {
     mode: "worker",
-    workerUrl: "./aesa-worker.js?v=20261223-12c",
-    swarmUrl: "./aesa-swarm.js?v=20261219",
+    workerUrl: "./aesa-worker.js?v=20261230-items",
+    swarmUrl: "./aesa-swarm.js?v=20261230-relays",
     wasmUrl: "./aesa-verifier.wasm",
     genesisUrl: "./aesa-core.car",
     defaultAtlasUrl: "https://cors.archive.org/cors/aesa-uk-law-atlas-v1/atlas-catalog.json",
@@ -839,6 +875,16 @@
     startBlackSky: false,
     autoFocusOmni: false,
   };
+  if (localServer) {
+    for (const el of document.querySelectorAll('[data-http-label]')) el.textContent = el.dataset.httpLabel;
+    for (const el of document.querySelectorAll('[data-http-placeholder]')) el.placeholder = el.dataset.httpPlaceholder;
+    document.getElementById('clearMintsBtn').title = 'Switch to a clean workspace (stored CIDs stay immutable on disk)';
+    const dropzone = document.getElementById('mediaDropzone');
+    dropzone.title = 'Drop files, Markdown folders or manifests. Shift+drop for a hash-only pointer.';
+    document.getElementById('resetLocalSkyBtn').parentElement.hidden = true;
+    document.getElementById('swarmSettingsBtn').closest('.card').hidden = true;
+    document.getElementById('hudSwarmBtn').title = 'Open Node Peer Sync in Resources. For WebRTC Swarm, serve site/ as a static site.';
+  }
 </script>
 <script type="module">
   import "./viewer/app.js";
@@ -862,6 +908,7 @@
   });
 
   closeBtn?.addEventListener("click", () => setInfoVisible(false));
+  document.getElementById("hudTheatreBtn")?.addEventListener("click", () => setInfoVisible(false));
 
   document.addEventListener("click", (e) => {
     if (!popover || popover.classList.contains("hidden")) return;

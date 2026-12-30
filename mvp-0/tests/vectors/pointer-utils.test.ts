@@ -10,6 +10,7 @@ import {
   parseRoomSlugFromLocation,
   parseSha256SumsManifest,
   recomposeMolecules,
+  renderBaseDirectoryHtml,
   renderRecomposedDocumentHtml,
   sanitizeOpenHref,
   sha256HexClient,
@@ -17,6 +18,16 @@ import {
 } from "../../view/pointer-utils.js";
 
 describe("Action Plan 7: Zero-Server Pointer, Checksum & ?room= Helpers", () => {
+  it('keeps identically named portals distinct and escapes directory labels', () => {
+    const branch = { fullLabel: 'A <branch>', descendantCount: 42, passingCount: 7 };
+    const html = renderBaseDirectoryHtml([branch, branch], []);
+    expect(html).toContain('data-doc-portal="0"');
+    expect(html).toContain('data-doc-portal="1"');
+    expect(html).toContain('A &lt;branch&gt;</span>7 →');
+    expect(renderBaseDirectoryHtml([], [{ title: '<Book>' }])).toContain('data-doc-open="0"><span>&lt;Book&gt;');
+    expect(renderBaseDirectoryHtml([], [])).toBe('');
+  });
+
   it("extracts magnet, sha256, IPFS CID, and HTTPS pointers safely while rejecting javascript: URIs", () => {
     const hash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     const magnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Qwen4-35B.gguf";

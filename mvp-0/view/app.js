@@ -2,7 +2,8 @@
 
 import { backend } from "./backend.js";
 import { initSwarmControls, notifySwarmLocalMint } from "./swarm-ui.js";
-import { initCivicAtlasUi, isCivicOverlayOpen, openCivicAct, updateSkyHoverSearch } from "./civic-ui.js";
+import { initCivicAtlasUi, isCivicOverlayOpen, isCivicPaletteOpen, openStructuredDocument, updateSkyHoverSearch } from "./civic-ui.js";
+import { documentForMint } from './civic-document.js';
 import {
   defaultCamQuat,
   qFromAxisAngle,
@@ -24,6 +25,7 @@ import {
 } from "./render3d.js";
 import {
   aimCameraAtDir,
+  applyFrame,
   complexToS2,
   dom,
   fmtC,
@@ -121,13 +123,18 @@ function hitTestMint(sx, sy, maxDist = 16) {
 // Tabs & Header / Mode Controls
 // ---------------------------------------------------------------------------
 
-document.querySelectorAll(".tabs button").forEach((b) => {
-  b.addEventListener("click", () => {
-    document.querySelectorAll(".tabs button").forEach((x) => x.classList.remove("active"));
-    document.querySelectorAll(".tab-pane").forEach((x) => x.classList.remove("active"));
-    b.classList.add("active");
-    document.getElementById(`tab-${b.dataset.tab}`).classList.add("active");
+function selectInspectorTab(name) {
+  document.querySelectorAll(".tabs button").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tab === name);
   });
+  document.querySelectorAll(".tab-pane").forEach((pane) => {
+    pane.classList.toggle("active", pane.id === `tab-${name}`);
+  });
+  document.getElementById("inspectorDrawer").scrollTop = 0;
+}
+
+document.querySelectorAll(".tabs button").forEach((btn) => {
+  btn.addEventListener("click", () => selectInspectorTab(btn.dataset.tab));
 });
 
 document.getElementById("mode2dBtn").addEventListener("click", () => setViewMode("2d"));
@@ -211,7 +218,7 @@ window.addEventListener("mousemove", (e) => {
         state.hoveredMintId = nextId;
         drawOverlay();
       }
-      if (hit && hit.civicIdPath) {
+      if (hit?.civicIdPath || hit?.structuredDocument?.collection) {
         updateSkyHoverSearch({ kind: "mint", mint: hit }, sx, sy);
       } else {
         let hitPortal = null;
@@ -354,7 +361,9 @@ dom.stage.addEventListener("click", (e) => {
   if (state.viewMode === 'sky' && state.inquiry?.pick(sx, sy, e.shiftKey)) return;
   const best = hitTestMint(sx, sy, 16);
   if (best) {
-    selectMint(best.id);
+    // Don't move an in-place document away from the pointer between the
+    // first click and the double-click that opens it.
+    selectMint(best.id, { center: !best.structuredDocument?.preserveCamera });
     return;
   }
 
@@ -388,8 +397,9 @@ dom.stage.addEventListener("dblclick", (e) => {
     state.selectedMintId = hit.id;
     renderMintList();
     renderInspector();
-    if (hit.civicIdPath) {
-      openCivicAct(hit.civicIdPath);
+    const ref = documentForMint(hit);
+    if (ref) {
+      openStructuredDocument(ref);
       return;
     }
     flyToMintSmooth(hit);
@@ -538,12 +548,24 @@ function stepKeyboardLoop() {
 
 window.addEventListener("keydown", (e) => {
   const tag = (e.target && e.target.tagName) || "";
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable) return;
 
-  // When the HUD info popover or Civic Atlas is open, don't hijack typing/hotkeys.
+  // When the HUD info popover or Command Palette is open, don't hijack typing/hotkeys.
+  // When the floating structured reader is open, keep sky flight & navigation keys active
+  // (Arrow keys, Space target lock, Shift/Alt+Enter portal descent/ascent, 1-4 views, W/B/M).
   const infoPopover = document.getElementById("infoPopover");
   const infoVisible = Boolean(infoPopover && !infoPopover.classList.contains("hidden"));
-  if (infoVisible || isCivicOverlayOpen()) return;
+  if (infoVisible || isCivicPaletteOpen()) return;
+
+  // If focus is on an interactive control inside the reader (e.g. an outline button),
+  // let Space/Enter activate that focused control rather than locking/descending the sky.
+  const focusedInReader = Boolean(
+    (isCivicOverlayOpen() || isBaseDocumentOverlayOpen()) &&
+    document.activeElement &&
+    document.activeElement !== document.body &&
+    document.activeElement.closest?.("#civicReaderOverlay, #docOverlay") &&
+    document.activeElement.matches?.("button, a, summary, [tabindex]")
+  );
 
   const noMod = !e.ctrlKey && !e.altKey && !e.metaKey;
   if (noMod && e.key === "Escape" && isBaseDocumentOverlayOpen()) {
@@ -559,7 +581,7 @@ window.addEventListener("keydown", (e) => {
   if (noMod && e.key === "2") { e.preventDefault(); setViewMode("ball"); return; }
   if (noMod && e.key === "3") { e.preventDefault(); setViewMode("2d"); return; }
   if (noMod && e.key === "4") { e.preventDefault(); setViewMode("hopf"); return; }
-  if (noMod && e.key === "/" && document.getElementById("chkOmniBar")?.checked !== false) {
+  if (noMod && e.key === "/" && !isCivicOverlayOpen() && document.getElementById("chkOmniBar")?.checked !== false) {
     e.preventDefault();
     const payEl = document.getElementById("omniPayloadInput");
     if (payEl) payEl.focus();
@@ -576,6 +598,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (e.code === "Space" || e.key === " ") {
+    if (focusedInReader) return;
     e.preventDefault();
     if (!e.repeat && !state.lockedTargetId) {
       const target = findCrosshairTarget();
@@ -823,6 +846,7 @@ if (resetLocalSkyBtn) {
       state.dagSummary = data.dag || null;
       state.projectionPlan = data.plan || null;
       state.planPortals = data.portals || [];
+      state.civicEdges = data.civicEdges ?? [];
       state.workspaceContainers = data.containers || [];
       state.totalActiveMints = data.totalActiveMints ?? 0;
       state.activeOffset = 0;
@@ -869,6 +893,14 @@ if (omniProfileSel) {
 const syncPullBtn = document.getElementById("syncPullBtn");
 const brokerDiscoverBtn = document.getElementById("brokerDiscoverBtn");
 const peerUrlInput = document.getElementById("peerUrlInput");
+if (!backend.isWorker) {
+  document.getElementById("hudSwarmBtn").addEventListener("click", () => {
+    if (state.minimalMode || state.drawerCollapsed) toggleDrawer();
+    selectInspectorTab("resources");
+    peerUrlInput.focus();
+    peerUrlInput.closest(".card").scrollIntoView({ block: "center" });
+  });
+}
 if (syncPullBtn) syncPullBtn.addEventListener("click", handlePeerSyncPull);
 if (brokerDiscoverBtn) brokerDiscoverBtn.addEventListener("click", handleBrokerDiscover);
 if (peerUrlInput) {
@@ -988,10 +1020,18 @@ function wireDropTarget(el) {
     }
     if (!state.inquiry && !pointerOnly && el !== mediaDropzone) {
       const files = Array.from(e.dataTransfer.files);
-      if (files.length && files.every(file => /\.(json|car|md|txt)$/i.test(file.name))) return openSources('', files);
       if (!files.length) {
         const text = e.dataTransfer.getData('text/plain') || e.dataTransfer.getData('text/uri-list');
         if (text) return openSources(text);
+      } else {
+        // The drag store expires across await. Capture the ordinary fallback before loading Sources.
+        const entries = collectDroppedFiles(e.dataTransfer);
+        try {
+          const { sourceExtensions } = await import('./sky-inquiry.js');
+          const extensions = sourceExtensions();
+          if (files.every(file => extensions.some(ext => file.name.toLowerCase().endsWith(ext)))) return openSources('', files);
+        } catch (err) { return showToast(`Sources unavailable: ${err.message}`, 5000); }
+        return handleBatchFileDrop(await entries, { pointerOnly });
       }
     }
     const entries = await collectDroppedFiles(e.dataTransfer);
@@ -1208,15 +1248,8 @@ async function handleStarHashLink() {
     if (res.dag) state.dagSummary = res.dag;
     if (res.frame) {
       updateSkyLineage(res.mint.baseSpecs || []);
-      const fr = res.frame;
-      if (Array.isArray(fr.mints)) state.mints = fr.mints;
-      if (fr.plan) state.projectionPlan = fr.plan;
-      if (Array.isArray(fr.portals)) state.planPortals = fr.portals;
-      if (Array.isArray(fr.containers)) state.workspaceContainers = fr.containers;
-      if (typeof fr.totalActiveMints === "number") state.totalActiveMints = fr.totalActiveMints;
-      if (typeof fr.totalWorkspaceMints === "number") state.totalWorkspaceMints = fr.totalWorkspaceMints;
-      if (typeof fr.totalWorkspaceWireBytes === "number") state.totalWorkspaceWireBytes = fr.totalWorkspaceWireBytes;
       state.baseSpecs = res.mint.baseSpecs || [];
+      applyFrame(res.frame);
     }
     state.selectedMintId = res.mint.id;
     renderBreadcrumbs();

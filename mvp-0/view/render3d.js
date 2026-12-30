@@ -768,7 +768,7 @@ export function draw3DOverlay(flightStep = 0) {
 
     const activeHere = inCurrent && match;
     if (canApproach && activeHere && (!state.lockedTargetId || state.lockedTargetId === m.id) &&
-        (m.civicIdPath || (!m.isVisit && (m.kind === 'model-leaf' || m.kind === 'tuned-leaf')))) {
+        (m.civicIdPath || m.structuredDocument || (!m.isVisit && (m.kind === 'model-leaf' || m.kind === 'tuned-leaf')))) {
       const distance = Math.hypot(p.sx - cx, p.sy - cy);
       // A small initial aiming tolerance grows with magnification for the
       // same star, so a slightly off-axis approach doesn't flicker or jump.

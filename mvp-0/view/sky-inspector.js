@@ -31,7 +31,7 @@ function describePair(graph, a, b) {
   } catch (error) { return `Cannot verify comparison: ${error.message}`; }
 }
 
-export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, signal, selectedMint, jobs, witnesses }) {
+export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, signal, selectedMint, jobs, witnesses, chat }) {
   const el = selector => panel.querySelector(selector);
   const searchBar = document.createElement('div');
   el('#pins').before(searchBar);
@@ -182,9 +182,11 @@ export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, si
     });
     const add = button(card, 'Add passage to job', () => jobs.add(cid,
       passageFromSelection(text, reader.selectionStart, reader.selectionEnd)));
-    ask.disabled = add.disabled = true;
+    const follow = button(card, 'Ask worker about selection', () => chat.compose(cid,
+      passageFromSelection(text, reader.selectionStart, reader.selectionEnd)));
+    ask.disabled = add.disabled = follow.disabled = true;
     reader.onselect = reader.onselectionchange = reader.onkeyup = reader.onpointerup = () => {
-      ask.disabled = add.disabled = !batch.rootCid || reader.selectionStart === reader.selectionEnd;
+      ask.disabled = add.disabled = follow.disabled = !batch.rootCid || reader.selectionStart === reader.selectionEnd;
     };
     return ({ startUtf16, endUtf16 }) => {
       reader.focus();

@@ -23,6 +23,26 @@ const portal = (label: string) => ({ step:step(label), localCenter:{ re:1, im:0 
 const mint = { localC:{ re:-1, im:0 }, c:{ re:42, im:1 }, label:'star', wireHex:'not kept' };
 
 describe('Upper sky context', () => {
+  it('keeps a delayed peer response out of a sibling route and clears stale graph edges on refresh', async () => {
+    // @ts-expect-error Plain browser JS.
+    const { state, applyFrame } = await import('../../view/state.js');
+    const saved = { ...state };
+    try {
+      state.baseSpecs = [uk];
+      state.civicEdges = [{ fromIdPath: 'old' }];
+      const frame = { enrichedSpecs: [step('books')], mints: [{ id: 'a' }, { id: 'b' }],
+        portals: [portal('aosp')], containers: [], activeOffset: 7, hasMoreActiveMints: true,
+        plan: {}, totalActiveMints: 9, totalWorkspaceMints: 22, totalWorkspaceWireBytes: 300 };
+      expect(applyFrame(frame)).toBe(false);
+      expect(state.baseSpecs).toEqual([uk]);
+      expect(state.civicEdges).toHaveLength(1);
+      state.selectedMintId = 'b';
+      expect(applyFrame({ ...frame, enrichedSpecs: [uk] })).toBe(true);
+      expect(state).toMatchObject({ selectedMintId: 'b', planPortals: frame.portals, activeOffset: 7,
+        totalWorkspaceMints: 22, civicEdges: [], hasMoreActiveMints: true });
+    } finally { Object.assign(state, saved); }
+  });
+
   it('keeps root and intermediate levels, using local positions and no payloads', () => {
     const root = nextSkyLineage([], [uk], [], [portal('uk')], [mint]);
     const two = nextSkyLineage([uk], [uk,type], root, [portal('aosp')], []);
@@ -103,6 +123,18 @@ describe('Upper sky context', () => {
         type:'aesa:open-civic-act', detail:{ idPath:act.civicIdPath },
       }));
       expect(await readCivicAct(act.civicIdPath)).toBe(act);
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(state.baseSpecs).toEqual([]);
+
+      // A different adapter can use the same zoom gesture without a civic ID.
+      const ref = { id: 'note:1', load: vi.fn(), prefetch: vi.fn() };
+      open.mockClear();
+      resetSkyLorentz(qFromAxisAngle(0, 1, 0, 0));
+      Object.assign(state, { leafApproach: null, lastHandoffAt: -1000,
+        mints: [{ id: 'note', c, baseSpecs: [], structuredDocument: ref }] });
+      for (let i = 0; i < 7; i++) await flyHyperbolic(.35);
+      expect(ref.prefetch).toHaveBeenCalledTimes(1);
+      expect(open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'aesa:open-document', detail: ref }));
       expect(load).toHaveBeenCalledTimes(1);
       expect(state.baseSpecs).toEqual([]);
     } finally {

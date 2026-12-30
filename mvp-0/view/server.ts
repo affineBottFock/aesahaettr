@@ -6,7 +6,7 @@
  *   # or: node --experimental-strip-types view/server.ts [--port 4173] [--store .aesa-store]
  *
  * Exposes:
- *   GET  /                      -> view/index.html (+ static ES modules)
+ *   GET  /                      -> shared site/index.html (+ local ES modules)
  *   GET  /api/init              -> presets, wakes, groove, persisted workspace mints, DAG summary
  *   GET  /api/groove            -> ?preset=root&p=1009[&cellBits=5][&bases=JSON]
  *   POST /api/mint              -> mints v4 molecule, persists to Layer-1 DAG, cuts mint-close snapshot
@@ -27,7 +27,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CivicAtlasSession, type L0ActSearchHit, type L1SectionSearchHit } from "../civic/atlas-reader.ts";
+import { CivicAtlasSession, searchMountedAtlas, type L0ActSearchHit, type L1SectionSearchHit } from "../civic/atlas-reader.ts";
 import type {
   CivicAtlasCatalog,
   CivicAtlasCatalogEntry,
@@ -39,6 +39,7 @@ import {
   allocateNamedBaseMinibrot,
   buildGrooveState,
   buildInitialShowcase,
+  describeContainerStack,
   buildPerturbationTilePacket,
   findLocalMinibrotAtViewport,
   getLandmarkWakes,
@@ -49,7 +50,8 @@ import {
   toLandedMediaInfo,
 } from "./scene.ts";
 import { loadLazyFrame, loadMintRaysByCid } from "./frame-loader.ts";
-import { buildCivicActYearSpecs, labelsForCivicAct, mergeCivicAtlasIntoFrame } from "./civic-sky.ts";
+import { buildCivicActYearSpecs, labelsForCivicAct, projectMountedFrame } from './civic-sky.ts';
+import { stepMatches } from './collection-sky.ts';
 import {
   DisposableLandingCache,
   defaultCacheDirForStore,
@@ -75,7 +77,7 @@ import { ingestSkyBatch, MAX_SKY_CAR_BYTES, type SkyBatch } from './sky-ingest.t
 const skyArchives = new SkyArchives();
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const INDEX_PATH = join(__dirname, "index.html");
+const INDEX_PATH = resolve(__dirname, "../../site/index.html");
 
 const STATIC_ASSETS: Readonly<Record<string, { file: string; mime: string }>> = {
   "/styles.css": { file: "styles.css", mime: "text/css; charset=utf-8" },
@@ -87,7 +89,11 @@ const STATIC_ASSETS: Readonly<Record<string, { file: string; mime: string }>> = 
   "/wasm-client.js": { file: "wasm-client.js", mime: "application/javascript; charset=utf-8" },
   "/pointer-utils.js": { file: "pointer-utils.js", mime: "application/javascript; charset=utf-8" },
   "/swarm-ui.js": { file: "swarm-ui.js", mime: "application/javascript; charset=utf-8" },
+  "/structured-reader.js": { file: "structured-reader.js", mime: "application/javascript; charset=utf-8" },
+  "/civic-document.js": { file: "civic-document.js", mime: "application/javascript; charset=utf-8" },
   "/civic-ui.js": { file: "civic-ui.js", mime: "application/javascript; charset=utf-8" },
+  "/verify.html": { file: "../../site/verify.html", mime: "text/html; charset=utf-8" },
+  "/chronoscope.html": { file: "../../site/chronoscope.html", mime: "text/html; charset=utf-8" },
   "/ui.js": { file: "ui.js", mime: "application/javascript; charset=utf-8" },
   "/app.js": { file: "app.js", mime: "application/javascript; charset=utf-8" },
   "/theatre-sky.js": { file: "../../site/viewer/theatre-sky.js", mime: "application/javascript; charset=utf-8" },
@@ -357,6 +363,8 @@ async function resolveServerCorpusForFrame(
   activeBases: readonly BasePairSpec[],
 ): Promise<ServerMountedCorpus | null> {
   await ensureServerCivicBoot().catch(() => false);
+  const root = serverCatalog?.corpora[0]?.ukCoord;
+  if (root && (!activeBases.length || !stepMatches(activeBases[0]!, root, 'uk'))) return null;
   if (activeBases.length >= 2) {
     const step1 = activeBases[1]!;
     const pair = `${step1.B0}:${step1.B1}`;
@@ -456,50 +464,27 @@ function ensureDefaultWorkspaceSeeded(): void {
   }
 }
 
-/**
- * Load ONLY the active root frame (`baseSpecs = []`) on boot — never ray-lands nested subtrees
- * or ships heavy `rayPaths`/`localRayPaths` in bulk init.
- */
-async function loadActiveWorkspaceInit(opts: {
-  readonly baseSpecs?: readonly BasePairSpec[];
-  readonly timeline?: TimelineBall;
-  readonly maxPortals?: number;
-} = {}) {
+async function loadServerFrame(opts: Parameters<typeof loadLazyFrame>[1]) {
+  const lazy = loadLazyFrame(dagStore, { ...opts, cache: landingCache });
+  const corpus = await resolveServerCorpusForFrame(lazy.activeBases).catch(() => null);
+  return projectMountedFrame(lazy, {
+    session: corpus?.session ?? null, catalog: serverCatalog, landingCache,
+    ensureSliceLoaded: sid => corpus ? ensureServerSliceLoaded(corpus, sid) : Promise.resolve(),
+    ...(opts?.maxPortals !== undefined ? { maxPortals: opts.maxPortals } : {}),
+  });
+}
+
+async function loadActiveWorkspaceInit() {
   ensureDefaultWorkspaceSeeded();
   const presets = getTimelinePresets();
   const lensPresets = getPruferLensPresets();
   const wakes = getLandmarkWakes();
 
-  const activeBases = opts.baseSpecs ?? [];
-  const lazy = loadLazyFrame(dagStore, {
-    activeBases,
-    timeline: opts.timeline ?? ROOT_TIMELINE,
-    ...(opts.maxPortals !== undefined ? { maxPortals: opts.maxPortals } : {}),
-    cache: landingCache,
-  });
-
-  // Project any mounted Civic Atlas (e.g. UK Legislation) directly into `#camSphere` as native lazy portals!
-  const civicCorpus = await resolveServerCorpusForFrame(lazy.activeBases).catch(() => null);
-  const merged = await mergeCivicAtlasIntoFrame({
-    session: civicCorpus?.session ?? null,
-    catalog: serverCatalog,
-    ensureSliceLoaded: (sid) =>
-      civicCorpus ? ensureServerSliceLoaded(civicCorpus, sid) : Promise.resolve(),
-    activeBases: lazy.activeBases,
-    existingPortals: lazy.portals,
-    existingMints: lazy.mints,
-    existingContainers: lazy.containers,
-    totalActiveMints: lazy.totalActiveMints,
-    totalWorkspaceMints: lazy.totalWorkspaceMints,
-    totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
-    landingCache,
-    ...(opts.maxPortals !== undefined ? { maxPortals: opts.maxPortals } : {}),
-  });
+  const merged = await loadServerFrame({ activeBases: [], timeline: ROOT_TIMELINE });
 
   const anchorP = merged.mints.length > 0 ? BigInt(merged.mints[merged.mints.length - 1]!.p) : 1009n;
   const groove = buildGrooveState({
     presetId: "root",
-    ...(merged.enrichedActiveBases.length > 0 ? { baseSpecs: merged.enrichedActiveBases } : {}),
     p: anchorP,
     cellBits: 5,
   });
@@ -511,14 +496,14 @@ async function loadActiveWorkspaceInit(opts: {
     wakes,
     groove,
     mints: merged.mints,
-    frame: lazy.frame,
-    plan: lazy.plan,
+    frame: describeContainerStack([]),
+    plan: merged.plan,
     portals: merged.portals,
     containers: merged.containers,
     civicEdges: merged.civicEdges,
     totalActiveMints: merged.totalActiveMints,
-    activeOffset: lazy.activeOffset,
-    hasMoreActiveMints: lazy.hasMoreActiveMints,
+    activeOffset: merged.activeOffset,
+    hasMoreActiveMints: merged.hasMoreActiveMints,
     totalWorkspaceMints: merged.totalWorkspaceMints,
     totalWorkspaceWireBytes: merged.totalWorkspaceWireBytes,
     dag: dagStore.getSummary(),
@@ -531,12 +516,17 @@ const server = createServer(async (req, res) => {
 
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
       const html = await readFile(INDEX_PATH, "utf8");
+      // Keep the static shell authoritative. Never boot a worker against the local store.
+      if (!html.includes('data-backend="worker"')) throw new Error('Missing viewer backend selector');
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-      res.end(html);
+      res.end(html.replace('data-backend="worker"', 'data-backend="http"')
+        .replace(/<link [^>]*href="https:\/\/fonts\.[^>]+>/g, ''));
       return;
     }
 
-    const staticAsset = req.method === "GET" ? STATIC_ASSETS[url.pathname] : undefined;
+    // Also accept the old root paths for tabs open during a server upgrade.
+    const assetPath = url.pathname.replace(/^\/viewer\//, '/');
+    const staticAsset = req.method === "GET" ? STATIC_ASSETS[assetPath] : undefined;
     if (staticAsset) {
       const body = await readFile(join(__dirname, staticAsset.file), "utf8");
       res.writeHead(200, { "content-type": staticAsset.mime, "cache-control": "no-store" });
@@ -544,7 +534,7 @@ const server = createServer(async (req, res) => {
       return;
     }
 
-    if (req.method === "GET" && url.pathname === "/wasm/aesa-verifier.wasm") {
+    if (req.method === "GET" && (url.pathname === "/wasm/aesa-verifier.wasm" || url.pathname === "/aesa-verifier.wasm")) {
       let wasmBuf: Buffer;
       try {
         wasmBuf = await readFile(WASM_BUILD_PATH);
@@ -945,26 +935,11 @@ const server = createServer(async (req, res) => {
       });
       const baseSpecs = parseBaseSpecs(body["baseSpecs"]) ?? [];
       const timeline = parseTimelineBall(body);
-      const frame = loadLazyFrame(dagStore, {
-        activeBases: baseSpecs,
-        timeline,
-        cache: landingCache,
-      });
+      const frame = await loadServerFrame({ activeBases: baseSpecs, timeline });
       sendJson(res, 200, {
         sync: syncResult,
         dag: dagStore.getSummary(),
-        frame: {
-          ...frame.frame,
-          plan: frame.plan,
-          portals: frame.portals,
-          mints: frame.mints,
-          containers: frame.containers,
-          totalActiveMints: frame.totalActiveMints,
-          activeOffset: frame.activeOffset,
-          hasMoreActiveMints: frame.hasMoreActiveMints,
-          totalWorkspaceMints: frame.totalWorkspaceMints,
-          totalWorkspaceWireBytes: frame.totalWorkspaceWireBytes,
-        },
+        frame,
       });
       return;
     }
@@ -985,26 +960,11 @@ const server = createServer(async (req, res) => {
       });
       const baseSpecs = parseBaseSpecs(body["baseSpecs"]) ?? [];
       const timeline = parseTimelineBall(body);
-      const frame = loadLazyFrame(dagStore, {
-        activeBases: baseSpecs,
-        timeline,
-        cache: landingCache,
-      });
+      const frame = await loadServerFrame({ activeBases: baseSpecs, timeline });
       sendJson(res, 200, {
         discovered,
         dag: dagStore.getSummary(),
-        frame: {
-          ...frame.frame,
-          plan: frame.plan,
-          portals: frame.portals,
-          mints: frame.mints,
-          containers: frame.containers,
-          totalActiveMints: frame.totalActiveMints,
-          activeOffset: frame.activeOffset,
-          hasMoreActiveMints: frame.hasMoreActiveMints,
-          totalWorkspaceMints: frame.totalWorkspaceMints,
-          totalWorkspaceWireBytes: frame.totalWorkspaceWireBytes,
-        },
+        frame,
       });
       return;
     }
@@ -1049,44 +1009,12 @@ const server = createServer(async (req, res) => {
         typeof offsetRaw === "number" && Number.isFinite(offsetRaw)
           ? offsetRaw
           : undefined;
-      const lazy = loadLazyFrame(dagStore, {
-        activeBases: baseSpecs,
-        timeline,
+      sendJson(res, 200, await loadServerFrame({
+        activeBases: baseSpecs, timeline,
         ...(maxPortals !== undefined ? { maxPortals } : {}),
         ...(maxActiveMints !== undefined ? { maxActiveMints } : {}),
         ...(activeOffset !== undefined ? { activeOffset } : {}),
-        cache: landingCache,
-      });
-      const civicCorpus = await resolveServerCorpusForFrame(baseSpecs).catch(() => null);
-      const merged = await mergeCivicAtlasIntoFrame({
-        session: civicCorpus?.session ?? null,
-        catalog: serverCatalog,
-        ensureSliceLoaded: (sid) =>
-          civicCorpus ? ensureServerSliceLoaded(civicCorpus, sid) : Promise.resolve(),
-        activeBases: baseSpecs,
-        existingPortals: lazy.portals,
-        existingMints: lazy.mints,
-        existingContainers: lazy.containers,
-        totalActiveMints: lazy.totalActiveMints,
-        totalWorkspaceMints: lazy.totalWorkspaceMints,
-        totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
-        landingCache,
-        ...(maxPortals !== undefined ? { maxPortals } : {}),
-      });
-      sendJson(res, 200, {
-        ...lazy.frame,
-        enrichedSpecs: merged.enrichedActiveBases,
-        plan: lazy.plan,
-        portals: merged.portals,
-        mints: merged.mints,
-        containers: merged.containers,
-        civicEdges: merged.civicEdges,
-        totalActiveMints: merged.totalActiveMints,
-        activeOffset: lazy.activeOffset,
-        hasMoreActiveMints: lazy.hasMoreActiveMints,
-        totalWorkspaceMints: merged.totalWorkspaceMints,
-        totalWorkspaceWireBytes: merged.totalWorkspaceWireBytes,
-      });
+      }));
       return;
     }
 
@@ -1154,6 +1082,11 @@ const server = createServer(async (req, res) => {
         manifest: primary?.manifest ?? null,
         catalog: serverCatalog,
       });
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/civic/search-mounted') {
+      sendJson(res, 200, searchMountedAtlas(serverCorpora.values(), await readJsonBody(req, 16384)));
       return;
     }
 
@@ -1438,27 +1371,12 @@ const server = createServer(async (req, res) => {
         const [B0, B1] = pair.split(":");
         return { B0: B0!, B1: B1!, label: baseLabels[idx] ?? `b${idx}` };
       });
-      const lazy = loadLazyFrame(dagStore, {
-        activeBases: baseSpecs,
-        timeline: ROOT_TIMELINE,
-        cache: landingCache,
-      });
+      const frame = await loadServerFrame({ activeBases: baseSpecs, timeline: ROOT_TIMELINE });
       sendJson(res, 200, {
         pinnedIdPath: entry.idPath,
         baseSpecs,
         dag: dagStore.getSummary(),
-        frame: {
-          ...lazy.frame,
-          plan: lazy.plan,
-          portals: lazy.portals,
-          mints: lazy.mints,
-          containers: lazy.containers,
-          totalActiveMints: lazy.totalActiveMints,
-          activeOffset: lazy.activeOffset,
-          hasMoreActiveMints: lazy.hasMoreActiveMints,
-          totalWorkspaceMints: lazy.totalWorkspaceMints,
-          totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
-        },
+        frame,
       });
       return;
     }

@@ -1,46 +1,50 @@
-// Sleek High-Density Civic Legislation Atlas UI (`view/civic-ui.js`)
-//
-// Features:
-//   - Command Palette (`Ctrl/Cmd+K` or HUD "⚖ Law Atlas" button)
-//       * Instant L0 title/citation/year search across all Acts (~2ms)
-//       * On-demand L1 BM25 full-text search across statutory clauses (~2ms)
-//       * Keyboard navigation (↑/↓/Enter/Esc)
-//   - 3-Column Adaptive Civic Statute Reader Overlay
-//       * Left Rail: Collapsible Part/Section outline with instant section filter
-//       * Center Column (68ch optimal measure): Virtualized/lazy section reader with
-//         clickable internal & cross-Act citations, amendment notes, defined terms,
-//         and 1-click surgical `.car` proof receipt export per clause
-//       * Right Rail: Cryptographic Provenance (`rawXmlSha256`, Layer-0 Mint CID,
-//         Bundle CID, Section CID), bidirectional Citation/Amendment Graph (Cites / Cited By),
-//         and "Pin to #camSphere Sky" button (lands the Act's real Layer-0 mints in the sky!)
+// Shared search palette and structured reader. Typeahead reads mounted indexes
+// only. Tab-only queries stay on this side of both viewer transports.
 
-import { backend, readCivicAct } from "./backend.js";
-import { baseSpecsKey, showToast, state } from "./state.js";
+import { backend, listLocalCollections, searchLocalCollections } from "./backend.js";
+import { civicDocument, documentForMint } from './civic-document.js';
+import {
+  createReadingSession,
+  escHtml,
+  formatSectionMarkdown,
+  headerLinksHtml,
+  outlineHtml,
+  provenanceHtml,
+  relationsHtml,
+  safeHttpUrl,
+  sourceLink,
+  windowHtml,
+} from './structured-reader.js';
+import { baseSpecsKey, isPrefixOf, showToast, state } from "./state.js";
 import {
   centerCameraOnMint,
   drawOverlay,
+  isBaseDocumentOverlayOpen,
   renderBreadcrumbs,
   renderDagPanel,
   renderInspector,
   renderMintList,
   renderPopulatedBasesAndResources,
+  selectMint,
   setContainerStack,
+  toggleBaseDocumentOverlay,
 } from "./ui.js";
 
+const reader = createReadingSession();
 const civicState = {
   available: false,
-  status: null,
   paletteOpen: false,
   readerOpen: false,
-  paletteMode: "acts", // "acts" | "fulltext"
+  paletteMode: 'all',
+  collection: '',
+  querySeq: 0,
   paletteResults: [],
   paletteIdx: 0,
   searchTimer: null,
-  currentAct: null, // { entry, bundle, graph }
-  activeSectionUri: null,
-  sectionCache: new Map(), // sectionBlockCid -> section
+  pendingRead: null,
   hudVisible: { nav: true, doc: true, crypto: true, edges: true },
   hudShaded: { nav: false, doc: false, crypto: false, edges: false },
+  worldlinesBeforeReader: null, // restores user's worldline preference when closing reader
   navPreLoadShaded: null, // tracks whether Nav was shaded before auto-minimizing during fetch
   loadingActId: null,
   loadingSeq: 0,
@@ -57,8 +61,8 @@ const civicState = {
   })(),
   hoverSearchTimer: null,
   hoverScope: null, // { label, type?, yearMin?, yearMax?, idPath? }
-  historyStack: [], // { actIdPath, sectionUri }
   outlineFilter: "",
+  expandedGroups: new Set(),
 };
 
 function fmtProgressBytes(bytes) {
@@ -111,45 +115,12 @@ function makeFloatingBoxDraggable(boxEl, handleEl, onDoubleClick) {
   }
 }
 
-function escHtml(s) {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function shortCid(cid) {
-  if (!cid || cid.length <= 20) return cid || "—";
-  return `${cid.slice(0, 12)}…${cid.slice(-8)}`;
-}
-
-function formatSectionMarkdown(md) {
-  const lines = String(md || "").split("\n");
-  const out = [];
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (!line) continue;
-    let html = escHtml(line)
-      // Highlight [F1 ...], [C1 ...], [I1 ...] statutory amendment markers
-      .replace(/\[(F|C|I|X|E|M|P)\d+\]/g, '<span class="civic-amend-tag">$&</span>')
-      // Bold inline markers
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-    if (line.startsWith("### ")) {
-      out.push(`<h4 class="civic-sec-h">${html.slice(4)}</h4>`);
-    } else if (line.startsWith("## ")) {
-      out.push(`<h3 class="civic-sec-h">${html.slice(3)}</h3>`);
-    } else if (line.startsWith("> ")) {
-      out.push(`<blockquote class="civic-sec-quote">${html.slice(2)}</blockquote>`);
-    } else {
-      out.push(`<p class="civic-sec-p">${html}</p>`);
-    }
-  }
-  return out.join("");
-}
-
 export function isCivicOverlayOpen() {
   return civicState.paletteOpen || civicState.readerOpen;
+}
+
+export function isCivicPaletteOpen() {
+  return civicState.paletteOpen;
 }
 
 export function closeCivicOverlays() {
@@ -175,16 +146,15 @@ export function setPaletteOpen(open) {
   el.classList.toggle("open", open);
   el.setAttribute("aria-hidden", open ? "false" : "true");
   if (open) {
-    const inp = document.getElementById("civicPaletteInput");
-    if (inp) {
-      inp.focus();
-      inp.select();
-    }
-    if (!civicState.available) {
-      refreshCivicStatus().then(() => runPaletteQuery());
-    } else if (civicState.paletteResults.length === 0) {
-      runPaletteQuery();
-    }
+    const input = document.getElementById('civicPaletteInput');
+    // Only an explicit scope click can leave Tab only. Don't replay text that
+    // was entered before an atlas became available, even across reader changes.
+    if (civicState.paletteMode !== 'sky') input.value = '';
+    document.getElementById('civicPaletteYear').value = '';
+    setPaletteMode(civicState.paletteMode === 'sky' ? 'sky' : 'all');
+    input.select();
+  } else {
+    clearPaletteResults();
   }
 }
 
@@ -192,73 +162,213 @@ export function toggleCivicPalette() {
   setPaletteOpen(!civicState.paletteOpen);
 }
 
-function setPaletteMode(mode) {
+function updateCollectionPicker() {
+  const picker = document.getElementById('civicPaletteCollection');
+  const { available, paletteMode: mode, collection } = civicState;
+  const names = listLocalCollections();
+  const local = names.length ? '<optgroup label="In this tab">' + names.map(name =>
+    `<option value="local:${escHtml(name)}">${escHtml(name)}</option>`).join('') + '</optgroup>' : '';
+  const atlas = available ? '<optgroup label="UK legislation"><option value="acts">UK titles</option><option value="fulltext">UK clauses</option></optgroup>' : '';
+  document.getElementById('civicCollectionWrap').hidden = !local && !atlas;
+  picker.innerHTML = local || atlas ? '<option value="">Filter by source…</option>' + local + atlas : '';
+  picker.value = collection ? `local:${collection}` : mode === 'acts' || mode === 'fulltext' ? mode : '';
+}
+
+function setPaletteMode(mode, collection = '') {
   civicState.paletteMode = mode;
-  document.getElementById("civicModeActsBtn")?.classList.toggle("active", mode === "acts");
-  document.getElementById("civicModeFulltextBtn")?.classList.toggle("active", mode === "fulltext");
-  const yearWrap = document.getElementById("civicPaletteYearWrap");
-  if (yearWrap) yearWrap.style.display = mode === "fulltext" ? "flex" : "none";
+  civicState.collection = collection;
+  updateCollectionPicker();
+  updatePaletteControls();
+  document.getElementById('civicPaletteInput').focus();
   runPaletteQuery();
 }
 
-async function runPaletteQuery() {
-  const listEl = document.getElementById("civicPaletteResults");
-  const metaEl = document.getElementById("civicPaletteMeta");
-  if (!listEl) return;
+function updatePaletteControls() {
+  const { paletteMode: mode, available } = civicState;
+  for (const [key, id] of [['all', 'All'], ['sky', 'Sky']]) {
+    const button = document.getElementById(`civicMode${id}Btn`);
+    button.classList.toggle('active', key === mode);
+    button.setAttribute('aria-pressed', String(key === mode));
+  }
+  const input = document.getElementById('civicPaletteInput');
+  input.placeholder = { acts: 'UK title, year:2020..2026 or ukpga/1998/42…', fulltext: 'Search UK clauses…' }[mode]
+    ?? 'Title, author, passage, base or star…';
+  const atlas = available && mode !== 'sky';
+  const showYear = atlas && (mode === 'acts' || mode === 'fulltext');
+  document.getElementById('civicPaletteYearWrap').style.display = showYear ? 'flex' : 'none';
+  if (!showYear) document.getElementById('civicPaletteYear').value = '';
+  const more = document.getElementById('civicSearchMoreBtn');
+  more.hidden = !atlas;
+  more.disabled = !input.value.trim();
+  const privacy = !available ? 'Tab only · No atlas available' : mode === 'sky'
+    ? 'Tab only · No atlas lookup' + (backend.isWorker ? '' : ' · All and UK scopes send this query to the viewer server')
+    : (backend.isWorker ? 'Queries stay in this tab' : 'Typing sends your query to the viewer server · Choose Tab only for private searches')
+      + (mode === 'acts' ? ' · Use type:uksi or an ID with Search more to load a title index'
+        : ' · Search more may load UK indexes or selected slices');
+  document.getElementById('civicPalettePrivacy').textContent = privacy;
+}
 
-  if (!civicState.available) {
-    if (backend.isWorker) {
-      listEl.innerHTML = `<div class="civic-empty">No remote Civic Atlas loaded yet.<br/>Open with <code>?atlas=&lt;manifestUrl&gt;</code> (e.g. an IPFS gateway or static host serving <code>atlas-manifest.json</code> + sharded <code>.car</code> files), or run locally via <code>npm run view</code>.</div>`;
-    } else {
-      listEl.innerHTML = `<div class="civic-empty">No UK Civic Atlas detected at <code>data/uk/atlas</code>.<br/>Run <code>npm run emit:uk -- --types ukpga --verify</code> in <code>mvp-0/</code>, then click Refresh.</div>`;
+function clearPaletteResults() {
+  clearTimeout(civicState.searchTimer);
+  civicState.querySeq++;
+  civicState.paletteResults = [];
+  civicState.paletteIdx = 0;
+  document.getElementById('civicPaletteResults').innerHTML = '';
+  document.getElementById('civicPaletteMeta').textContent = '';
+}
+
+// Use the workspace summaries even for unopened bases. Only the active frame
+// has individual stars; structured stars are already covered by their source.
+function skyMatches(q, { scope, documentId, collection, limit = 35, onError } = {}) {
+  const preferred = (civicState.readerOpen && reader.current?.doc.location?.baseSpecs) || state.baseSpecs;
+  const hits = searchLocalCollections(q, { preferred, scope, documentId, collection, limit, onError })
+    .map(h => ({ ...h, title: h.ref.title, badge: h.ref.badge, kind: 'document' }));
+  if (documentId || collection) return hits;
+  const needle = q.toLowerCase();
+  const matches = text => text?.toLowerCase().includes(needle);
+  for (const { baseSpecs, label } of state.workspaceContainers ?? []) {
+    if (!baseSpecs?.length || !matches(label)) continue;
+    if (scope && (baseSpecs.length <= scope.length || !isPrefixOf(scope, baseSpecs))) continue;
+    hits.push({ kind: 'base', title: label, badge: 'Base', baseSpecs, rank: 1 });
+  }
+  if (!scope && needle) {
+    for (const mint of state.mints ?? []) {
+      if (mint.isVisit || mint.civicIdPath || mint.structuredDocument || !matches(mint.label)) continue;
+      hits.push({ kind: 'star', title: mint.label, badge: 'Star', id: mint.id, rank: 1 });
     }
+  }
+  return scope ? mergeMatches(q, hits, limit) : hits;
+}
+
+// Give each source a turn before truncation. Within those results promote
+// literal matches over loose matches, never comparing BM25 to adapter ranks.
+function mergeMatches(q, items, limit = 35) {
+  const fold = text => String(text ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const needle = fold(q);
+  const groups = new Map();
+  for (const item of items) {
+    const { act, doc, snippet } = item.hit ?? {};
+    const source = item.kind + ':' + (item.ref?.collection ?? act?.type ?? doc?.actIdPath.split('/')[0] ?? '');
+    const title = fold(item.title ?? act?.title ?? doc?.sectionTitle);
+    const exact = title === needle || fold(act?.idPath ?? doc?.canonicalUri) === needle;
+    const literal = !item.hit || title.includes(needle) || fold(snippet).includes(needle);
+    const priority = exact && needle ? 0 : literal ? 1 : 2;
+    if (!groups.has(source)) groups.set(source, []);
+    groups.get(source).push({ item, priority });
+  }
+  const entries = [];
+  for (const group of groups.values()) {
+    group.sort((a, b) => a.priority - b.priority || (a.item.rank ?? 0) - (b.item.rank ?? 0));
+    group.slice(0, limit).forEach((entry, index) => entries.push({ ...entry, index }));
+  }
+  return entries.sort((a, b) => a.index - b.index || a.priority - b.priority).slice(0, limit)
+    .sort((a, b) => a.priority - b.priority).map(entry => entry.item);
+}
+
+async function runPaletteQuery(deeper = false) {
+  if (!civicState.paletteOpen) return;
+  clearPaletteResults();
+  const { querySeq, paletteMode: mode, available } = civicState;
+  const meta = document.getElementById('civicPaletteMeta');
+  const q = document.getElementById('civicPaletteInput').value.trim();
+  const year = document.getElementById('civicPaletteYear').value.trim();
+  const more = document.getElementById('civicSearchMoreBtn');
+  const local = mode === 'all' || mode === 'sky';
+  const atlas = available && mode !== 'sky';
+  const { collection } = civicState;
+  const coverage = local ? [collection || 'Mounted documents & headers, base names, current star labels'] : [];
+  const hits = local ? skyMatches(q, { collection, onError: name => coverage.push(`${name} unavailable`) }) : [];
+  const show = status => {
+    meta.textContent = [`${civicState.paletteResults.length} shown`, ...coverage, status].filter(Boolean).join(' · ');
+    renderPaletteResults(status);
+  };
+  civicState.paletteResults = mergeMatches(q, hits);
+  const invalidYear = year && !/^\d{4}$/.test(year);
+  more.disabled = !q || !!invalidYear || deeper;
+  if (!atlas || invalidYear || (!q && mode !== 'acts')) {
+    show(!atlas ? '' : invalidYear ? 'Enter a four-digit UK year' : mode === 'all' ? 'Type to search mounted sources' : 'Type to search loaded UK indexes');
     return;
   }
-
-  const q = (document.getElementById("civicPaletteInput")?.value || "").trim();
-  const yearVal = (document.getElementById("civicPaletteYear")?.value || "").trim();
-
+  show(deeper ? 'Loading additional UK material…' : 'Searching loaded UK indexes…');
+  const params = { q, mode, ...(year ? { yearMin: Number(year), yearMax: Number(year) } : {}) };
   try {
-    if (civicState.paletteMode === "acts") {
-      const res = await backend.civicSearch({ q, limit: 35, xmlOnly: false });
-      civicState.paletteResults = (res.hits || []).map((h) => ({ kind: "act", hit: h }));
-      civicState.paletteIdx = 0;
-      if (metaEl) {
-        const totals = civicState.status?.totals;
-        metaEl.textContent = `${civicState.paletteResults.length} acts · ${res.elapsedMs}ms · ${totals ? `${totals.xmlActs.toLocaleString()} XML acts (${totals.sections.toLocaleString()} clauses)` : ""}`;
+    let titles, clauses, requestedTitles;
+    if (deeper) {
+      // Only this click may hydrate indexes. Retain the direct hits in case
+      // a running Node process predates the mounted-only search endpoint.
+      const type = (q.match(/\btype:([a-z]+)\b/i) ?? q.match(/^([a-z]{2,6})\//i))?.[1].toLowerCase();
+      const text = q.replace(/\b(?:type:[a-z]+|year:\d{4}(?:\.\.\d{4})?)\b/gi, ' ').trim();
+      requestedTitles = mode === 'acts' || !text;
+      const limit = backend.isWorker ? 1 : 35;
+      try {
+        if (requestedTitles) titles = await backend.civicSearch({ ...params, limit });
+        else clauses = await backend.civicFulltext({ q: text, type, year: year || q.match(/\byear:(\d{4})\b/i)?.[1], limit });
+      } catch {
+        coverage.push('Additional UK material unavailable');
       }
-    } else {
-      if (!q) {
-        civicState.paletteResults = [];
-        listEl.innerHTML = `<div class="civic-empty">Type any legal phrase (e.g. <code>duty of care</code>, <code>peppercorn rent</code>, <code>public authority</code>) for instant BM25 clause search.</div>`;
-        if (metaEl) metaEl.textContent = "L1 BM25 Full-Text Search (lazy shard hydration)";
+      if (querySeq !== civicState.querySeq) return;
+    }
+    let res;
+    try {
+      res = await backend.civicSearchMounted(params);
+    } catch (err) {
+      if (querySeq !== civicState.querySeq) return;
+      if (backend.isWorker || err.status !== 404) throw err;
+      if (!deeper) {
+        show('Older viewer server. Use Search more for UK results or restart npm run view for live search.');
         return;
       }
-      if (metaEl) metaEl.textContent = "Hydrating matching shards & running BM25…";
-      const res = await backend.civicFulltext({ q, year: yearVal || undefined, limit: 30 });
-      civicState.paletteResults = (res.hits || []).map((h) => ({ kind: "section", hit: h }));
-      civicState.paletteIdx = 0;
-      if (metaEl) {
-        metaEl.textContent = `${civicState.paletteResults.length} clauses · ${res.elapsedMs}ms · slices: ${(res.searchedSlices || []).join(", ")}`;
+      if (mode === 'all' && !requestedTitles) {
+        try { titles = await backend.civicSearch({ ...params, limit: 35 }); }
+        catch { coverage.push('UK title lookup failed'); }
       }
+      if (!titles && !clauses) throw err;
+      const range = q.match(/\byear:(\d{4})(?:\.\.(\d{4}))?\b/i);
+      const from = Number(year || range?.[1] || 0), to = Number(year || range?.[2] || range?.[1] || 9999);
+      res = {
+        acts: mode === 'fulltext' ? [] : titles?.hits ?? [],
+        sections: (clauses?.hits ?? []).filter(({ doc }) => !year && !range ||
+          (doc.year >= Math.min(from, to) && doc.year <= Math.max(from, to))),
+        searchedCorpora: titles?.searchedCorpora ?? [], searchedSlices: clauses?.searchedSlices ?? [],
+      };
+      coverage.push('Direct results only · Restart npm run view for live UK search');
     }
-    renderPaletteResults();
-  } catch (err) {
-    listEl.innerHTML = `<div class="civic-empty">Search error: ${escHtml(err.message || err)}</div>`;
+    if (querySeq !== civicState.querySeq) return;
+    if (mode !== 'fulltext') coverage.push(`UK titles: ${res.searchedCorpora.join(', ') || 'none loaded'}`);
+    if (mode !== 'acts') coverage.push(`UK text: ${res.searchedSlices.length} indexed slices`);
+    if (res.failedCorpora?.length) coverage.push(`Unavailable: ${res.failedCorpora.join(', ')}`);
+    const selected = civicState.paletteIdx ? civicState.paletteResults[civicState.paletteIdx] : null;
+    civicState.paletteResults = mergeMatches(q, [...hits,
+      ...res.acts.map(hit => ({ kind: 'act', hit })),
+      ...res.sections.map(hit => ({ kind: 'section', hit })),
+    ]);
+    civicState.paletteIdx = Math.max(0, civicState.paletteResults.indexOf(selected));
+    show();
+  } catch {
+    if (querySeq === civicState.querySeq) show('UK search unavailable');
+  } finally {
+    if (querySeq === civicState.querySeq) more.disabled = !q;
   }
 }
 
-function renderPaletteResults() {
+function renderPaletteResults(status) {
   const listEl = document.getElementById("civicPaletteResults");
   if (!listEl) return;
   if (civicState.paletteResults.length === 0) {
-    listEl.innerHTML = `<div class="civic-empty">No matching statutes or clauses found.</div>`;
+    listEl.innerHTML = `<div class="civic-empty">${escHtml(status || 'No matches in the material searched.')}</div>`;
     return;
   }
 
   listEl.innerHTML = civicState.paletteResults
     .map((item, idx) => {
       const active = idx === civicState.paletteIdx ? " active" : "";
+      if (item.kind !== 'act' && item.kind !== 'section') {
+        return `<div class="civic-pal-item${active}" data-idx="${idx}">
+          <div class="civic-pal-row"><span class="civic-pal-title">${escHtml(item.title)}</span>
+            <span class="civic-pill ok">${escHtml(item.ref?.collection || 'Workspace')} · ${escHtml(item.badge)}</span></div>
+          ${item.detail ? `<div class="civic-pal-sub">${escHtml(item.detail)}</div>` : ''}
+          ${item.snippet ? `<div class="civic-pal-snippet">${escHtml(item.snippet)}</div>` : ''}</div>`;
+      }
       if (item.kind === "act") {
         const a = item.hit.act;
         const badge = a.bundleCid
@@ -272,7 +382,8 @@ function renderPaletteResults() {
               ${badge}
             </div>
             <div class="civic-pal-sub">
-              <span>${a.year}</span>
+              <span>UK title index · ${a.year}</span>
+              ${item.hit.matchedTerms?.length ? `<span>· matched ${escHtml(item.hit.matchedTerms.join(', '))}</span>` : ''}
               <span>· ${escHtml(a.status)}</span>
               ${a.extent ? `<span>· ${escHtml(a.extent)}</span>` : ""}
               ${a.citationCount ? `<span>· ${a.citationCount} citations</span>` : ""}
@@ -286,7 +397,7 @@ function renderPaletteResults() {
             <div class="civic-pal-row">
               <span class="civic-pal-id">${escHtml(d.canonicalUri)}</span>
               <span class="civic-pal-title">${escHtml(d.actTitle)} — §${escHtml(d.sectionNumber)} ${escHtml(d.sectionTitle)}</span>
-              <span class="civic-pill cyan">BM25 ${item.hit.score}</span>
+              <span class="civic-pill cyan">UK clause · BM25 ${item.hit.score}</span>
             </div>
             <div class="civic-pal-snippet">${escHtml(item.hit.snippet)}</div>
           </div>`;
@@ -309,11 +420,16 @@ async function activatePaletteIndex(idx) {
   const item = civicState.paletteResults[idx];
   if (!item) return;
   setPaletteOpen(false);
-  if (item.kind === "act") {
-    await openCivicAct(item.hit.act.idPath);
-  } else {
-    await openCivicAct(item.hit.doc.actIdPath, item.hit.doc.canonicalUri);
-  }
+  await openMatch(item);
+}
+
+async function openMatch(item) {
+  if (item.kind === 'act') return openCivicAct(item.hit.act.idPath);
+  if (item.kind === 'section') return openCivicAct(item.hit.doc.actIdPath, item.hit.doc.canonicalUri);
+  if (item.kind === 'document') return openStructuredDocument(item.ref, item.target);
+  if (civicState.readerOpen) setReaderOpen(false);
+  if (item.kind === 'star') return selectMint(item.id);
+  await setContainerStack(item.baseSpecs, 'force', { resetFlight: true, skipVisitEmit: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -323,13 +439,42 @@ async function activatePaletteIndex(idx) {
 function setReaderOpen(open) {
   const el = document.getElementById("civicReaderOverlay");
   if (!el) return;
+  const wasOpen = civicState.readerOpen;
   civicState.readerOpen = open;
+  let needsRedraw = false;
+  const worldlineChk = document.getElementById("chkWorldline");
+  if (open && !wasOpen) {
+    if (isBaseDocumentOverlayOpen?.()) toggleBaseDocumentOverlay?.(false);
+    if (worldlineChk) {
+      civicState.worldlinesBeforeReader = worldlineChk.checked;
+      if (!worldlineChk.checked) {
+        worldlineChk.checked = true;
+        needsRedraw = true;
+      }
+    }
+  } else if (!open && wasOpen) {
+    if (worldlineChk && civicState.worldlinesBeforeReader !== null) {
+      if (worldlineChk.checked !== civicState.worldlinesBeforeReader) {
+        worldlineChk.checked = civicState.worldlinesBeforeReader;
+        needsRedraw = true;
+      }
+    }
+    civicState.worldlinesBeforeReader = null;
+  }
+  if (!open) {
+    civicState.loadingLastDetail?.cancel?.();
+    reader.cancel();
+    civicState.loadingSeq++;
+    civicState.pendingRead = null;
+    stopCivicLoadingIndicator();
+  }
   el.classList.toggle("open", open);
   el.setAttribute("aria-hidden", open ? "false" : "true");
   if (!open && state.highlightedCivicActId) {
     state.highlightedCivicActId = null;
-    drawOverlay();
+    needsRedraw = true;
   }
+  if (needsRedraw) drawOverlay();
 }
 
 function stopCivicLoadingIndicator() {
@@ -366,7 +511,8 @@ function updateCivicLoadingDisplay(errorMsg = null) {
         <button type="button" class="btn small primary" id="civicRetryLoadBtn">Retry</button>
       </div>`;
       document.getElementById("civicRetryLoadBtn")?.addEventListener("click", () => {
-        if (idPath) openCivicAct(idPath, null, false);
+        const pending = civicState.pendingRead;
+        if (pending) openStructuredDocument(pending.ref, pending.target, pending.push);
       });
     }
     return;
@@ -374,7 +520,7 @@ function updateCivicLoadingDisplay(errorMsg = null) {
 
   if (!idPath) return;
   const d = civicState.loadingLastDetail;
-  let stageText = `Fetching shard & verifying IPLD blocks for ${idPath}…`;
+  let stageText = civicState.pendingRead?.ref.loading || `Loading ${idPath}…`;
   let pct = null;
   let subText = `Elapsed ${elapsedSec}s · drag title bar or click ▾ to explore while loading`;
   if (d) {
@@ -387,7 +533,7 @@ function updateCivicLoadingDisplay(errorMsg = null) {
         stageText = `Downloading ${d.label} (${fmtProgressBytes(d.loaded)})…`;
         subText = `Streaming CAR v1 shard · ${elapsedSec}s`;
       } else {
-        stageText = `Connecting to archive for ${d.label}…`;
+        stageText = `Connecting to ${d.cancel ? 'peers' : 'archive'} for ${d.label}…`;
       }
     } else if (d.phase === "verify") {
       pct = 100;
@@ -409,7 +555,9 @@ function updateCivicLoadingDisplay(errorMsg = null) {
       <div><strong>${escHtml(stageText)}</strong></div>
       <div class="civic-loading-bar"><div class="${barClass}" ${barStyle}></div></div>
       <div class="civic-loading-sub">${escHtml(subText)}</div>
+      ${d?.cancel ? '<button type="button" class="btn small" id="itemCancel">Cancel</button>' : ''}
     </div>`;
+    if (d?.cancel) document.getElementById('itemCancel').onclick = d.cancel;
   }
 }
 
@@ -425,13 +573,21 @@ function clearStaleReaderPanelsForLoad(idPath) {
   const pinBtn = document.getElementById("civicPinSkyBtn");
 
   civicState.outlineFilter = "";
+  civicState.expandedGroups.clear();
   if (filterInp) filterInp.value = "";
   if (titleEl) titleEl.textContent = `Loading ${idPath}…`;
-  if (metaEl) metaEl.textContent = "Fetching & verifying IPLD shard…";
+  if (metaEl) metaEl.textContent = civicState.pendingRead?.ref.loading || 'Loading document…';
   if (pinBtn) pinBtn.disabled = true;
+  const save = document.getElementById('readerSaveItem');
+  if (save) save.hidden = true;
   if (listEl) listEl.innerHTML = "";
   if (provEl) provEl.innerHTML = `<div class="civic-muted">Loading provenance…</div>`;
-  if (graphEl) graphEl.innerHTML = `<div class="civic-muted">Loading citation graph…</div>`;
+  if (graphEl) graphEl.innerHTML = `<div class="civic-muted">Loading relationships…</div>`;
+  document.getElementById('civicContentLabel').textContent = 'Document';
+  if (state.highlightedCivicActId) {
+    state.highlightedCivicActId = null;
+    drawOverlay();
+  }
 
   if (civicState.navPreLoadShaded === null) {
     civicState.navPreLoadShaded = Boolean(civicState.hudShaded.nav);
@@ -440,15 +596,16 @@ function clearStaleReaderPanelsForLoad(idPath) {
   syncHudBoxVisibility();
 }
 
-export async function openCivicAct(idPath, targetSectionUri = null, pushHistory = true) {
+export function openCivicAct(idPath, targetSectionUri = null, pushHistory = true) {
+  return openStructuredDocument(civicDocument(idPath), targetSectionUri, pushHistory);
+}
+
+export async function openStructuredDocument(ref, target = null, push = true) {
+  if (civicState.pendingRead?.ref.id !== ref.id) civicState.loadingLastDetail?.cancel?.();
   const seq = ++civicState.loadingSeq;
+  const idPath = ref.remote ? ref.title : ref.label || ref.id;
+  civicState.pendingRead = { ref, target, push };
   try {
-    if (pushHistory && civicState.currentAct?.entry?.idPath && civicState.currentAct.entry.idPath !== idPath) {
-      civicState.historyStack.push({
-        actIdPath: civicState.currentAct.entry.idPath,
-        sectionUri: civicState.activeSectionUri,
-      });
-    }
     setReaderOpen(true);
     civicState.hudVisible.doc = true;
     civicState.hudShaded.doc = false;
@@ -465,41 +622,28 @@ export async function openCivicAct(idPath, targetSectionUri = null, pushHistory 
     }, 350);
     updateCivicLoadingDisplay();
 
-    const data = await readCivicAct(idPath);
-    if (civicState.loadingSeq !== seq) return; // superseded by a newer click
-
+    const remote = ref.remote;
+    const page = await reader.open(ref, target, push);
+    if (remote) window.dispatchEvent(new Event('aesa:item-loaded'));
+    if (!page || civicState.loadingSeq !== seq) return;
     stopCivicLoadingIndicator();
-    civicState.currentAct = data;
-    civicState.outlineFilter = "";
-    const filterInp = document.getElementById("civicOutlineFilter");
-    if (filterInp) filterInp.value = "";
-
-    const firstUri = targetSectionUri || data.bundle?.sections?.[0]?.canonicalUri || null;
-    civicState.activeSectionUri = firstUri;
-
-    // Restore Outline shade state once new clauses arrive (keep shaded if PDF-only with no clauses)
-    const hasClauses = Boolean(data.bundle?.sections?.length);
-    civicState.hudShaded.nav = hasClauses ? Boolean(civicState.navPreLoadShaded) : true;
+    civicState.pendingRead = null;
+    const { doc, sections } = page;
+    civicState.hudShaded.nav = sections.length ? Boolean(civicState.navPreLoadShaded) : true;
     civicState.navPreLoadShaded = null;
-    syncHudBoxVisibility();
-
     renderReaderHeader();
     renderReaderOutline();
     renderReaderProvenance();
-
-    // Auto-navigate `#camSphere` to the Act star being read (optional, default ON = 1)!
-    if (civicState.syncSkyOnRead && Array.isArray(data.yearBaseSpecs) && data.yearBaseSpecs.length > 0) {
-      syncSkyToActBeingRead(data.entry.idPath, data.yearBaseSpecs);
+    syncHudBoxVisibility();
+    if (civicState.syncSkyOnRead && doc.location?.baseSpecs?.length) {
+      syncSkyToDocument(ref, doc.location.baseSpecs);
     }
-
-    const bodyEl = document.getElementById("civicReaderBody");
-    if (firstUri && data.bundle) {
-      await loadAndRenderSectionWindow(firstUri);
+    const bodyEl = document.getElementById('civicReaderBody');
+    if (sections.length) {
+      await loadAndRenderSectionWindow(page.target);
     } else if (bodyEl) {
-      bodyEl.innerHTML = `<div class="civic-empty">
-        <strong>${escHtml(data.entry.title)}</strong> (${escHtml(data.entry.idPath)}) is catalogued as a historical PDF-only shell on legislation.gov.uk (no CLML XML available).<br/><br/>
-        <a class="doc-link" href="${escHtml(data.entry.sourceUrl)}" target="_blank" rel="noopener">Open official record on legislation.gov.uk ↗</a>
-      </div>`;
+      bodyEl.innerHTML = `<div class="civic-empty"><strong>${escHtml(doc.title)}</strong> ${escHtml(doc.emptyMessage || 'No readable content.')}<br/><br/>
+        ${sourceLink(doc.source, doc.source?.action)}</div>`;
     }
   } catch (err) {
     if (civicState.loadingSeq !== seq) return;
@@ -509,67 +653,103 @@ export async function openCivicAct(idPath, targetSectionUri = null, pushHistory 
       civicState.loadingTickTimer = null;
     }
     updateCivicLoadingDisplay(msg);
-    showToast(`Civic reader error: ${msg}`, 4500);
+    showToast(`Reader error: ${msg}`, 4500);
   }
 }
 
 function renderReaderHeader() {
-  const act = civicState.currentAct;
-  if (!act) return;
-  const e = act.entry;
-  const titleEl = document.getElementById("civicActTitle");
-  const metaEl = document.getElementById("civicActMeta");
-  const backBtn = document.getElementById("civicBackBtn");
-  const pinBtn = document.getElementById("civicPinSkyBtn");
-
-  if (titleEl) titleEl.textContent = e.title;
-  if (metaEl) {
-    metaEl.textContent = `${e.idPath} · ${e.year} · ${e.status}${e.extent ? ` · ${e.extent}` : ""} · ${e.sectionCount} clauses`;
+  const { doc } = reader.current;
+  const el = id => document.getElementById(id);
+  el('civicActTitle').textContent = doc.title;
+  const save = el('readerSaveItem');
+  if (save) {
+    const item = reader.current.ref.roomItem;
+    save.hidden = !item;
+    save.onclick = item ? () => window.dispatchEvent(new CustomEvent('aesa:save-item', { detail: item })) : null;
   }
-  if (backBtn) backBtn.style.display = civicState.historyStack.length > 0 ? "inline-flex" : "none";
-  if (pinBtn) pinBtn.disabled = !e.actMintCid;
+  const metaEl = el('civicActMeta');
+  if (metaEl) {
+    const links = headerLinksHtml(doc);
+    metaEl.innerHTML = [escHtml(doc.meta ?? ''), links].filter(Boolean).join(' · ');
+  }
+  el('civicContentLabel').textContent = doc.contentLabel ?? 'Document';
+  el('civicProvenanceLabel').textContent = doc.provenanceLabel ?? 'Provenance';
+  el('civicRelationsLabel').textContent = doc.relationsLabel ?? 'Relationships';
+  el('civicOutlineFilter').placeholder = doc.outlinePlaceholder ?? 'Filter outline…';
+  el('civicBackBtn').style.display = reader.canGoBack ? 'inline-flex' : 'none';
+  el('civicPinSkyBtn').disabled = !doc.pin;
+  el('civicPinSkyBtn').hidden = !doc.pin && !doc.pinTitle;
+  el('civicPinSkyBtn').title = doc.pinTitle || 'Pin this document in the sky';
+  el('civicSyncSkyBtn').hidden = !doc.location;
+  el('civicSyncSkyBtn').title = doc.syncTitle || 'Follow the document in the sky';
+  el('civicReaderSearchBtn').hidden = !doc.search && !reader.current.ref.collection;
+  el('civicPopoutBtn').title = doc.popoutHint || 'Open document in external tab';
+}
+
+function syncOutlineActive(scrollIntoView = false) {
+  const listEl = document.getElementById('civicOutlineList');
+  const page = reader.current;
+  if (!listEl || !page) return;
+  const target = page.target;
+  const activeSec = page.sections.find(s => s.id === target);
+  if (activeSec?.group && !listEl.querySelector(`.civic-outline-item[data-uri="${CSS.escape(target)}"]`)) {
+    civicState.expandedGroups.add(activeSec.group);
+    renderReaderOutline();
+  }
+  listEl.querySelectorAll('.civic-outline-item').forEach(n => {
+    n.classList.toggle('active', n.getAttribute('data-uri') === target);
+  });
+  listEl.querySelectorAll('.civic-outline-part').forEach(n => {
+    n.classList.toggle('active', Boolean(activeSec?.group && n.getAttribute('data-group') === activeSec.group));
+  });
+  listEl.querySelectorAll('.civic-outline-group').forEach(g => {
+    const part = g.querySelector('.civic-outline-part');
+    g.classList.toggle('has-active', Boolean(activeSec?.group && part?.getAttribute('data-group') === activeSec.group));
+  });
+  if (scrollIntoView) {
+    const activeBtn = listEl.querySelector('.civic-outline-item.active') || listEl.querySelector('.civic-outline-part.active');
+    if (activeBtn) activeBtn.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+}
+
+function focusVisibleSection(uri, bodyEl) {
+  if (!uri || !reader.current) return;
+  const focused = reader.focus(uri);
+  if (!focused) return;
+  bodyEl.querySelectorAll('.civic-clause').forEach(el => {
+    el.classList.toggle('focused', el.getAttribute('data-uri') === focused);
+  });
+  syncOutlineActive(true);
 }
 
 function renderReaderOutline() {
-  const listEl = document.getElementById("civicOutlineList");
-  const bundle = civicState.currentAct?.bundle;
-  if (!listEl) return;
-  if (!bundle || !bundle.sections?.length) {
-    listEl.innerHTML = `<div class="civic-empty">No XML clauses</div>`;
-    return;
-  }
-  const needle = civicState.outlineFilter.trim().toLowerCase();
-  const filtered = needle
-    ? bundle.sections.filter(
-        (s) =>
-          s.number.toLowerCase().includes(needle) ||
-          s.title.toLowerCase().includes(needle) ||
-          (s.partTitle || "").toLowerCase().includes(needle),
-      )
-    : bundle.sections;
+  const listEl = document.getElementById('civicOutlineList');
+  if (!listEl || !reader.current || civicState.pendingRead) return;
+  listEl.innerHTML = outlineHtml(reader.current, civicState.outlineFilter, civicState.expandedGroups);
 
-  // Cap DOM nodes cleanly for mega-Acts (e.g. 1,300+ clauses)
-  const cap = 250;
-  let lastPart = null;
-  const rows = [];
-  for (let i = 0; i < Math.min(filtered.length, cap); i++) {
-    const s = filtered[i];
-    if (s.partTitle && s.partTitle !== lastPart) {
-      lastPart = s.partTitle;
-      rows.push(`<div class="civic-outline-part">${escHtml(s.partTitle)}</div>`);
-    }
-    const active = s.canonicalUri === civicState.activeSectionUri ? " active" : "";
-    const prefix = s.kind === "schedule" ? "Sch " : "§";
-    rows.push(`
-      <button type="button" class="civic-outline-item${active}" data-uri="${escHtml(s.canonicalUri)}">
-        <span class="civic-outline-num">${prefix}${escHtml(s.number || s.localId)}</span>
-        <span class="civic-outline-txt">${escHtml(s.title || s.localId)}</span>
-      </button>`);
-  }
-  if (filtered.length > cap) {
-    rows.push(`<div class="civic-outline-more">+${filtered.length - cap} more clauses — type above to filter</div>`);
-  }
-  listEl.innerHTML = rows.join("");
+  listEl.querySelectorAll(".civic-outline-toggle").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const group = btn.getAttribute("data-group-toggle");
+      if (!group) return;
+      if (civicState.expandedGroups.has(group)) civicState.expandedGroups.delete(group);
+      else civicState.expandedGroups.add(group);
+      renderReaderOutline();
+    });
+  });
+
+  listEl.querySelectorAll(".civic-outline-part").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const group = btn.getAttribute("data-group");
+      const uri = btn.getAttribute("data-uri");
+      if (group) {
+        civicState.expandedGroups.clear();
+        civicState.expandedGroups.add(group);
+        renderReaderOutline();
+      }
+      if (uri) loadAndRenderSectionWindow(uri);
+    });
+  });
 
   listEl.querySelectorAll(".civic-outline-item").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -580,123 +760,58 @@ function renderReaderOutline() {
 }
 
 /**
- * Virtualized section windowing: renders the selected clause + nearby neighbors (window of 12)
- * so even 1,300-section mega-Acts stay buttery 120fps with tiny DOM footprint.
+ * Render the selected section and its neighbors without materializing the whole document.
  */
 async function loadAndRenderSectionWindow(targetUri) {
-  const act = civicState.currentAct;
-  const bundle = act?.bundle;
-  const bodyEl = document.getElementById("civicReaderBody");
-  if (!bundle || !bodyEl) return;
+  const bodyEl = document.getElementById('civicReaderBody');
+  if (!bodyEl || civicState.pendingRead || !civicState.readerOpen) return;
+  const page = reader.current;
+  const { doc, sections } = page;
+  let result;
+  try {
+    result = await reader.window(targetUri);
+  } catch (err) {
+    if (reader.current !== page || !civicState.readerOpen || civicState.pendingRead) return;
+    bodyEl.innerHTML = `<div class="civic-empty">${escHtml(err.message || err)} <button class="btn small" id="civicRetryLoadBtn">Retry</button></div>`;
+    document.getElementById('civicRetryLoadBtn')?.addEventListener('click', () => loadAndRenderSectionWindow(targetUri));
+    return;
+  }
+  if (!result || reader.current !== page || !civicState.readerOpen) return;
+  const { start: windowStart, end: windowEnd } = result;
+  const activeSec = sections.find(s => s.id === page.target);
+  if (activeSec?.group && !civicState.expandedGroups.has(activeSec.group)) {
+    civicState.expandedGroups.clear();
+    civicState.expandedGroups.add(activeSec.group);
+    renderReaderOutline();
+  }
+  syncOutlineActive(true);
+  bodyEl.innerHTML = windowHtml(page, result);
 
-  const sections = bundle.sections || [];
-  let idx = sections.findIndex((s) => s.canonicalUri === targetUri);
-  if (idx < 0) idx = 0;
-  civicState.activeSectionUri = sections[idx]?.canonicalUri || null;
-
-  // Update active class in left outline rail
-  document.querySelectorAll(".civic-outline-item").forEach((n) => {
-    n.classList.toggle("active", n.getAttribute("data-uri") === civicState.activeSectionUri);
+  // Clicking any visible clause/page focuses it and syncs the outline box.
+  bodyEl.querySelectorAll('.civic-clause').forEach((article) => {
+    article.addEventListener('click', (e) => {
+      if (e.target.closest('button, a, input, select')) return;
+      const sel = window.getSelection?.();
+      if (sel && sel.type === 'Range' && sel.toString().trim().length > 0) return;
+      const uri = article.getAttribute('data-uri');
+      if (uri) focusVisibleSection(uri, bodyEl);
+    });
   });
-
-  const windowStart = Math.max(0, idx - 2);
-  const windowEnd = Math.min(sections.length, idx + 10);
-  const sliceRefs = sections.slice(windowStart, windowEnd);
-
-  // Fetch missing section blocks in parallel (hits in-memory cache immediately once loaded)
-  const loaded = await Promise.all(
-    sliceRefs.map(async (ref) => {
-      if (civicState.sectionCache.has(ref.sectionBlockCid)) {
-        return { ref, sec: civicState.sectionCache.get(ref.sectionBlockCid) };
-      }
-      const res = await backend.civicSection({
-        cid: ref.sectionBlockCid,
-        sliceId: act.entry.sliceId,
-      });
-      civicState.sectionCache.set(ref.sectionBlockCid, res.section);
-      return { ref, sec: res.section };
-    }),
-  );
-
-  const navTop =
-    windowStart > 0
-      ? `<div class="civic-win-nav"><button type="button" class="btn small" id="civicPrevWinBtn">↑ Previous clauses (${windowStart} earlier)</button></div>`
-      : "";
-  const navBot =
-    windowEnd < sections.length
-      ? `<div class="civic-win-nav"><button type="button" class="btn small" id="civicNextWinBtn">↓ Load next clauses (${sections.length - windowEnd} remaining)</button></div>`
-      : "";
-
-  const longTitleHtml =
-    windowStart === 0 && bundle.longTitle
-      ? `<div class="civic-long-title">${escHtml(bundle.longTitle)}</div>`
-      : "";
-
-  const cardsHtml = loaded
-    .map(({ ref, sec }) => {
-      const isFocused = ref.canonicalUri === civicState.activeSectionUri;
-      const citationsHtml =
-        sec.directCitations && sec.directCitations.length > 0
-          ? `<div class="civic-sec-refs">
-              <span class="civic-ref-label">Cites:</span>
-              ${sec.directCitations
-                .slice(0, 10)
-                .map(
-                  (c) =>
-                    `<button type="button" class="civic-cite-chip" data-act="${escHtml(c)}">${escHtml(c)}</button>`,
-                )
-                .join("")}
-            </div>`
-          : "";
-      const notesHtml =
-        sec.commentaryRefs && sec.commentaryRefs.length > 0
-          ? `<div class="civic-sec-notes">
-              ${sec.commentaryRefs
-                .slice(0, 6)
-                .map((cid) => {
-                  const note = bundle.commentaries?.[cid];
-                  if (!note) return "";
-                  return `<div class="civic-note-line"><span class="civic-amend-tag">${escHtml(note.type)}</span> ${escHtml(note.text.slice(0, 220))}${note.text.length > 220 ? "…" : ""}</div>`;
-                })
-                .join("")}
-            </div>`
-          : "";
-
-      return `
-        <article class="civic-clause${isFocused ? " focused" : ""}" data-uri="${escHtml(ref.canonicalUri)}">
-          <header class="civic-clause-head">
-            <div class="civic-clause-id">
-              <span class="civic-clause-num">${ref.kind === "schedule" ? "Schedule" : "Section"} ${escHtml(ref.number || ref.localId)}</span>
-              <span class="civic-clause-title">${escHtml(ref.title || "")}</span>
-            </div>
-            <div class="civic-clause-actions">
-              <span class="civic-cid-tag" title="Section IPLD CIDv1: ${escHtml(ref.sectionBlockCid)}">${escHtml(shortCid(ref.sectionBlockCid))}</span>
-              <button type="button" class="btn small emerald civic-receipt-btn" data-uri="${escHtml(ref.canonicalUri)}" title="Export self-verifying IPLD CAR v1 proof receipt for this single clause">⤓ Receipt .car</button>
-            </div>
-          </header>
-          <div class="civic-clause-body">${formatSectionMarkdown(sec.markdown)}</div>
-          ${citationsHtml}
-          ${notesHtml}
-        </article>`;
-    })
-    .join("");
-
-  bodyEl.innerHTML = `${longTitleHtml}${navTop}${cardsHtml}${navBot}`;
 
   // Bind window paging, citation jumps & surgical receipt export
   document.getElementById("civicPrevWinBtn")?.addEventListener("click", () => {
     const prevIdx = Math.max(0, windowStart - 8);
-    loadAndRenderSectionWindow(sections[prevIdx].canonicalUri);
+    loadAndRenderSectionWindow(sections[prevIdx].id);
   });
   document.getElementById("civicNextWinBtn")?.addEventListener("click", () => {
     const nextIdx = Math.min(sections.length - 1, windowEnd);
-    loadAndRenderSectionWindow(sections[nextIdx].canonicalUri);
+    loadAndRenderSectionWindow(sections[nextIdx].id);
   });
 
   bodyEl.querySelectorAll(".civic-cite-chip").forEach((btn) => {
     btn.addEventListener("click", () => {
       const targetAct = btn.getAttribute("data-act");
-      if (targetAct) openCivicAct(targetAct);
+      if (targetAct && doc.related) openStructuredDocument(doc.related(targetAct));
     });
   });
 
@@ -705,7 +820,7 @@ async function loadAndRenderSectionWindow(targetUri) {
       const uri = btn.getAttribute("data-uri");
       if (!uri) return;
       try {
-        const res = await backend.civicReceipt(uri);
+        const res = await doc.receipt(uri);
         const blob = new Blob([res.bytes], { type: "application/vnd.ipld.car" });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
@@ -729,63 +844,10 @@ async function loadAndRenderSectionWindow(targetUri) {
 function renderReaderProvenance() {
   const provEl = document.getElementById("civicProvKv");
   const graphEl = document.getElementById("civicGraphBox");
-  const act = civicState.currentAct;
-  if (!act || !provEl || !graphEl) return;
-  const e = act.entry;
-  const g = act.graph;
-
-  provEl.innerHTML = `
-    <div class="civic-kv-row"><span>ID Path</span><code>${escHtml(e.idPath)}</code></div>
-    <div class="civic-kv-row"><span>Shard</span><code>${escHtml(e.sliceId || "—")}</code></div>
-    <div class="civic-kv-row"><span>Raw XML SHA-256</span><code title="${escHtml(e.rawXmlSha256 || "")}">${escHtml(shortCid(e.rawXmlSha256))}</code></div>
-    <div class="civic-kv-row"><span>Layer-0 Mint CID</span><code title="${escHtml(e.actMintCid || "")}">${escHtml(shortCid(e.actMintCid))}</code></div>
-    <div class="civic-kv-row"><span>Bundle CID</span><code title="${escHtml(e.bundleCid || "")}">${escHtml(shortCid(e.bundleCid))}</code></div>
-    <div class="civic-kv-row"><span>Enacted</span><span>${escHtml(e.enactmentDate || String(e.year))}</span></div>
-    <div class="civic-kv-row"><span>Source</span><a class="doc-link" href="${escHtml(e.sourceUrl)}" target="_blank" rel="noopener">legislation.gov.uk ↗</a></div>
-  `;
-
-  // Deduplicate displayed target acts for clean high-signal graph rail
-  const uniqOut = new Map();
-  for (const edge of g.outbound || []) {
-    if (!uniqOut.has(edge.targetIdPath)) uniqOut.set(edge.targetIdPath, edge);
-  }
-  const uniqIn = new Map();
-  for (const edge of g.inbound || []) {
-    if (!uniqIn.has(edge.sourceIdPath)) uniqIn.set(edge.sourceIdPath, edge);
-  }
-
-  const outList = [...uniqOut.values()]
-    .slice(0, 28)
-    .map(
-      (edge) => `
-      <button type="button" class="civic-graph-link" data-act="${escHtml(edge.targetIdPath)}">
-        <span class="civic-graph-id">→ ${escHtml(edge.targetIdPath)}</span>
-        <span class="civic-graph-title">${escHtml(edge.targetTitle || "External / other corpus")}</span>
-      </button>`,
-    )
-    .join("");
-
-  const inList = [...uniqIn.values()]
-    .slice(0, 28)
-    .map(
-      (edge) => `
-      <button type="button" class="civic-graph-link" data-act="${escHtml(edge.sourceIdPath)}">
-        <span class="civic-graph-id">← ${escHtml(edge.sourceIdPath)}</span>
-        <span class="civic-graph-title">${escHtml(edge.sourceTitle || edge.sourceIdPath)}</span>
-      </button>`,
-    )
-    .join("");
-
-  graphEl.innerHTML = `
-    <div class="civic-graph-sec">
-      <h4>Cites / Amends (${g.outboundCount} edges · ${uniqOut.size} acts)</h4>
-      ${outList || '<div class="civic-muted">None recorded</div>'}
-    </div>
-    <div class="civic-graph-sec">
-      <h4>Cited / Amended By (${g.inboundCount} edges · ${uniqIn.size} acts)</h4>
-      ${inList || '<div class="civic-muted">None recorded in current atlas</div>'}
-    </div>
-  `;
+  const { doc } = reader.current;
+  if (!provEl || !graphEl) return;
+  provEl.innerHTML = provenanceHtml(doc);
+  graphEl.innerHTML = relationsHtml(doc);
 
   graphEl.querySelectorAll(".civic-graph-link").forEach((btn) => {
     const target = btn.getAttribute("data-act");
@@ -804,7 +866,7 @@ function renderReaderProvenance() {
     btn.addEventListener("click", () => {
       if (target) {
         state.highlightedCivicActId = null;
-        openCivicAct(target);
+        if (doc.related) openStructuredDocument(doc.related(target));
       }
     });
   });
@@ -818,7 +880,12 @@ function syncHudBoxVisibility() {
     ["edges", "civicBoxEdges", "civicToggleEdgesBtn"],
   ];
   for (const [key, boxId, btnId] of map) {
-    const visible = Boolean(civicState.hudVisible[key]);
+    const doc = reader.current?.doc;
+    const supported = !doc || key === 'doc' || (key === 'nav' && (reader.current.sections.length || doc.emptyOutline)) ||
+      (key === 'crypto' && (doc.provenance?.length || doc.source)) || (key === 'edges' && doc.relations?.length);
+    const toggle = document.getElementById(btnId);
+    if (toggle) toggle.hidden = !supported;
+    const visible = Boolean(supported && civicState.hudVisible[key]);
     const shaded = Boolean(civicState.hudShaded[key]);
     const boxEl = document.getElementById(boxId);
     if (boxEl) {
@@ -831,6 +898,13 @@ function syncHudBoxVisibility() {
       }
     }
     document.getElementById(btnId)?.classList.toggle("active", visible);
+  }
+  const rightStack = document.querySelector?.(".civic-hud-right-stack");
+  if (rightStack) {
+    const anyRightVisible =
+      !document.getElementById("civicBoxCrypto")?.classList?.contains?.("is-hidden") ||
+      !document.getElementById("civicBoxEdges")?.classList?.contains?.("is-hidden");
+    rightStack.classList?.toggle?.("is-empty", !anyRightVisible);
   }
   const syncBtn = document.getElementById("civicSyncSkyBtn");
   if (syncBtn) {
@@ -853,32 +927,38 @@ function toggleSyncSkyOnRead() {
   syncHudBoxVisibility();
   showToast(
     civicState.syncSkyOnRead
-      ? "Auto-fly #camSphere to Act being read: ON"
-      : "Auto-fly #camSphere to Act being read: OFF",
+      ? "Auto-fly #camSphere to document being read: ON"
+      : "Auto-fly #camSphere to document being read: OFF",
     2200,
   );
-  if (civicState.syncSkyOnRead && civicState.currentAct?.yearBaseSpecs?.length) {
-    syncSkyToActBeingRead(civicState.currentAct.entry.idPath, civicState.currentAct.yearBaseSpecs);
+  const page = reader.current;
+  if (civicState.syncSkyOnRead && page?.doc.location?.baseSpecs?.length) {
+    syncSkyToDocument(page.ref, page.doc.location.baseSpecs);
   }
 }
 
-async function syncSkyToActBeingRead(idPath, yearBaseSpecs) {
+async function syncSkyToDocument(ref, baseSpecs) {
   try {
-    const targetKey = baseSpecsKey(yearBaseSpecs);
+    const idPath = ref.label || ref.id;
+    const targetKey = baseSpecsKey(baseSpecs);
     const currentKey = baseSpecsKey(state.baseSpecs);
+    // A document opened in place can keep the exact camera pose. Back to
+    // another membership still follows the saved route when Sync Sky is on.
+    if (currentKey === targetKey && ref.preserveCamera) return;
     if (currentKey !== targetKey) {
-      await setContainerStack(yearBaseSpecs, false, {
+      await setContainerStack(baseSpecs, false, {
         resetFlight: true,
         skipVisitEmit: true,
         portalTransit: false,
       });
     }
+    if (!civicState.readerOpen || reader.current?.ref !== ref || civicState.pendingRead) return;
     // Cancel any leftover portal transit animation so it cannot drift the star off-center
     if (state.flyAnimRafId) {
       cancelAnimationFrame(state.flyAnimRafId);
       state.flyAnimRafId = null;
     }
-    const star = state.mints.find((m) => m.civicIdPath === idPath);
+    const star = state.mints.find(m => documentForMint(m)?.id === ref.id);
     if (star) {
       state.selectedMintId = star.id;
       centerCameraOnMint(star, false);
@@ -894,7 +974,7 @@ async function syncSkyToActBeingRead(idPath, yearBaseSpecs) {
         centerCameraOnMint({ c: portal.localCenter, localC: portal.localCenter, baseSpecs: state.baseSpecs }, false);
       }
     }
-    state.highlightedCivicActId = idPath;
+    state.highlightedCivicActId = reader.current.doc.location.id ?? null;
     drawOverlay();
   } catch {
     // Non-fatal: reading succeeds even if sky navigation fails
@@ -906,39 +986,383 @@ function toggleHudBox(key, forceVal = null) {
   syncHudBoxVisibility();
 }
 
-function handlePopoutCurrentAct() {
-  const act = civicState.currentAct;
-  if (!act?.entry) return;
-  const e = act.entry;
-  const b = act.bundle;
-  const bodyHtml = document.getElementById("civicReaderBody")?.innerHTML || "";
-  const title = escHtml(e.title || e.idPath);
-  const popHtml = `<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8" /><title>${title} — Æsahættr Verified Statute</title>
+function renderPopoutSectionHtml(doc, section, content) {
+  const body = content?.text != null
+    ? `<p class="sec-p" style="white-space:pre-wrap">${escHtml(content.text)}</p>`
+    : formatSectionMarkdown(content?.markdown, doc.inlineMarkers);
+  const notes = (content?.notes ?? []).map(note =>
+    `<div class="sec-note"><span class="amend">${escHtml(note.type)}</span> ${escHtml(note.text.slice(0, 260))}${note.text.length > 260 ? '…' : ''}</div>`
+  ).join('');
+  return `<section class="sec" data-uri="${escHtml(section.id)}" id="s-${escHtml(section.id)}">
+    <header class="sec-head">
+      <span class="sec-num">${escHtml(section.label)}</span>
+      ${section.title ? `<span class="sec-title">${escHtml(section.title)}</span>` : ''}
+    </header>
+    <div class="sec-body">${body}</div>
+    ${notes ? `<div class="sec-notes">${notes}</div>` : ''}
+  </section>`;
+}
+
+async function handlePopoutCurrentAct() {
+  if (!reader.current || civicState.pendingRead) return;
+  const { doc, ref, sections, target } = reader.current;
+  const title = escHtml(doc.title || ref.id);
+  const unit = doc.unit || 'sections';
+
+  // Open synchronously inside the click gesture so pop-up blockers allow the tab.
+  const win = window.open("", "_blank");
+  if (!win) {
+    showToast("Pop-out blocked by browser — allow pop-ups for this site to open in a new tab.", 4000);
+    return;
+  }
+
+  const startIdx = Math.max(0, sections.findIndex(s => s.id === target));
+  const initialCount = Math.min(sections.length, Math.max(40, startIdx + 20));
+  const linksHtml = headerLinksHtml(doc);
+  const metaHtml = [escHtml(doc.popoutMeta ?? doc.meta ?? ''), linksHtml].filter(Boolean).join(' · ');
+
+  // Build chapter / group TOC anchors if the document has named groups.
+  const seenGroups = new Set();
+  const tocItems = [];
+  for (let i = 0; i < sections.length; i++) {
+    const s = sections[i];
+    if (s.group && !seenGroups.has(s.group)) {
+      seenGroups.add(s.group);
+      tocItems.push({ index: i, label: s.group, id: s.id });
+    }
+  }
+  const tocHtml = tocItems.length > 1
+    ? `<details class="toc"><summary>Contents (${tocItems.length})</summary><ol>${tocItems.map(
+        t => `<li><button type="button" class="toc-jump" data-idx="${t.index}">${escHtml(t.label)}</button></li>`
+      ).join('')}</ol></details>`
+    : '';
+
+  const shellHtml = `<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-cols="1"><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>${title} — Æsahættr ${escHtml(doc.popoutTitle || 'Reader')}</title>
 <style>
-  body { margin:0; padding:32px 24px 64px; background:#070b14; color:#dce7fa; font:15px/1.68 system-ui,-apple-system,sans-serif; }
-  main { max-width:74ch; margin:0 auto; }
-  h1 { font-size:24px; color:#f4f8ff; margin:0 0 6px; }
-  .meta { font:12px ui-monospace,SFMono-Regular,Menlo,monospace; color:#38bdf8; margin-bottom:22px; padding-bottom:14px; border-bottom:1px solid #1e2d48; }
-  .civic-long-title { padding:10px 14px; border-left:2px solid #38bdf8; background:rgba(56,189,248,.07); color:#b7c8e5; font-style:italic; margin-bottom:18px; }
-  .civic-clause { background:#0d1526; border:1px solid #1f3152; border-radius:9px; padding:16px 20px; margin-bottom:16px; }
-  .civic-clause-head { display:flex; justify-content:space-between; gap:10px; border-bottom:1px solid #1c2c4a; padding-bottom:8px; margin-bottom:10px; }
-  .civic-clause-num { font:700 12px ui-monospace,monospace; color:#38bdf8; margin-right:6px; }
-  .civic-clause-title { font-weight:600; color:#f4f8ff; }
-  .civic-clause-actions, .civic-win-nav, .civic-cite-chip { display:none; }
-  .civic-amend-tag { font:700 10px ui-monospace,monospace; color:#fbbf24; background:rgba(245,158,11,.14); padding:0 4px; border-radius:3px; }
-  .civic-sec-notes { margin-top:10px; padding:8px 10px; background:#060b14; border-radius:6px; font-size:12px; color:#9cb0cf; }
-  a { color:#38bdf8; }
-</style></head><body><main>
-  <h1>${title}</h1>
-  <div class="meta">${escHtml(e.idPath)} · Enacted ${escHtml(e.enactmentDate || String(e.year))} · ${b?.sections?.length || 0} sections · Raw XML SHA-256: ${escHtml(e.rawXmlSha256 || "—")} · <a href="${escHtml(e.sourceUrl)}" target="_blank" rel="noopener">legislation.gov.uk ↗</a></div>
-  ${bodyHtml}
-</main></body></html>`;
-  const blob = new Blob([popHtml], { type: "text/html;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  window.open(url, "_blank", "noopener");
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  showToast(`Opened ${e.idPath} in external reading tab — #camSphere remains clear ✓`, 3500);
+  :root {
+    --bg: #050608;
+    --bg-bar: rgba(5, 6, 8, 0.90);
+    --fg: #e7e8e3;
+    --fg-strong: #f7f7f4;
+    --muted: #9a9f9c;
+    --accent: #8adacf;
+    --rule: rgba(236, 236, 231, 0.12);
+    --subtle: rgba(236, 236, 231, 0.04);
+    --thumb: rgba(236, 236, 231, 0.18);
+  }
+  html[data-theme="light"] {
+    --bg: #f8f6f1;
+    --bg-bar: rgba(248, 246, 241, 0.92);
+    --fg: #1d1e1c;
+    --fg-strong: #0e0f0e;
+    --muted: #666863;
+    --accent: #0f6b60;
+    --rule: rgba(29, 30, 28, 0.12);
+    --subtle: rgba(29, 30, 28, 0.04);
+    --thumb: rgba(29, 30, 28, 0.20);
+  }
+  * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--thumb) transparent; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.72 Georgia, "Iowan Old Style", "Palatino Linotype", ui-serif, serif;
+    transition: background 160ms ease, color 160ms ease;
+  }
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 20px;
+    background: var(--bg-bar);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--rule);
+    font: 12px/1.4 system-ui, -apple-system, sans-serif;
+  }
+  .topbar-title { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar-controls { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .ctl {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    padding: 4px 9px;
+    font: 11.5px/1.2 system-ui, -apple-system, sans-serif;
+    cursor: pointer;
+  }
+  .ctl:hover, .ctl[aria-pressed="true"] { color: var(--fg-strong); border-color: var(--accent); }
+  main {
+    max-width: 68ch;
+    margin: 0 auto;
+    padding: 36px 24px 80px;
+  }
+  html[data-cols="2"] main { max-width: min(132ch, 94vw); }
+  h1 {
+    font: 600 28px/1.22 Georgia, ui-serif, serif;
+    color: var(--fg-strong);
+    margin: 0 0 8px;
+    letter-spacing: -0.015em;
+  }
+  .meta {
+    font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--muted);
+    padding-bottom: 16px;
+    margin-bottom: 24px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .meta a, a.civic-head-link, a.doc-link {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .intro {
+    padding: 10px 14px;
+    border-left: 2px solid var(--accent);
+    background: var(--subtle);
+    color: var(--muted);
+    font-style: italic;
+    margin-bottom: 24px;
+  }
+  .toc {
+    margin: 0 0 24px;
+    padding: 8px 0 12px;
+    border-bottom: 1px solid var(--rule);
+    font: 13px/1.5 system-ui, -apple-system, sans-serif;
+  }
+  .toc summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+  .toc ol {
+    margin: 10px 0 0;
+    padding-left: 20px;
+    columns: 2;
+    column-gap: 24px;
+  }
+  .toc li { break-inside: avoid; margin: 2px 0; }
+  .toc-jump {
+    background: none;
+    border: 0;
+    padding: 2px 0;
+    color: var(--fg);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .toc-jump:hover { color: var(--accent); text-decoration: underline; }
+  #content { }
+  html[data-cols="2"] #content {
+    column-count: 2;
+    column-gap: 48px;
+    column-rule: 1px solid var(--rule);
+  }
+  @media (max-width: 900px) {
+    html[data-cols="2"] #content { column-count: 1; }
+    .toc ol { columns: 1; }
+  }
+  .sec {
+    padding: 14px 0 20px;
+    border-bottom: 1px solid var(--rule);
+    break-inside: avoid-column;
+  }
+  .sec:last-child { border-bottom: none; }
+  .sec-head {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin-bottom: 8px;
+    font-family: system-ui, -apple-system, sans-serif;
+  }
+  .sec-num {
+    font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--accent);
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+  }
+  .sec-title { font-size: 14px; font-weight: 600; color: var(--fg-strong); }
+  .sec-body p, .civic-sec-p { margin: 0 0 0.85em; }
+  .sec-body h3, .sec-body h4, .civic-sec-h {
+    font-family: system-ui, -apple-system, sans-serif;
+    color: var(--fg-strong);
+    margin: 1em 0 0.4em;
+  }
+  .civic-sec-quote {
+    margin: 0.7em 0;
+    padding: 6px 14px;
+    border-left: 2px solid var(--accent);
+    color: var(--muted);
+  }
+  .civic-amend-tag, .amend {
+    font: 700 10px ui-monospace, monospace;
+    color: #d97706;
+    background: rgba(217, 119, 6, 0.14);
+    padding: 1px 4px;
+    border-radius: 3px;
+  }
+  .sec-notes {
+    margin-top: 10px;
+    padding: 8px 12px;
+    background: var(--subtle);
+    border-radius: 4px;
+    font: 12px/1.5 system-ui, -apple-system, sans-serif;
+    color: var(--muted);
+  }
+  .pager {
+    margin-top: 28px;
+    padding-top: 16px;
+    border-top: 1px solid var(--rule);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    font: 12.5px system-ui, -apple-system, sans-serif;
+    color: var(--muted);
+  }
+</style></head><body>
+  <div class="topbar">
+    <div class="topbar-title">${title} · <span id="progressCount">0 / ${sections.length} ${escHtml(unit)}</span></div>
+    <div class="topbar-controls">
+      <button type="button" class="ctl" id="themeBtn" aria-pressed="false" title="Switch dark / light theme">☀ Light</button>
+      <button type="button" class="ctl" id="colsBtn" aria-pressed="false" title="Toggle 2-column book layout">⫴ 2-Column</button>
+    </div>
+  </div>
+  <main>
+    <h1>${title}</h1>
+    <div class="meta">${metaHtml}</div>
+    ${doc.introduction ? `<div class="intro">${escHtml(doc.introduction)}</div>` : ''}
+    ${tocHtml}
+    <div id="content"></div>
+    <div class="pager" id="pager">
+      <span id="pagerStatus">Loading ${escHtml(unit)}…</span>
+      <button type="button" class="ctl" id="loadMoreBtn" hidden>Load next 40 ${escHtml(unit)}</button>
+      <button type="button" class="ctl" id="loadAllBtn" hidden>Load entire document (${sections.length})</button>
+    </div>
+  </main>
+</body></html>`;
+
+  win.document.open();
+  win.document.write(shellHtml);
+  win.document.close();
+
+  const contentEl = win.document.getElementById('content');
+  const progressEl = win.document.getElementById('progressCount');
+  const pagerStatus = win.document.getElementById('pagerStatus');
+  const loadMoreBtn = win.document.getElementById('loadMoreBtn');
+  const loadAllBtn = win.document.getElementById('loadAllBtn');
+  const themeBtn = win.document.getElementById('themeBtn');
+  const colsBtn = win.document.getElementById('colsBtn');
+
+  try {
+    const savedTheme = localStorage.getItem('aesa:popoutTheme');
+    if (savedTheme === 'light') {
+      win.document.documentElement.dataset.theme = 'light';
+      themeBtn.setAttribute('aria-pressed', 'true');
+      themeBtn.textContent = '☾ Dark';
+    }
+    const savedCols = localStorage.getItem('aesa:popoutCols');
+    if (savedCols === '2') {
+      win.document.documentElement.dataset.cols = '2';
+      colsBtn.setAttribute('aria-pressed', 'true');
+    }
+  } catch {}
+
+  themeBtn.addEventListener('click', () => {
+    const next = win.document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    win.document.documentElement.dataset.theme = next;
+    themeBtn.setAttribute('aria-pressed', next === 'light' ? 'true' : 'false');
+    themeBtn.textContent = next === 'light' ? '☾ Dark' : '☀ Light';
+    try { localStorage.setItem('aesa:popoutTheme', next); } catch {}
+  });
+
+  colsBtn.addEventListener('click', () => {
+    const next = win.document.documentElement.dataset.cols === '2' ? '1' : '2';
+    win.document.documentElement.dataset.cols = next;
+    colsBtn.setAttribute('aria-pressed', next === '2' ? 'true' : 'false');
+    try { localStorage.setItem('aesa:popoutCols', next); } catch {}
+  });
+
+  let rendered = 0;
+  let loading = false;
+
+  const updatePager = () => {
+    if (win.closed) return;
+    progressEl.textContent = `${rendered} / ${sections.length} ${unit}`;
+    const remaining = sections.length - rendered;
+    if (remaining <= 0) {
+      pagerStatus.textContent = `End of document · ${sections.length} ${unit}`;
+      loadMoreBtn.hidden = true;
+      loadAllBtn.hidden = true;
+    } else {
+      pagerStatus.textContent = `${rendered} of ${sections.length} ${unit} loaded`;
+      loadMoreBtn.hidden = false;
+      loadMoreBtn.textContent = `Load next ${Math.min(60, remaining)} ${unit}`;
+      loadAllBtn.hidden = false;
+      loadAllBtn.textContent = `Load all remaining (${remaining})`;
+    }
+  };
+
+  async function appendUntil(targetCount) {
+    if (loading || win.closed) return;
+    const goal = Math.min(sections.length, targetCount);
+    if (goal <= rendered) { updatePager(); return; }
+    loading = true;
+    loadMoreBtn.disabled = true;
+    loadAllBtn.disabled = true;
+    try {
+      while (rendered < goal && !win.closed) {
+        const batchEnd = Math.min(goal, rendered + 30);
+        const batch = await Promise.all(
+          sections.slice(rendered, batchEnd).map(async section => ({
+            section,
+            content: await section.read(),
+          }))
+        );
+        if (win.closed) return;
+        const frag = win.document.createElement('div');
+        frag.innerHTML = batch.map(({ section, content }) => renderPopoutSectionHtml(doc, section, content)).join('');
+        while (frag.firstChild) contentEl.appendChild(frag.firstChild);
+        rendered = batchEnd;
+        updatePager();
+        // Yield a frame on large "Load all" runs so the tab stays responsive.
+        if (rendered < goal) await new Promise(r => setTimeout(r, 0));
+      }
+    } catch (err) {
+      if (!win.closed) pagerStatus.textContent = `Error loading ${unit}: ${err?.message || err}`;
+    } finally {
+      loading = false;
+      if (!win.closed) {
+        loadMoreBtn.disabled = false;
+        loadAllBtn.disabled = false;
+        updatePager();
+      }
+    }
+  }
+
+  loadMoreBtn.addEventListener('click', () => appendUntil(rendered + 60));
+  loadAllBtn.addEventListener('click', () => appendUntil(sections.length));
+
+  win.document.querySelectorAll('.toc-jump').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const idx = Number(btn.getAttribute('data-idx'));
+      if (!Number.isFinite(idx)) return;
+      if (idx >= rendered) await appendUntil(idx + 30);
+      const id = sections[idx]?.id;
+      const el = id && win.document.getElementById(`s-${id}`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
+
+  showToast(`Opened ${doc.title || ref.label || ref.id} in reading tab ✓`, 3000);
+  await appendUntil(initialCount);
+  if (target && !win.closed) {
+    const activeEl = win.document.getElementById(`s-${target}`);
+    if (activeEl) activeEl.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -946,6 +1370,17 @@ function handlePopoutCurrentAct() {
 // ---------------------------------------------------------------------------
 
 let hoverHideTimer = null;
+
+function hideHoverSearch() {
+  clearTimeout(hoverHideTimer);
+  clearTimeout(civicState.hoverSearchTimer);
+  civicState.hoverScope = null;
+  const pill = document.getElementById('skyHoverSearch');
+  pill.classList.remove('open');
+  pill.setAttribute('aria-hidden', 'true');
+  document.getElementById('skyHoverResults').innerHTML = '';
+  document.getElementById('skyHoverInput').value = '';
+}
 
 export function updateSkyHoverSearch(target, screenX, screenY) {
   const pill = document.getElementById("skyHoverSearch");
@@ -956,15 +1391,11 @@ export function updateSkyHoverSearch(target, screenX, screenY) {
   // Keep pill pinned while user is actively typing or hovering over the pill itself
   if (pill.matches(":hover") || document.activeElement === inputEl) return;
 
-  if (!target || !civicState.available) {
+  if (!target) {
     clearTimeout(hoverHideTimer);
     hoverHideTimer = setTimeout(() => {
       if (!pill.matches(":hover") && document.activeElement !== inputEl) {
-        pill.classList.remove("open");
-        pill.setAttribute("aria-hidden", "true");
-        resEl.innerHTML = "";
-        inputEl.value = "";
-        civicState.hoverScope = null;
+        hideHoverSearch();
       }
     }, 260);
     return;
@@ -972,16 +1403,12 @@ export function updateSkyHoverSearch(target, screenX, screenY) {
 
   clearTimeout(hoverHideTimer);
 
-  // Derive search scope from the hovered portal / Act star
   const scope = deriveHoverScope(target);
-  if (!scope) {
-    pill.classList.remove("open");
-    return;
-  }
+  if (!scope) return hideHoverSearch();
   const changed = !pill.classList.contains('open') || civicState.hoverScope?.key !== scope.key;
   civicState.hoverScope = scope;
   inputEl.setAttribute('aria-label', `Search ${scope.label}`);
-  inputEl.placeholder = scope.placeholder;
+  inputEl.placeholder = !scope.bases && !backend.isWorker ? `Viewer server · ${scope.placeholder}` : scope.placeholder;
   if (changed) {
     resEl.innerHTML = "";
     inputEl.value = "";
@@ -1000,6 +1427,17 @@ export function updateSkyHoverSearch(target, screenX, screenY) {
 }
 
 function deriveHoverScope(target) {
+  const ref = target.mint?.structuredDocument;
+  const scope = target.portal?.childSpecs ?? target.mint?.baseSpecs;
+  if (scope?.length && scope[0].label !== 'uk') {
+    // Only offer the pill for a mounted collection or a base with searchable children.
+    if (!listLocalCollections().includes(scope[0].label) && !(state.workspaceContainers ?? [])
+      .some(c => c.baseSpecs.length > scope.length && isPrefixOf(scope, c.baseSpecs))) return null;
+    const label = ref?.title || scope.at(-1).label || target.portal?.fullLabel;
+    return { key: `sky:${baseSpecsKey(scope)}:${ref?.id ?? ''}`, bases: scope, documentId: ref?.id, label,
+      placeholder: `Search ${label}…` };
+  }
+  if (!civicState.available) return null;
   if (target.kind === "mint" && target.mint?.civicIdPath) {
     const idPath = target.mint.civicIdPath;
     const parts = idPath.split("/");
@@ -1050,16 +1488,20 @@ async function runSkyHoverSearch() {
     return;
   }
   try {
-    const res = await backend.civicSearch({
-      q,
-      limit: 8,
-      xmlOnly: true,
-      ...(scope.type ? { type: scope.type } : {}),
-      ...(scope.yearMin ? { yearMin: scope.yearMin } : {}),
-      ...(scope.yearMax ? { yearMax: scope.yearMax } : {}),
-    });
-    if (scope.key !== civicState.hoverScope?.key || inputEl.value.trim() !== q) return;
-    const hits = res.hits || [];
+    let hits;
+    if (scope.bases) {
+      hits = skyMatches(q, { scope: scope.bases, documentId: scope.documentId, limit: 8 });
+    } else {
+      const res = await backend.civicSearchMounted({ q, mode: 'acts', limit: 8, xmlOnly: true,
+        type: scope.type, yearMin: scope.yearMin, yearMax: scope.yearMax });
+      if (scope.key !== civicState.hoverScope?.key || inputEl.value.trim() !== q) return;
+      if (!res.searchedCorpora.length) {
+        resEl.innerHTML = '<div class="civic-muted">No loaded title index here. Use Search more in the palette.</div>';
+        return;
+      }
+      hits = res.acts.sort((a, b) => b.score - a.score).slice(0, 8)
+        .map(hit => ({ kind: 'act', hit, title: hit.act.title, badge: hit.act.idPath }));
+    }
     if (hits.length === 0) {
       resEl.innerHTML = `<div class="civic-muted" style="padding:6px;font-size:11px;">No matches in ${escHtml(scope.label)}</div>`;
       return;
@@ -1067,19 +1509,16 @@ async function runSkyHoverSearch() {
     resEl.innerHTML = hits
       .map(
         (h) => `
-      <button type="button" class="sky-hover-hit" data-act="${escHtml(h.act.idPath)}">
-        <span class="sky-hover-hit-id">${escHtml(h.act.idPath)}</span>
-        <span class="sky-hover-hit-title">${escHtml(h.act.title)}</span>
+      <button type="button" class="sky-hover-hit">
+        <span class="sky-hover-hit-id">${escHtml(h.badge)}</span>
+        <span class="sky-hover-hit-title">${escHtml(h.title)}${h.target ? ` · ${escHtml(h.detail)}` : ''}</span>
       </button>`,
       )
       .join("");
-    resEl.querySelectorAll(".sky-hover-hit").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const idPath = btn.getAttribute("data-act");
-        if (idPath) {
-          document.getElementById("skyHoverSearch")?.classList.remove("open");
-          openCivicAct(idPath);
-        }
+    resEl.querySelectorAll('.sky-hover-hit').forEach((btn, i) => {
+      btn.addEventListener('click', () => {
+        hideHoverSearch();
+        openMatch(hits[i]);
       });
     });
   } catch {
@@ -1088,10 +1527,10 @@ async function runSkyHoverSearch() {
 }
 
 async function handlePinCurrentActToSky() {
-  const act = civicState.currentAct;
-  if (!act?.entry?.idPath) return;
+  const page = reader.current;
+  if (!page?.doc.pin || civicState.pendingRead) return;
   try {
-    const res = await backend.civicPinAct(act.entry.idPath);
+    const res = await page.doc.pin();
     if (res.dag) state.dagSummary = res.dag;
     // Keep the outgoing frame intact until setContainerStack captures it.
     setReaderOpen(false);
@@ -1102,7 +1541,7 @@ async function handlePinCurrentActToSky() {
     renderMintList();
     renderInspector();
     drawOverlay();
-    showToast(`Pinned & flew to ${act.entry.idPath} in #camSphere ✓`, 4000);
+    showToast(`Pinned & flew to ${page.ref.label || page.ref.id} in #camSphere ✓`, 4000);
   } catch (err) {
     showToast(`Pin to sky error: ${err.message || err}`, 4500);
   }
@@ -1113,6 +1552,7 @@ async function handlePinCurrentActToSky() {
 // ---------------------------------------------------------------------------
 
 export async function refreshCivicStatus() {
+  const wasAvailable = civicState.available;
   try {
     // Support `?atlas=<manifestOrCatalogUrl>` OR `window.__AESA_CONFIG__.defaultAtlasUrl`
     // in static browser-worker mode so the `uk` Law Atlas portal appears by default on live sites!
@@ -1126,22 +1566,20 @@ export async function refreshCivicStatus() {
     let st;
     if (backend.isWorker && targetAtlasUrl) {
       const hudBtn = document.getElementById("hudCivicBtn");
-      if (hudBtn && !civicState.available) hudBtn.textContent = "⚖ Law Atlas (loading…)";
+      if (hudBtn && !civicState.available) hudBtn.title = "Search (loading atlas…)";
       st = await backend.civicLoadAtlas(targetAtlasUrl);
     } else {
       st = await backend.civicStatus();
     }
     civicState.available = Boolean(st?.available);
-    civicState.status = st;
 
     const hudBtn = document.getElementById("hudCivicBtn");
     if (hudBtn) {
-      if (civicState.available && st.totals) {
-        hudBtn.textContent = `⚖ Law Atlas (${st.totals.xmlActs.toLocaleString()})`;
-        hudBtn.classList.add("emerald");
-      } else {
-        hudBtn.textContent = "⚖ Law Atlas";
-      }
+      hudBtn.textContent = "⌕ Search";
+      hudBtn.title =
+        civicState.available && st.totals
+          ? `Search (${st.totals.xmlActs.toLocaleString()} indexed statutes · Ctrl/Cmd+K)`
+          : "Search (Ctrl/Cmd+K)";
     }
     // In static worker mode with an active atlas URL, reload the active sky frame once hydrated
     // so the `uk` portal and populated bases appear immediately without a manual refresh!
@@ -1151,7 +1589,18 @@ export async function refreshCivicStatus() {
   } catch {
     civicState.available = false;
     const hudBtn = document.getElementById("hudCivicBtn");
-    if (hudBtn) hudBtn.textContent = "⚖ Law Atlas";
+    if (hudBtn) {
+      hudBtn.textContent = "⌕ Search";
+      hudBtn.title = "Search (Ctrl/Cmd+K)";
+    }
+  }
+  // A newly available atlas must not pick up a pending local debounce or
+  // a year edit for text entered before the viewer-server notice was visible.
+  if (civicState.paletteOpen && wasAvailable !== civicState.available) {
+    const hasQuery = document.getElementById('civicPaletteInput').value.trim();
+    setPaletteMode(hasQuery || civicState.paletteMode === 'sky' ? 'sky' : 'all', civicState.collection);
+  } else {
+    updatePaletteControls();
   }
 }
 
@@ -1191,8 +1640,13 @@ export function initCivicAtlasUi() {
     const headEl = boxEl?.querySelector(".civic-box-head");
     makeFloatingBoxDraggable(boxEl, headEl, () => toggleHudBoxShade(key));
   }
+  window.addEventListener('aesa:item-progress', ({ detail }) => {
+    if (civicState.pendingRead?.ref.id !== detail.id) return;
+    civicState.loadingLastDetail = { ...detail, phase: 'download' };
+    if (!detail.loaded) updateCivicLoadingDisplay();
+  });
   window.addEventListener("aesa:civic-progress", (ev) => {
-    if (!civicState.loadingActId) return;
+    if (!civicState.loadingActId || !civicState.pendingRead?.ref.loading) return;
     civicState.loadingLastDetail = ev?.detail || null;
     updateCivicLoadingDisplay();
   });
@@ -1203,12 +1657,14 @@ export function initCivicAtlasUi() {
   const hoverInput = document.getElementById("skyHoverInput");
   hoverInput?.addEventListener("input", () => {
     clearTimeout(civicState.hoverSearchTimer);
-    civicState.hoverSearchTimer = setTimeout(runSkyHoverSearch, 70);
+    document.getElementById('skyHoverResults').innerHTML = '';
+    civicState.hoverSearchTimer = setTimeout(runSkyHoverSearch, 100);
   });
   hoverInput?.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      e.stopPropagation();
       hoverInput.blur();
-      hoverPill?.classList.remove("open");
+      hideHoverSearch();
     } else if (e.key === "Enter") {
       const first = document.querySelector("#skyHoverResults .sky-hover-hit");
       if (first) first.click();
@@ -1222,14 +1678,40 @@ export function initCivicAtlasUi() {
   hoverPill?.addEventListener("wheel", (e) => e.stopPropagation(), { passive: true });
 
   document.getElementById("civicBackBtn")?.addEventListener("click", () => {
-    const prev = civicState.historyStack.pop();
-    if (prev) openCivicAct(prev.actIdPath, prev.sectionUri, false);
+    const prev = reader.back();
+    if (prev) openStructuredDocument(prev.ref, prev.target, false);
   });
 
-  document.getElementById("civicModeActsBtn")?.addEventListener("click", () => setPaletteMode("acts"));
-  document.getElementById("civicModeFulltextBtn")?.addEventListener("click", () => setPaletteMode("fulltext"));
+  window.addEventListener('aesa:workspace-changing', () => {
+    if (civicState.paletteOpen) setPaletteOpen(false);
+    hideHoverSearch();
+  });
+  window.addEventListener('aesa:collection-removed', ({ detail: name }) => {
+    if (civicState.paletteOpen) setPaletteOpen(false);
+    hideHoverSearch();
+    const active = civicState.pendingRead?.ref ?? reader.current?.ref;
+    if (civicState.readerOpen && active?.collection === name) setReaderOpen(false);
+    reader.forgetCollection(name);
+    document.getElementById('civicBackBtn').style.display = reader.canGoBack ? 'inline-flex' : 'none';
+  });
+  window.addEventListener('aesa:collection-mounted', () => {
+    if (civicState.paletteOpen) updateCollectionPicker();
+  });
+  document.getElementById('civicPaletteCollection')?.addEventListener('change', e => {
+    const value = e.target.value;
+    if (value.startsWith('local:')) setPaletteMode('sky', value.slice(6));
+    else if (value === 'acts' || value === 'fulltext') setPaletteMode(value);
+    else setPaletteMode(civicState.paletteMode === 'sky' ? 'sky' : 'all');
+  });
+  document.getElementById('civicModeAllBtn')?.addEventListener('click', () => setPaletteMode('all'));
+  document.getElementById('civicSearchMoreBtn')?.addEventListener('click', () => {
+    document.getElementById('civicPaletteInput').focus();
+    runPaletteQuery(true);
+  });
+  document.getElementById('civicModeSkyBtn')?.addEventListener('click', () => setPaletteMode('sky'));
 
   const palOverlay = document.getElementById("civicPaletteOverlay");
+  window.addEventListener('aesa:open-document', ev => openStructuredDocument(ev.detail));
   window.addEventListener("aesa:open-civic-act", (ev) => {
     const idPath = ev?.detail?.idPath;
     if (idPath) openCivicAct(idPath);
@@ -1242,17 +1724,19 @@ export function initCivicAtlasUi() {
   }, { passive: true });
 
   // Capture scroll wheel ONLY inside individual floating HUD boxes, leaving void pass-through to #camSphere!
-  document.querySelectorAll(".civic-hud-box, .civic-hud-topbar").forEach((box) => {
+  document.querySelectorAll(".civic-hud-box, .civic-hud-topbar, .civic-hud-toggles").forEach((box) => {
     box.addEventListener("wheel", (e) => {
       e.stopPropagation();
     }, { passive: true });
   });
 
   const palInput = document.getElementById("civicPaletteInput");
-  palInput?.addEventListener("input", () => {
-    clearTimeout(civicState.searchTimer);
-    civicState.searchTimer = setTimeout(runPaletteQuery, civicState.paletteMode === "fulltext" ? 180 : 60);
-  });
+  const scheduleQuery = () => {
+    clearPaletteResults();
+    document.getElementById('civicSearchMoreBtn').disabled = !palInput.value.trim();
+    civicState.searchTimer = setTimeout(runPaletteQuery, civicState.paletteMode === 'acts' ? 60 : 160);
+  };
+  palInput?.addEventListener('input', scheduleQuery);
   palInput?.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -1272,11 +1756,12 @@ export function initCivicAtlasUi() {
       activatePaletteIndex(civicState.paletteIdx);
     } else if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation();
       setPaletteOpen(false);
     }
   });
 
-  document.getElementById("civicPaletteYear")?.addEventListener("change", () => runPaletteQuery());
+  document.getElementById('civicPaletteYear')?.addEventListener('input', scheduleQuery);
 
   document.getElementById("civicOutlineFilter")?.addEventListener("input", (e) => {
     civicState.outlineFilter = e.target.value || "";

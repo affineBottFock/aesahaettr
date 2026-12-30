@@ -1,0 +1,47 @@
+import { manyCopiesLibrary, roomLibrary, validateBookHeader, portableBook, MAX_PORTABLE_BYTES } from './many-copies.ts';
+
+import type { CollectionMount } from './collection-sky.ts';
+import type { BasePairSpec } from './scene.ts';
+
+// Room codecs own validation and the portable format, never networking or permissions.
+export const roomSource = {
+  validate: validateBookHeader, mount: roomLibrary, portable: portableBook,
+  extension: '.json', mime: 'application/json', label: 'Room books',
+};
+
+type Containers = readonly { baseSpecs: readonly BasePairSpec[] }[];
+type Collection = { name: string; mount: CollectionMount; summary?: string };
+type Adapter = {
+  extensions: readonly string[];
+  maxFileBytes?: number;
+  // Return null for unrelated input. A recognized but invalid collection must not land as a document.
+  read: (file: File, containers: Containers) => Promise<Collection | null>;
+};
+
+export const collectionSources: Adapter[] = [
+  { extensions: ['.json'], maxFileBytes: MAX_PORTABLE_BYTES, read: async (file, containers) => manyCopiesLibrary(await file.text(), containers) },
+];
+
+export function sourceExtensions() {
+  return [...new Set(['.json', '.car', '.md', '.txt', ...collectionSources.flatMap(a => a.extensions)])];
+}
+
+export async function recognizeCollection(files: readonly File[], urls: readonly string[], containers: Containers) {
+  const standalone = files.length === 1 && !urls.length;
+  const limit = standalone && /\.car$/i.test(files[0]!.name) ? 40 : 16;
+  const overBudget = files.reduce((sum, file) => sum + file.size, 0) > limit * 1024 * 1024;
+  // A full-size book plus its reading paths may exceed the ordinary batch
+  // limit. Only a recognized standalone collection can use that allowance.
+  for (const file of files) {
+    for (const adapter of collectionSources) {
+      if (!adapter.extensions.some(ext => file.name.toLowerCase().endsWith(ext))) continue;
+      if (overBudget && (!standalone || file.size > (adapter.maxFileBytes ?? 0))) continue;
+      const collection = await adapter.read(file, containers);
+      if (!collection) continue;
+      if (files.length + urls.length !== 1) throw new Error('Open the collection separately from other sources.');
+      return collection;
+    }
+  }
+  if (overBudget) throw new Error(`Files exceed ${limit} MiB. Try a smaller batch.`);
+  return null;
+}

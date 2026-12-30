@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { ItemRoom } from '../../view/swarm-client.ts';
+import { itemTopic, type ItemHeader } from '../../view/swarm-protocol.ts';
+import { decodeCarV1Async } from '../../view/browser-store.ts';
 import {
   bytesToHex,
   createSignedNostrEvent,
@@ -24,6 +27,88 @@ import { BrowserWitnessDagStore, encodeCarV1Sync } from "../../view/browser-stor
 import { CODEC_RAW, computeCidV1Async, encodeDagJsonBlockAsync } from "../../storage/cid-codec.ts";
 import { allocateNamedBaseMinibrot, mintAndLandPlace } from "../../view/scene.ts";
 import { ROOT_TIMELINE } from "../../core/time/index.ts";
+
+describe('room consent boundaries', () => {
+  it('only subscribes on browse, refuses ungranted requests and withdraws on Stop', () => {
+    const send = vi.fn();
+    const socket = Object.assign(new EventTarget(), { send, readyState: 1, close: vi.fn() });
+    vi.stubGlobal('WebSocket', class { static OPEN = 1; constructor() { return socket; } });
+    const rtc = vi.fn();
+    vi.stubGlobal('RTCPeerConnection', rtc);
+    const client = new ItemRoom('test', ['ws://localhost'], { validate: h => h as ItemHeader, changed: () => {} });
+    try {
+      socket.dispatchEvent(new Event('open'));
+      const [op, sub, catalog, signals] = JSON.parse(send.mock.calls[0]![0]);
+      expect(op).toBe('REQ');
+      expect(catalog['#t']).toEqual([itemTopic('test')]);
+      expect(catalog['#t']).not.toContain(roomTopicTag('test'));
+      const peer = generateNostrKeypair();
+      const header = { title: 'A', id: 'edition', bytes: 3, sha256: 'a'.repeat(64) };
+      function offer(sha256: string, token: string) {
+        const ev = createSignedNostrEvent({ kind: NOSTR_KIND_SIGNAL,
+          tags: [['t', itemTopic('test')], ['p', signals['#p'][0]]],
+          content: JSON.stringify({ type: 'offer', token: token.repeat(32), sha256, sdp: 'test' }) }, peer.privKey);
+        socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(['EVENT', sub, ev]) }));
+      }
+      offer(header.sha256, '1');
+      expect(send).toHaveBeenCalledTimes(1);
+      const read = vi.fn(() => new Uint8Array([1, 2, 3]));
+      client.setSharing([{ header, read }]);
+      offer('b'.repeat(64), '2');
+      client.setSharing([]);
+      offer(header.sha256, '3');
+      expect(rtc).not.toHaveBeenCalled();
+      expect(read).not.toHaveBeenCalled();
+      expect(send.mock.calls.slice(1).map(([raw]) => JSON.parse(JSON.parse(raw)[1].content).offers)).toEqual([[header], []]);
+    } finally { client.stop(); vi.unstubAllGlobals(); }
+  });
+
+  it('bounds a stalled connection and retries only on request without publishing or duplicating sockets', () => {
+    vi.useFakeTimers();
+    const sockets: Socket[] = [];
+    class Socket extends EventTarget {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      readyState = 0;
+      send = vi.fn();
+      constructor() { super(); sockets.push(this); }
+      close() { this.readyState = 3; this.dispatchEvent(new Event('close')); }
+      open() { this.readyState = 1; this.dispatchEvent(new Event('open')); }
+    }
+    vi.stubGlobal('WebSocket', Socket);
+    const room = new ItemRoom('retry', ['ws://localhost'], { validate: h => h as ItemHeader, changed: vi.fn() });
+    try {
+      expect(room.connecting).toBe(true);
+      vi.advanceTimersByTime(90_000);
+      expect(room.connecting).toBe(false);
+      expect(room.openRelays).toBe(0);
+      expect(sockets).toHaveLength(1);
+      room.retryRelays(); room.retryRelays();
+      expect(sockets).toHaveLength(2);
+      const ws = sockets[1]!;
+      ws.open();
+      expect(room.openRelays).toBe(1);
+      expect(room.connecting).toBe(false);
+      expect(ws.send).toHaveBeenCalledTimes(1);
+      const [op, sub] = JSON.parse(ws.send.mock.calls[0]![0]);
+      expect(op).toBe('REQ');
+      ws.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(['CLOSED', sub, 'restricted']) }));
+      expect(room.openRelays).toBe(0);
+      room.stop(); room.retryRelays();
+      expect(sockets).toHaveLength(2);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { room.stop(); vi.unstubAllGlobals(); vi.useRealTimers(); }
+  });
+
+  it('keeps the cross-workspace media registry out of peer CAR exports', async () => {
+    const store = new BrowserWitnessDagStore();
+    await store.init();
+    const { manifestCid } = await store.storeMediaPayload({ filename: 'local.txt', mimeType: 'text/plain', bytes: new Uint8Array([42]) });
+    await store.switchWorkspace('public');
+    expect((await decodeCarV1Async(store.exportCarV1())).blocks.map(b => b.cid)).toContain(manifestCid);
+    expect((await decodeCarV1Async(store.exportCarV1({ includeMedia: false }))).blocks).toHaveLength(0);
+  });
+});
 
 describe("Serverless Browser Swarm (BIP-340 Nostr + WebRTC CAR chunking + Browser DAG verification)", () => {
   it("matches official BIP-340 Schnorr test vector #0", () => {

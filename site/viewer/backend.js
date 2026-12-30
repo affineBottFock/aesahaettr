@@ -56,21 +56,71 @@ function getWorker() {
   return workerInstance;
 }
 
+// Tab-local documents carry read functions, so compose them after transport,
+// including frames returned inside import, sync and pin responses.
+const localMounts = new Map();
+export function mountLocalCollection(collection) {
+  const { name } = collection;
+  const replaced = localMounts.has(name);
+  localMounts.set(name, collection);
+  if (replaced) notifyRemoved(name);
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('aesa:collection-mounted', { detail: name }));
+}
+export function unmountLocalCollection(name) {
+  if (!localMounts.delete(name)) return false;
+  notifyRemoved(name);
+  return true;
+}
+function notifyRemoved(name) {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('aesa:collection-removed', { detail: name }));
+}
+export function localCollection(name) {
+  return localMounts.get(name);
+}
+export function listLocalCollections() {
+  return [...localMounts.keys()];
+}
+// References and page text stay on this side of both transports.
+export function searchLocalCollections(q, options) {
+  return [...localMounts.values()].flatMap(collection => {
+    if (options?.collection && collection.name !== options.collection) return [];
+    try {
+      return collection.search?.(q, options) ?? [];
+    } catch (error) {
+      if (!options?.onError) throw error;
+      options.onError(collection.name);
+      return [];
+    }
+  });
+}
+
+async function withLocalCollections(data) {
+  if (!localMounts.size) return data;
+  const frame = data?.frame?.portals ? data.frame : data;
+  if (!frame?.portals || !frame.enrichedSpecs) return data;
+  let current = { ...frame, enrichedActiveBases: frame.enrichedSpecs };
+  for (const { mount } of localMounts.values()) current = await mount(current);
+  const { enrichedActiveBases, ...fields } = current;
+  const result = { ...fields, enrichedSpecs: enrichedActiveBases };
+  return frame === data ? result : { ...data, frame: result };
+}
+
 function workerCall(method, params = {}, progress) {
   return new Promise((resolve, reject) => {
     const id = ++rpcSeq;
     pending.set(id, { resolve, reject, progress });
+    if (method === 'dag-workspace' || method === 'dag-reset') window.dispatchEvent(new Event('aesa:workspace-changing'));
     getWorker().postMessage({ id, method, params });
-  });
+  }).then(withLocalCollections);
 }
 
 async function httpJson(url, opts = undefined) {
   const res = await fetch(url, opts);
   const data = await res.json();
   if (!res.ok) {
-    throw new Error(data?.error || `HTTP ${res.status}`);
+    throw Object.assign(new Error(data?.error || `HTTP ${res.status}`), { status: res.status });
   }
-  return data;
+  return withLocalCollections(data);
 }
 
 /**
@@ -292,9 +342,9 @@ export const backend = {
     return httpJson("/api/dag/export");
   },
 
-  async dagExportCar() {
+  async dagExportCar({ includeMedia = true } = {}) {
     if (isBrowserWorkerMode) {
-      return workerCall("dag-export-car");
+      return workerCall("dag-export-car", { includeMedia });
     }
     const res = await fetch("/api/dag/export");
     const bundle = await res.json();
@@ -381,6 +431,13 @@ export const backend = {
     return httpJson("/api/civic/status");
   },
 
+  async civicSearchMounted(params) {
+    if (isBrowserWorkerMode) return workerCall('civic-search-mounted', params);
+    return httpJson('/api/civic/search-mounted', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params),
+    });
+  },
+
   async civicSearch(params = {}) {
     if (isBrowserWorkerMode) return workerCall("civic-search", params);
     const qs = new URLSearchParams();
@@ -398,6 +455,7 @@ export const backend = {
     const qs = new URLSearchParams();
     if (params.q !== undefined) qs.set("q", String(params.q));
     if (params.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params.type) qs.set('type', String(params.type));
     if (params.year !== undefined && params.year !== null && params.year !== "") {
       qs.set("year", String(params.year));
     }

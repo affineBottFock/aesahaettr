@@ -1,19 +1,26 @@
 import { focusConstellation } from './constellation.ts';
-import { backend } from './backend.js';
+import { backend, listLocalCollections, mountLocalCollection, unmountLocalCollection } from './backend.js';
+import { recognizeCollection, sourceExtensions } from './collection-sources.ts';
+export { collectionSources, roomSource, sourceExtensions } from './collection-sources.ts';
+export { downloadSky } from './sky-inspector.js';
 import { appendInquiry, exportInquiryCar, MAX_SKY_CAR_BYTES, readInquiryUpdate } from './sky-ingest.ts';
 import { mountSkyInspector, downloadSky } from './sky-inspector.js';
-import { state } from './state.js';
-import { drawOverlay, setViewMode, centerCameraOnMint } from './ui.js';
+import { state, showToast } from './state.js';
+import { drawOverlay, setViewMode, centerCameraOnMint, setContainerStack } from './ui.js';
 import { skyOutbox } from './sky-outbox.js';
 import { linkTabs } from './sky-tabs.js';
 import { workbench, example } from './sky-workbench.js';
+import { conversation } from './sky-conversation.js';
 import { witnessPanel } from './sky-witness-panel.js';
 import { createInquiryNote } from './sky-inquiry-record.ts';
 
 // Pasting never makes a network request. Only an explicit list of URLs is
 // opened; links found in prose, JSON, CARs or downloaded pages stay inert.
 export function showSources(text, files) {
-  if (document.getElementById('sourcesDialog')) return;
+  const previous = document.getElementById('sourcesDialog');
+  if (previous?.open) return;
+  // Background tabs can defer the close event until the next rendered frame.
+  previous?.remove();
   const dialog = document.createElement('dialog');
   dialog.id = 'sourcesDialog';
   dialog.className = 'sky-panel';
@@ -25,26 +32,96 @@ export function showSources(text, files) {
     <small>Two teaching extracts and one question. No network or model needed.</small>
     <p>Paste HTTP(S) URLs, one per line, or a single JSON or text document. Only listed URLs will be fetched.</p>
     <textarea rows="6" aria-label="URLs or document" placeholder="Paste here, or drop files…" autofocus></textarea>
-    <p>Drop JSON, CAR, Markdown or text files here. Up to 32 sources. 4 MiB per local document, 16 MiB each for files and URL payloads. A single replay CAR can be up to 40 MiB.</p>
-    <input type="file" multiple accept=".json,.car,.md,.txt" aria-label="Source files">
-    <pre></pre><p class="warning" role="alert"></p>
+    <p>Drop files here, or open one supported collection by itself to mount it in this tab. Up to 32 sources. 4 MiB per local document, 16 MiB total for files. A single replay CAR can be up to 40 MiB.</p>
+    <div class="sky-row sky-file-row">
+      <input type="file" multiple aria-label="Source files" hidden>
+      <button type="button" class="btn" id="pickFiles">Choose files</button>
+      <span id="fileStatus" class="sky-file-status">No files selected</span>
+      <button type="button" class="btn" id="clearFiles" hidden>Clear</button>
+    </div>
+    <div class="sky-file-list" id="fileList"></div>
+    <div class="sky-mounted" id="mountedCollections" hidden></div>
+    <p class="warning" role="alert"></p>
     <div class="sky-row"><span>Local only · no publishing</span><button class="btn primary">Land sources</button></div>
   </form>`;
   const area = dialog.querySelector('textarea');
   const warning = dialog.querySelector('[role=alert]');
-  const input = dialog.querySelector('input');
-  const list = dialog.querySelector('pre');
+  const input = dialog.querySelector('input[type=file]');
+  input.accept = sourceExtensions().join(',');
+  const pickBtn = dialog.querySelector('#pickFiles');
+  const clearBtn = dialog.querySelector('#clearFiles');
+  const statusEl = dialog.querySelector('#fileStatus');
+  const list = dialog.querySelector('#fileList');
+  const mountedEl = dialog.querySelector('#mountedCollections');
   area.value = text;
-  const update = () => { list.textContent = files.map(f => f.name).join('\n'); };
+  files = [...files];
+  const fileKey = f => `${f.name}:${f.size}:${f.lastModified}`;
+  const addFiles = incoming => {
+    const seen = new Set(files.map(fileKey));
+    for (const f of incoming) {
+      const k = fileKey(f);
+      if (!seen.has(k)) { files.push(f); seen.add(k); }
+    }
+    update();
+  };
+  const fmtSize = bytes => bytes < 1024 ? `${bytes} B`
+    : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(0)} KiB`
+    : `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+  const update = () => {
+    input.value = '';
+    statusEl.textContent = !files.length ? 'No files selected'
+      : files.length === 1 ? `${files[0].name} (${fmtSize(files[0].size)})`
+      : `${files.length} files (${fmtSize(files.reduce((s, f) => s + f.size, 0))})`;
+    clearBtn.hidden = !files.length;
+    list.replaceChildren(...files.map((f, idx) => {
+      const row = document.createElement('div');
+      row.className = 'sky-file-item';
+      const label = document.createElement('span');
+      label.textContent = `${f.name} · ${fmtSize(f.size)}`;
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'btn';
+      rm.textContent = '×';
+      rm.title = `Remove ${f.name}`;
+      rm.onclick = () => { files.splice(idx, 1); update(); };
+      row.append(label, rm);
+      return row;
+    }));
+  };
+  const renderMounted = () => {
+    const names = listLocalCollections();
+    mountedEl.hidden = !names.length;
+    mountedEl.replaceChildren(...names.map(name => {
+      const row = document.createElement('div');
+      row.className = 'sky-row';
+      const label = document.createElement('span');
+      label.textContent = `Mounted in this tab: ${name}`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn';
+      btn.textContent = 'Leave collection';
+      btn.onclick = async () => {
+        unmountLocalCollection(name);
+        renderMounted();
+        const leaving = state.baseSpecs?.[0]?.label === name;
+        await setContainerStack(leaving ? [] : state.baseSpecs, 'force', { resetFlight: leaving, skipVisitEmit: true });
+        showToast(`Unmounted ${name}`, 2500);
+      };
+      row.append(label, btn);
+      return row;
+    }));
+  };
   update();
+  renderMounted();
   if (backend.isWorker) warning.textContent = 'Static sky: sites must permit CORS. If blocked, save and drop the file or use the local viewer.';
-  input.onchange = () => { files = Array.from(input.files); update(); };
+  pickBtn.onclick = () => input.click();
+  clearBtn.onclick = () => { files = []; update(); };
+  input.onchange = () => { if (input.files?.length) addFiles(Array.from(input.files)); };
   dialog.ondragover = e => e.preventDefault();
   dialog.ondrop = e => {
     e.preventDefault();
     if (e.dataTransfer.files.length) {
-      files.push(...e.dataTransfer.files);
-      update();
+      addFiles(Array.from(e.dataTransfer.files));
     } else area.value = [area.value, e.dataTransfer.getData('text/plain')].filter(Boolean).join('\n');
   };
   dialog.querySelector('button').onclick = () => dialog.close();
@@ -55,7 +132,7 @@ export function showSources(text, files) {
   };
   dialog.onclose = () => dialog.remove();
   dialog.onkeydown = e => e.stopPropagation();
-  dialog.querySelector('form').onsubmit = e => {
+  dialog.querySelector('form').onsubmit = async e => {
     e.preventDefault();
     const value = area.value.trim();
     const docs = [...files];
@@ -74,15 +151,27 @@ export function showSources(text, files) {
     }
     if (!urls.length && !docs.length) { warning.textContent = 'Add at least one source.'; return; }
     if (docs.length + urls.length > 32) { warning.textContent = 'Use at most 32 sources per batch.'; return; }
-    const limit = !urls.length && docs.length === 1 && /\.car$/i.test(docs[0].name) ? 40 : 16;
-    if (docs.reduce((sum, f) => sum + f.size, 0) > limit * 1024 * 1024) {
-      warning.textContent = `Files exceed ${limit} MiB. Try a smaller batch.`;
+    const submit = dialog.querySelector('button.primary');
+    if (submit.disabled) return;
+    submit.disabled = true;
+    let collection;
+    try {
+      collection = await recognizeCollection(docs, urls, state.workspaceContainers);
+    } catch (error) {
+      warning.textContent = error.message;
       return;
+    } finally {
+      submit.disabled = false;
     }
+    if (!dialog.open) return;
     dialog.close();
     const omni = document.getElementById('omniPayloadInput');
     if (omni.value === text) omni.value = '';
-    openBatch(urls, docs);
+    if (!collection) return openBatch(urls, docs);
+    mountLocalCollection(collection);
+    if (state.viewMode !== 'sky') setViewMode('sky');
+    await setContainerStack([], 'force', { resetFlight: true, skipVisitEmit: true });
+    showToast([collection.name, collection.summary, 'this tab only'].filter(Boolean).join(' · '), 4500);
   };
   document.body.append(dialog);
   dialog.showModal();
@@ -265,8 +354,9 @@ async function openBatch(urls, docs, demo = false) {
   const jobs = workbench(panel, { current:() => current, land:localLanding, select, download:downloadSky, signal, activity,
     inspect:(cid, passage) => inspector.showPassage(cid, passage) });
   const witnesses = witnessPanel(panel, { current:() => current, land:localLanding, select, download:downloadSky, signal, activity });
+  const chat = conversation(panel, { current:() => current, land:localLanding, select, jobs });
   const inspector = mountSkyInspector(panel, layer, {
-    select, signal, jobs, witnesses, redraw:drawOverlay,
+    select, signal, jobs, witnesses, chat, redraw:drawOverlay,
     selectedMint: () => state.mints.find(m => m.id === state.selectedMintId),
     goTo(cid) {
       const c = layer.landings.get(cid)?.c;
@@ -325,7 +415,7 @@ async function openBatch(urls, docs, demo = false) {
     },
   };
   const updates = liveExchange(panel, signal, () => current, land, select, outbox, activity);
-  const dirty = () => outbox.dirty || jobs.dirty || witnesses.dirty || !!el('textarea[name=body]').value;
+  const dirty = () => outbox.dirty || jobs.dirty || witnesses.dirty || chat.dirty || !!el('#inquiryEditor textarea[name=body]').value;
   window.addEventListener('beforeunload', e => {
     if (dirty()) { e.preventDefault(); e.returnValue = true; }
   }, { signal });
@@ -384,7 +474,7 @@ async function openBatch(urls, docs, demo = false) {
     warning.hidden = !failures.length;
     save.disabled = !rootCid;
     el('#liveSky').hidden = !rootCid;
-    jobs.update(); witnesses.update();
+    jobs.update(); witnesses.update(); chat.update();
     select(next.has(first) ? first : '', next.has(second) ? second : '', live);
     if (!animation && layer.pulses.size) animation = requestAnimationFrame(animate);
   }

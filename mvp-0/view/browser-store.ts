@@ -1028,7 +1028,7 @@ export class BrowserWitnessDagStore {
   }
 
   /** Export the active workspace's complete causal DAG (snapshots + raw mints + media) as standard IPLD CAR v1 bytes. */
-  exportCarV1(): Uint8Array {
+  exportCarV1({ includeMedia = true } = {}): Uint8Array {
     const head = this.getActiveHeadCid();
     const roots = head ? [head] : [];
     const blocks: Array<{ cid: string; bytes: Uint8Array }> = [];
@@ -1048,8 +1048,8 @@ export class BrowserWitnessDagStore {
         addBlock(mCid);
       }
     }
-    // Include any media manifests and their chunks
-    for (const [mCid, manifest] of this.mediaManifests) {
+    // This registry is global, not scoped to the exported head.
+    if (includeMedia) for (const [mCid, manifest] of this.mediaManifests) {
       addBlock(mCid);
       for (const chCid of manifest.chunks) {
         addBlock(chCid);

@@ -37,6 +37,7 @@ import {
   getLandmarkWakes,
   getPruferLensPresets,
   getTimelinePresets,
+  inferQuineLabels,
   landPersistedMint,
   mintAndLandPlace,
   mintSequenceAndLand,
@@ -49,13 +50,14 @@ import { BrowserWitnessDagStore } from "./browser-store.ts";
 import { fetchSkyDocument, MAX_MEDIA_BYTES } from '../storage/media-pointer.ts';
 import { ingestSkyBatch, type SkyBatch } from './sky-ingest.ts';
 import { SkyArchives } from './sky-archive.ts';
-import { CivicAtlasSession, type L0ActSearchHit, type L1SectionSearchHit } from "../civic/atlas-reader.ts";
+import { CivicAtlasSession, searchMountedAtlas, type L0ActSearchHit, type L1SectionSearchHit } from "../civic/atlas-reader.ts";
 import type {
   CivicAtlasCatalog,
   CivicAtlasCatalogEntry,
   CivicAtlasHttpManifest,
 } from "../civic/atlas-types.ts";
-import { buildCivicActYearSpecs, labelsForCivicAct, mergeCivicAtlasIntoFrame } from "./civic-sky.ts";
+import { buildCivicActYearSpecs, labelsForCivicAct, projectMountedFrame } from './civic-sky.ts';
+import { stepMatches } from './collection-sky.ts';
 
 const DEFAULT_MAX_ACTIVE_MINTS = 1024;
 const HARD_MAX_ACTIVE_MINTS = 8192;
@@ -261,6 +263,8 @@ function getPrimaryMountedCorpus(): MountedCorpus | null {
 }
 
 async function resolveCorpusForFrame(activeBases: readonly BasePairSpec[]): Promise<MountedCorpus | null> {
+  const root = civicCatalog?.corpora[0]?.ukCoord;
+  if (root && (!activeBases.length || !stepMatches(activeBases[0]!, root, 'uk'))) return null;
   if (activeBases.length >= 2) {
     const step1 = activeBases[1]!;
     // Check already-mounted corpora first
@@ -413,19 +417,20 @@ function loadLazyBrowserFrame(opts: {
     1,
     Math.min(HARD_MAX_ACTIVE_MINTS, Math.trunc(opts.maxActiveMints ?? DEFAULT_MAX_ACTIVE_MINTS)),
   );
+  const storedMints = dagStore.collectReachableMints();
+  const inferredStepLabels = inferQuineLabels(storedMints);
   const decoratedActive: BasePairSpec[] = activeBases.map((s, idx) => {
     const prefix = activeBases
       .slice(0, idx + 1)
       .map((x) => `${x.B0}:${x.B1}`)
       .join("/");
-    const label = s.label || dagStore.getBaseLabelForPath(prefix);
+    const label = s.label || dagStore.getBaseLabelForPath(prefix) || inferredStepLabels.get(prefix);
     return {
       ...s,
       ...(label !== undefined ? { label } : {}),
     };
   });
   const frame = describeContainerStack(decoratedActive);
-  const storedMints = dagStore.collectReachableMints();
 
   let totalWorkspaceWireBytes = 0;
   const containerMap = new Map<
@@ -456,7 +461,7 @@ function loadLazyBrowserFrame(opts: {
       const stepKey = `${s.B0}:${s.B1}`;
       prefix = prefix ? `${prefix}/${stepKey}` : stepKey;
       const savedLbl = dagStore.getBaseLabelForPath(prefix);
-      const label = s.label || savedLbl;
+      const label = s.label || savedLbl || inferredStepLabels.get(prefix);
       return {
         B0: s.B0,
         B1: s.B1,
@@ -646,23 +651,18 @@ async function ensureInit(opts?: { genesisUrl?: string | null }): Promise<void> 
   await initPromise;
 }
 
-async function buildInitPayload() {
-  const lazy = loadLazyBrowserFrame({ activeBases: [], timeline: ROOT_TIMELINE });
-  const primary = getPrimaryMountedCorpus();
-  const merged = await mergeCivicAtlasIntoFrame({
-    session: primary?.session ?? null,
-    catalog: civicCatalog,
-    ensureSliceLoaded: (sid) =>
-      primary ? ensureCorpusSliceLoaded(primary, sid) : Promise.resolve(),
-    activeBases: [],
-    existingPortals: lazy.portals,
-    existingMints: lazy.mints,
-    existingContainers: lazy.containers,
-    totalActiveMints: lazy.totalActiveMints,
-    totalWorkspaceMints: lazy.totalWorkspaceMints,
-    totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
-    landingCache: coordsCache,
+async function loadBrowserFrame(opts: Parameters<typeof loadLazyBrowserFrame>[0]) {
+  const lazy = loadLazyBrowserFrame(opts);
+  const corpus = await resolveCorpusForFrame(lazy.activeBases);
+  return projectMountedFrame(lazy, {
+    session: corpus?.session ?? null, catalog: civicCatalog, landingCache: coordsCache,
+    ensureSliceLoaded: sid => corpus ? ensureCorpusSliceLoaded(corpus, sid) : Promise.resolve(),
+    ...(opts.maxPortals !== undefined ? { maxPortals: opts.maxPortals } : {}),
   });
+}
+
+async function buildInitPayload() {
+  const merged = await loadBrowserFrame({ activeBases: [], timeline: ROOT_TIMELINE });
   const anchorP =
     merged.mints[1] ? BigInt(merged.mints[1].p) : merged.mints[0] ? BigInt(merged.mints[0].p) : 1009n;
   const groove = buildGrooveState({ presetId: "root", p: anchorP, cellBits: 5 });
@@ -674,14 +674,14 @@ async function buildInitPayload() {
     wakes: getLandmarkWakes(),
     groove,
     mints: merged.mints,
-    frame: lazy.frame,
-    plan: lazy.plan,
+    frame: describeContainerStack([]),
+    plan: merged.plan,
     portals: merged.portals,
     containers: merged.containers,
     civicEdges: merged.civicEdges,
     totalActiveMints: merged.totalActiveMints,
-    activeOffset: lazy.activeOffset,
-    hasMoreActiveMints: lazy.hasMoreActiveMints,
+    activeOffset: merged.activeOffset,
+    hasMoreActiveMints: merged.hasMoreActiveMints,
     totalWorkspaceMints: merged.totalWorkspaceMints,
     totalWorkspaceWireBytes: merged.totalWorkspaceWireBytes,
     dag: dagStore.getSummary(),
@@ -732,43 +732,12 @@ async function handleRpc(method: string, params: Record<string, unknown>, progre
         typeof params["maxActiveMints"] === "number" ? params["maxActiveMints"] : undefined;
       const activeOffset =
         typeof params["activeOffset"] === "number" ? params["activeOffset"] : undefined;
-      const lazy = loadLazyBrowserFrame({
-        activeBases: baseSpecs,
-        timeline,
+      return loadBrowserFrame({
+        activeBases: baseSpecs, timeline,
         ...(maxPortals !== undefined ? { maxPortals } : {}),
         ...(maxActiveMints !== undefined ? { maxActiveMints } : {}),
         ...(activeOffset !== undefined ? { activeOffset } : {}),
       });
-      const activeCorpus = await resolveCorpusForFrame(baseSpecs);
-      const merged = await mergeCivicAtlasIntoFrame({
-        session: activeCorpus?.session ?? null,
-        catalog: civicCatalog,
-        ensureSliceLoaded: (sid) =>
-          activeCorpus ? ensureCorpusSliceLoaded(activeCorpus, sid) : Promise.resolve(),
-        activeBases: baseSpecs,
-        existingPortals: lazy.portals,
-        existingMints: lazy.mints,
-        existingContainers: lazy.containers,
-        totalActiveMints: lazy.totalActiveMints,
-        totalWorkspaceMints: lazy.totalWorkspaceMints,
-        totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
-        landingCache: coordsCache,
-        ...(maxPortals !== undefined ? { maxPortals } : {}),
-      });
-      return {
-        ...lazy.frame,
-        enrichedSpecs: merged.enrichedActiveBases,
-        plan: lazy.plan,
-        portals: merged.portals,
-        mints: merged.mints,
-        containers: merged.containers,
-        civicEdges: merged.civicEdges,
-        totalActiveMints: merged.totalActiveMints,
-        activeOffset: lazy.activeOffset,
-        hasMoreActiveMints: lazy.hasMoreActiveMints,
-        totalWorkspaceMints: merged.totalWorkspaceMints,
-        totalWorkspaceWireBytes: merged.totalWorkspaceWireBytes,
-      };
     }
 
     case "mint": {
@@ -972,7 +941,8 @@ async function handleRpc(method: string, params: Record<string, unknown>, progre
       return dagStore.exportDagBundle();
 
     case "dag-export-car": {
-      const bytes = dagStore.exportCarV1();
+      // The media registry spans workspaces. Never attach it to a peer export.
+      const bytes = dagStore.exportCarV1({ includeMedia: params['includeMedia'] !== false });
       return {
         workspace: dagStore.getActiveWorkspace(),
         bytes,
@@ -996,22 +966,11 @@ async function handleRpc(method: string, params: Record<string, unknown>, progre
       }
       const baseSpecs = parseBaseSpecs(params["baseSpecs"]) ?? [];
       const timeline = parseTimelineBall(params);
-      const lazy = loadLazyBrowserFrame({ activeBases: baseSpecs, timeline });
+      const frame = await loadBrowserFrame({ activeBases: baseSpecs, timeline });
       return {
         imported: res,
         dag: dagStore.getSummary(),
-        frame: {
-          ...lazy.frame,
-          plan: lazy.plan,
-          portals: lazy.portals,
-          mints: lazy.mints,
-          containers: lazy.containers,
-          totalActiveMints: lazy.totalActiveMints,
-          activeOffset: lazy.activeOffset,
-          hasMoreActiveMints: lazy.hasMoreActiveMints,
-          totalWorkspaceMints: lazy.totalWorkspaceMints,
-          totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
-        },
+        frame,
       };
     }
 
@@ -1064,25 +1023,14 @@ async function handleRpc(method: string, params: Record<string, unknown>, progre
       }
       const baseSpecs = parseBaseSpecs(params["baseSpecs"]) ?? [];
       const timeline = parseTimelineBall(params);
-      const lazy = loadLazyBrowserFrame({ activeBases: baseSpecs, timeline });
+      const frame = await loadBrowserFrame({ activeBases: baseSpecs, timeline });
       return {
         imported: {
           importedMints: newlyMintedCids.length,
           rejectedMints,
         },
         dag: dagStore.getSummary(),
-        frame: {
-          ...lazy.frame,
-          plan: lazy.plan,
-          portals: lazy.portals,
-          mints: lazy.mints,
-          containers: lazy.containers,
-          totalActiveMints: lazy.totalActiveMints,
-          activeOffset: lazy.activeOffset,
-          hasMoreActiveMints: lazy.hasMoreActiveMints,
-          totalWorkspaceMints: lazy.totalWorkspaceMints,
-          totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
-        },
+        frame,
       };
     }
 
@@ -1113,22 +1061,11 @@ async function handleRpc(method: string, params: Record<string, unknown>, progre
         resolveMediaManifest: (mCid) => dagStore.getMediaManifest(mCid),
       });
       const baseSpecs = packet.baseSpecs;
-      const lazy = loadLazyBrowserFrame({ activeBases: baseSpecs, timeline: ROOT_TIMELINE });
+      const frame = await loadBrowserFrame({ activeBases: baseSpecs, timeline: ROOT_TIMELINE });
       return {
         mint: packet,
         dag: dagStore.getSummary(),
-        frame: {
-          ...lazy.frame,
-          plan: lazy.plan,
-          portals: lazy.portals,
-          mints: lazy.mints,
-          containers: lazy.containers,
-          totalActiveMints: lazy.totalActiveMints,
-          activeOffset: lazy.activeOffset,
-          hasMoreActiveMints: lazy.hasMoreActiveMints,
-          totalWorkspaceMints: lazy.totalWorkspaceMints,
-          totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
-        },
+        frame,
       };
     }
 
@@ -1183,7 +1120,7 @@ async function handleRpc(method: string, params: Record<string, unknown>, progre
       });
       const baseSpecs = parseBaseSpecs(params["baseSpecs"]) ?? [];
       const timeline = parseTimelineBall(params);
-      const lazy = loadLazyBrowserFrame({ activeBases: baseSpecs, timeline });
+      const frame = await loadBrowserFrame({ activeBases: baseSpecs, timeline });
       return {
         sync: {
           peerUrl: targetUrl,
@@ -1200,18 +1137,7 @@ async function handleRpc(method: string, params: Record<string, unknown>, progre
           equivocations: [],
         },
         dag: dagStore.getSummary(),
-        frame: {
-          ...lazy.frame,
-          plan: lazy.plan,
-          portals: lazy.portals,
-          mints: lazy.mints,
-          containers: lazy.containers,
-          totalActiveMints: lazy.totalActiveMints,
-          activeOffset: lazy.activeOffset,
-          hasMoreActiveMints: lazy.hasMoreActiveMints,
-          totalWorkspaceMints: lazy.totalWorkspaceMints,
-          totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
-        },
+        frame,
       };
     }
 
@@ -1284,6 +1210,9 @@ async function handleRpc(method: string, params: Record<string, unknown>, progre
     case "civic-status": {
       return buildCivicStatusPayload();
     }
+
+    case 'civic-search-mounted':
+      return searchMountedAtlas(civicCorpora.values(), params);
 
     case "civic-search": {
       if (!civicCatalog && civicCorpora.size === 0) throw new Error("No Civic Atlas loaded");
@@ -1501,23 +1430,12 @@ async function handleRpc(method: string, params: Record<string, unknown>, progre
         reason: "peer-witness",
         note: `Pinned civic statute ${entry.idPath} (${entry.title})`,
       });
-      const lazy = loadLazyBrowserFrame({ activeBases: baseSpecs, timeline: ROOT_TIMELINE });
+      const frame = await loadBrowserFrame({ activeBases: baseSpecs, timeline: ROOT_TIMELINE });
       return {
         pinnedIdPath: entry.idPath,
         baseSpecs,
         dag: dagStore.getSummary(),
-        frame: {
-          ...lazy.frame,
-          plan: lazy.plan,
-          portals: lazy.portals,
-          mints: lazy.mints,
-          containers: lazy.containers,
-          totalActiveMints: lazy.totalActiveMints,
-          activeOffset: lazy.activeOffset,
-          hasMoreActiveMints: lazy.hasMoreActiveMints,
-          totalWorkspaceMints: lazy.totalWorkspaceMints,
-          totalWorkspaceWireBytes: lazy.totalWorkspaceWireBytes,
-        },
+        frame,
       };
     }
 

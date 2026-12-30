@@ -33,6 +33,7 @@ import {
   type LandedMintPacket,
   describeContainerStack,
   formatContainerLabel,
+  inferQuineLabels,
   landPersistedMint,
   resolveStepLocalCenter,
   traceMintRays,
@@ -177,13 +178,22 @@ function buildHeadPrefixIndex(
 
   let totalWorkspaceWireBytes = 0;
 
+  const inferredStepLabels = inferQuineLabels(storedMints);
+
   for (const rec of storedMints) {
     wireByCid.set(rec.cid, rec.wireBytes);
     totalWorkspaceWireBytes += rec.wireBytes.length;
     const meta = store.getMintMeta(rec.cid);
     const labels = meta?.baseLabels;
+    let prefix = "";
     const steps: FrameStep[] = rec.mint.place.bases.map((alphabet, i) => {
-      const label = labels?.[i];
+      const stepKey = `${alphabet.B0}:${alphabet.B1}`;
+      prefix = prefix ? `${prefix}/${stepKey}` : stepKey;
+      const explicit = labels?.[i];
+      const label =
+        typeof explicit === "string" && explicit.length > 0
+          ? explicit
+          : inferredStepLabels.get(prefix);
       return {
         B0: alphabet.B0,
         B1: alphabet.B1,
