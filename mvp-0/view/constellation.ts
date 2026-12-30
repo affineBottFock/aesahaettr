@@ -2,6 +2,7 @@ import { computeDagJsonCid } from '../chronoscope/deliberation.ts';
 import { CODEC_DAG_JSON, CODEC_RAW, cidV1BytesFromDigest, decodeCidV1Bytes, encodeCidV1String, sha256Sync } from '../storage/cid-codec.ts';
 import type { MediaManifest } from '../storage/media-pointer.ts';
 import { INQUIRY_TYPE, inquiryNode } from './sky-inquiry-record.ts';
+import { REFERENCE_TYPE, referenceCid, referenceLabel, type CheckReference } from './collection-observation.ts';
 
 export interface ConstellationNode {
   cid: string;
@@ -122,6 +123,11 @@ function dagNode(cid: string, record: unknown): ConstellationNode {
   const r = object(record);
   const kind = typeof r.type === 'string' ? r.type : 'dag-json';
   if (kind === INQUIRY_TYPE) return inquiryNode(cid, record);
+  if (kind === REFERENCE_TYPE) {
+    const ref = record as CheckReference;
+    if (referenceCid(ref) !== cid) throw Error('Noncanonical manifest reference.');
+    return { cid, kind, label: referenceLabel(ref), record, inputs: [] };
+  }
   const label = [r.title, r.label, r.filename, r.subjectKey].find(v => typeof v === 'string');
   const inputs = refs(r.inputs, r.sources, r.prevCIDs, r.evidenceCid, r.factsCid, r.profileCid,
     r.traceCid, r.archiveCid, r.decisionCids, r.supersedesCid, r.supersedesDecisionCid, r.supersedesConclusionCid,

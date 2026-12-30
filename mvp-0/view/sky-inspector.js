@@ -3,6 +3,8 @@ import { createInquiryNote, documentText, INQUIRY_TYPE, passageFromSelection, re
 import { appendInquiry } from './sky-ingest.ts';
 import { compose, compareCompositions, replayInquiryLayout, landRecord } from './composition.ts';
 import { buildConstellation } from './constellation.ts';
+import { REFERENCE_TYPE, referenceCid } from './collection-observation.ts';
+import { listLocalCollections, localCollection } from './backend.js';
 
 export function downloadSky(data, type, name) {
   const link = document.createElement('a');
@@ -17,6 +19,13 @@ function describePair(graph, a, b) {
     const pair = compareSkyRecords(graph, a, b);
     if (pair.kind === 'history') return `First divergence: ${pair.result.firstDivergenceStage}. ${pair.result.summary}`;
     if (pair.kind === 'decision') return `${pair.result.primaryKinds.join(', ').replaceAll('_', ' ')} · ${pair.result.summary}`;
+    if (pair.kind === 'checks') {
+      if (!pair.result) return 'Different references. These results are not comparable.';
+      const { agree, onlyA, onlyB, neither, conflicts } = pair.result;
+      if (pair.scheme === 'sha256') return `Whole-file reports ${agree ? 'agree' : 'disagree'}. Neither proves possession.`;
+      return `${agree} agree · ${conflicts.length} disagree · checked only by A: ${onlyA} · only by B: ${onlyB} · neither: ${neither}`
+        + (conflicts.length ? `\nDisputed pieces: ${conflicts.slice(0, 24).join(', ')}${conflicts.length > 24 ? '…' : ''}` : '');
+    }
     if (pair.kind === 'support') {
       const { kind, direct, shared, missing } = pair.result;
       const label = { independent_primary_overlap:'Both list the same record directly', transitive_echo_only:'Overlap via another note',
@@ -216,6 +225,36 @@ export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, si
     if (meta.finalUrl) line(meta.finalUrl, 'p', info);
     if (meta.headings?.length) line(meta.headings.join(' · '), 'p', info);
     const text = documentText(node);
+    const reference = node.kind === REFERENCE_TYPE ? record : note?.observation?.reference;
+    if (reference) {
+      const { fingerprint, index, scheme, first, count } = reference;
+      const mounted = listLocalCollections().map(localCollection).find(c => c.fingerprint === fingerprint && c.referenceAt);
+      const ref = mounted?.referenceAt(index);
+      const exact = ref?.reference && referenceCid(ref.reference) === referenceCid(reference);
+      line(`Entry ${index + 1} · ${scheme === 'sha256' ? 'Whole-file SHA-256' : `v1 pieces ${first}–${first + count - 1}`}\nManifest SHA-256: ${fingerprint}`, 'small');
+      if (exact) button(card, `Inspect reference · ${ref.title}`, () => window.dispatchEvent(new CustomEvent('aesa:open-document', { detail: ref })));
+      else line(mounted ? 'This check scope does not match the mounted manifest.' : 'Mount this exact manifest before opening the inquiry to recheck.', 'small');
+      if (note) {
+        line('Unsigned report of a past read. Not proof of possession or a check of your copy.', 'small');
+        const { outcomes, gaps } = note.observation;
+        if (scheme === 'sha1') {
+          const pieces = { '+': [], '-': [], '?': [] };
+          for (let i = 0; i < outcomes.length; i++) pieces[outcomes[i]].push(first + i);
+          for (const [code, label] of [['+', 'Matched'], ['-', 'Mismatched'], ['?', 'Unchecked']]) {
+            const ids = pieces[code];
+            if (!ids.length) continue;
+            if (ids.length <= 32) line(`${label} pieces: ${ids.join(', ')}`, 'small');
+            else {
+              const details = document.createElement('details');
+              line(`${label} pieces (${ids.length})`, 'summary', details);
+              line(ids.join(', '), 'small', details);
+              card.append(details);
+            }
+          }
+        }
+        if (gaps) line('Reported gaps (end excluded):\n' + gaps.map(([n, start, length]) => `Entry ${n + 1} [${start}, ${start + length})`).join('\n'), 'small');
+      }
+    }
     if (text !== undefined) revealPassage = documentReader(card, cid, text, !!note);
     if (note) {
       line('Unsigned author label', 'small', info);
@@ -259,15 +298,15 @@ export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, si
       });
       button(info, 'Save note JSON', () => downloadSky(JSON.stringify(note, null, 2), 'application/json', `${cid}.json`));
     }
-    if (!note && text === undefined && meta.excerpt) line(meta.excerpt).className = 'sky-body';
-    if (text !== undefined) {
+    if (!reference && !note && text === undefined && meta.excerpt) line(meta.excerpt).className = 'sky-body';
+    if (text !== undefined || reference) {
       const list = line('');
       refreshThreads.push(() => {
         const threads = layer.graph.edges.filter(e => e.kind === 'subject' && e.to === cid)
           .map(e => layer.graph.nodes.get(e.from)).filter(n => n.record.kind !== 'reply');
         list.hidden = !threads.length;
         list.textContent = 'Questions and checks: ';
-        for (const n of threads) button(list, `${n.record.passage ? 'Passage' : 'Document'} · ${title(n.cid)}`, () => select(n.cid));
+        for (const n of threads) button(list, `${n.record.passage ? 'Passage' : reference ? 'Reference' : 'Document'} · ${title(n.cid)}`, () => select(n.cid));
       });
     }
     const shifted = (note?.subjectCids ?? [cid]).flatMap(id => [...(revisions.get(id) ?? [])]);

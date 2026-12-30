@@ -1,5 +1,6 @@
 import { collectionCoverage } from './collection-coverage.ts';
 import { checkTarget } from './collection-check.ts';
+import { REFERENCE_TYPE, type CheckReference } from './collection-observation.ts';
 import type { Manifest } from './collection-manifest.ts';
 import { projectCollection, siblingStep, stepMatches, type CollectionMount } from './collection-sky.ts';
 import { allocateNamedBaseMinibrot, mintAndLandPlace, type BasePairSpec, type LandedMintPacket } from './scene.ts';
@@ -46,8 +47,12 @@ export function manifestCollection(layout: Manifest, containers: readonly { base
     const pieces = report?.objects.get(title)?.candidates ?? [];
     const detail = file.bytes === null ? 'Size unknown · whole-file SHA-256'
       : `${size(file.bytes)} · ${pieces.length} v1 piece${pieces.length === 1 ? '' : 's'}`;
+    const reference: CheckReference | undefined = file.bytes === 0 ? undefined : {
+      type: REFERENCE_TYPE, fingerprint, index, scheme: torrent ? 'sha1' : 'sha256',
+      first: pieces[0] ?? index, count: torrent ? pieces.length : 1,
+    };
     const ref = {
-      id: `manifest:${fingerprint}:${index}`, collection: name, title, label: detail, badge: 'UNCHECKED',
+      reference, id: `manifest:${fingerprint}:${index}`, collection: name, title, label: detail, badge: 'UNCHECKED',
       action: 'Inspect reference', metadataOnly: true, preserveCamera: true,
       load: async () => {
         const sections = [];
@@ -72,7 +77,7 @@ export function manifestCollection(layout: Manifest, containers: readonly { base
           }
         }
         return { title, sections, location: { baseSpecs: bases }, meta: detail,
-          ...(file.bytes === 0 ? {} : { checkLocal: () => checkTarget(layout, index, pieces) }),
+          ...(reference ? { reference, checkLocal: () => checkTarget(layout, reference, pieces) } : {}),
           introduction: file.bytes === 0 ? 'Empty torrent entry. No check available.'
             : 'Choose Check local copy to compare a snapshot. A match confirms agreement with this reference, not its publisher.',
           contentLabel: 'Verification', outlinePlaceholder: 'Filter checks…',
@@ -115,5 +120,6 @@ export function manifestCollection(layout: Manifest, containers: readonly { base
     }
     return hits;
   }
-  return { name, fingerprint, summary, layout, metadataOnly: true, mount, search };
+  function referenceAt(index: number) { return entries[index]?.ref; }
+  return { name, fingerprint, summary, layout, metadataOnly: true, mount, search, referenceAt };
 }

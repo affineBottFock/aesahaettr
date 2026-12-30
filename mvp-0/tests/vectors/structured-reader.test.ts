@@ -69,7 +69,7 @@ afterAll(() => vi.unstubAllGlobals());
 it('keeps the public entry points, both readers and the existing examples', () => {
   const html = readFileSync(new URL('../../../site/index.html', import.meta.url), 'utf8');
   expect(html).not.toMatch(/UK Legislation Reader|Statute Clauses|clean statute|Fly to Act|UK year|Room books/i);
-  for (const id of ['hudInfoBtn', 'hudCivicBtn', 'hudTheatreBtn', 'hudSwarmBtn', 'addSources', 'searchScopes', 'swarmSourceHint', 'readerCheckLocal',
+  for (const id of ['hudInfoBtn', 'hudCivicBtn', 'hudTheatreBtn', 'hudSwarmBtn', 'addSources', 'searchScopes', 'swarmSourceHint', 'readerCheckLocal', 'readerDiscuss',
     'swarmPanel', 'swarmInventory', 'swarmRetry', 'swarmItemStatus', 'swarmSave', 'swarmFolder', 'readerSaveItem',
     'docOverlay', 'civicReaderOverlay', 'civicOutlineList', 'civicGraphBox', 'civicProvKv',
     'civicModeAllBtn', 'civicModeSkyBtn', 'civicPaletteCollection', 'civicSearchMoreBtn', 'civicPalettePrivacy']) {
@@ -147,6 +147,17 @@ it('uses that same HUD for text, persists position by identity, and restores UK 
   expect(el('civicToggleCryptoBtn').hidden).toBe(false);
   expect(el('civicReaderSearchBtn').hidden).toBe(false);
   expect(el('civicPinSkyBtn').hidden).toBe(false);
+  ui.closeCivicOverlays();
+});
+
+it('offers discussion and checks only while the reference is open', async () => {
+  const { manifestCollection } = await import('../../view/manifest-sky.ts');
+  const { parseManifest } = await import('../../view/collection-manifest.ts');
+  const source = manifestCollection(await parseManifest(new File([`${'a'.repeat(64)}  local`], 'SHA256SUMS')), []);
+  await ui.openStructuredDocument(source.referenceAt(0)!);
+  for (const id of ['readerDiscuss', 'readerCheckLocal']) expect(el(id).hidden).toBe(false);
+  await ui.openCivicAct('A');
+  for (const id of ['readerDiscuss', 'readerCheckLocal']) expect(el(id)).toMatchObject({ hidden: true, onclick: null });
   ui.closeCivicOverlays();
 });
 

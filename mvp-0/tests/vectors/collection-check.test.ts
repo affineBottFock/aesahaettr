@@ -4,6 +4,10 @@ import { directoryLookup, selectedLookup } from '../../view/collection-check.ts'
 import { hashSelection, SLICE_BYTES } from '../../view/collection-hash.ts';
 import { parseManifest } from '../../view/collection-manifest.ts';
 import { manifestCollection } from '../../view/manifest-sky.ts';
+import { compareObservations, observeCheck, referenceCid } from '../../view/collection-observation.ts';
+import { createCheckNote, createInquiryNote, inquiryNode } from '../../view/sky-inquiry-record.ts';
+import { appendInquiry, exportInquiryCar, ingestSkyBatch, inquiryMessage, mergeInquiryMessage, readInquiryUpdate, referenceBatch } from '../../view/sky-ingest.ts';
+import { compareSkyRecords } from '../../view/sky-inspect.ts';
 
 const signal = () => new AbortController().signal;
 const local = (name: string, data: string, lastModified = 5) => new File([data], name, { lastModified });
@@ -23,6 +27,88 @@ async function whole(data: Uint8Array) {
   const file = new File([Uint8Array.from(data)], 'item');
   return { file, plan: await t.prepare(t.fromFiles([file]), signal()) };
 }
+
+describe('observable checks', () => {
+  const time = '2026-12-30T22:00:00.000Z';
+  it('keeps contrary reads, a reference question and a reply distinct across tabs and offline replay', async () => {
+    const t = await target('dir/B'), other = await target('A');
+    const { batch, base } = await referenceBatch(t.reference);
+    const second = await referenceBatch((await target('dir/B')).reference);
+    expect(second.batch.rootCid).toBe(batch.rootCid);
+    const subject = referenceCid(t.reference);
+    const read = async (files: File[]) => {
+      const plan = await t.prepare(t.fromFiles(files), signal());
+      return observeCheck(t.reference, await hashSelection(plan.job, vi.fn()), plan.blocked, time);
+    };
+    const partial = await read([b]);
+    expect(partial.outcomes).toBe('?++');
+    const first = createCheckNote(partial, 'One');
+    const changed = await read([a, local('B', 'defghX')]);
+    const next = createCheckNote(changed, 'Two');
+    const question = createInquiryNote({ kind: 'question', subjectCids: [subject], consultedCids: [], authorLabel: 'One', body: 'Edition?' });
+    const reply = createInquiryNote({ kind: 'reply', subjectCids: [subject], inReplyToCid: first.cid, consultedCids: [],
+      authorLabel: 'Two', body: 'Try the last byte.' });
+    const one = appendInquiry(appendInquiry(batch, first), question);
+    const two = appendInquiry(second.batch, next);
+    const merged = appendInquiry(mergeInquiryMessage(one, inquiryMessage(two)), reply);
+    expect(merged.edges).toContainEqual({ kind: 'subject', from: first.cid, to: subject });
+    expect(merged.edges).toContainEqual({ kind: 'causal', from: reply.cid, to: first.cid });
+    expect(merged.unresolved).toEqual([]);
+    const nodes = new Map(merged.nodes.map(n => [n.cid, n]));
+    expect(compareSkyRecords({ ...merged, nodes }, nodes.get(first.cid)!, nodes.get(next.cid)!)).toMatchObject({
+      kind: 'checks', result: { agree: 1, onlyA: 0, onlyB: 1, neither: 0, conflicts: [2] },
+    });
+    expect(compareObservations(partial, { ...changed, reference: other.reference })).toBeNull();
+    const bytes = await exportInquiryCar(merged, base);
+    expect(new TextDecoder().decode(bytes)).not.toMatch(/two\.torrent|dir\/B|defgh|lastModified|gaps|peakSlice/);
+    const apply = await readInquiryUpdate(bytes, batch.rootCid!);
+    expect(apply!(two).inquiryCids).toEqual(merged.inquiryCids);
+    expect(apply!(merged)).toBe(merged);
+    expect(await readInquiryUpdate(bytes, (await referenceBatch(other.reference)).batch.rootCid!)).toBeNull();
+    const replay = await ingestSkyBatch({ urls: [], files: [{ name: 'saved.car', bytes }] }, {
+      putBlock: vi.fn(), fetchUrl: async () => { throw Error('No network'); },
+    });
+    expect(replay.failures).toEqual([]);
+    expect(replay.inquiryCids).toEqual(merged.inquiryCids);
+    expect(replay.edges).toEqual(merged.edges);
+  });
+
+  it('binds the report to its subject, checks the partition and admits only explicit path-free ranges', async () => {
+    const t = await target('dir/B');
+    const plan = await t.prepare(t.fromFiles([local('B', 'defgh')]), signal());
+    expect(plan.gaps).toEqual([[0, 0, 3], [1, 5, 1]]);
+    const result = await hashSelection(plan.job, vi.fn());
+    const observation = observeCheck(t.reference, result, plan.blocked, time);
+    expect(observation).not.toHaveProperty('gaps');
+    expect(() => observeCheck(t.reference, result, [0, 1], time)).toThrow();
+    expect(() => observeCheck(t.reference, result, [0], time)).toThrow();
+    const note = createCheckNote({ ...observation, gaps: plan.gaps }, 'One');
+    expect(inquiryNode(note.cid, note.record).record).toEqual(note.record);
+    expect(() => createInquiryNote({ ...note.record, body: 'Everything matched.' })).toThrow();
+    expect(() => createInquiryNote({ ...note.record, subjectCids: [note.cid] })).toThrow();
+    expect(() => createInquiryNote({ ...note.record, kind: 'reply', inReplyToCid: note.cid })).toThrow();
+    for (const edit of [{ outcomes: '???' }, { outcomes: '++x' }, { outcomes: '++' }, { checkedAt: 'now' },
+      { bytesRead: -1 }, { gaps: [[0, 0, 0]] }, { filename: 'private' }]) {
+      expect(() => createCheckNote({ ...observation, ...edit } as typeof observation, 'One')).toThrow();
+    }
+  });
+
+  it('distinguishes duplicate checksum rows and versions even for zero-byte matches', async () => {
+    const row = createHash('sha256').update('').digest('hex');
+    const open = async (text: string, name: string) => manifestCollection(await parseManifest(local(name, text)), []);
+    const text = `${row}  alpha\n${row}  beta`;
+    const source = await open(text, 'SHA256SUMS');
+    const ref = source.referenceAt(1)!.reference!;
+    expect(referenceCid((await open(text, 'renamed.sha256')).referenceAt(1)!.reference!)).toBe(referenceCid(ref));
+    expect(referenceCid((await open(text + '\n', 'SHA256SUMS')).referenceAt(1)!.reference!)).not.toBe(referenceCid(ref));
+    expect(referenceCid(source.referenceAt(0)!.reference!)).not.toBe(referenceCid(ref));
+    const t = (await source.referenceAt(1)!.load()).checkLocal!();
+    const plan = await t.prepare(t.fromFiles([local('beta', '')]), signal());
+    const result = observeCheck(ref, await hashSelection(plan.job, vi.fn()), [], time);
+    expect(createCheckNote(result, 'One').record.body).toContain('Whole-file SHA-256 match');
+    expect(compareObservations(result, { ...result, outcomes: '-' })?.conflicts).toEqual([1]);
+  });
+});
 
 describe('approved local checks', () => {
   it('previews without a payload read, checks only the dependency byte and never guesses a bad file', async () => {

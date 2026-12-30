@@ -6,6 +6,7 @@ import { inspectSkyHtml, MAX_MEDIA_BYTES, snapshotUrl, UrlCredentialsError, type
 import { decodeCarV1Async, encodeCarV1Sync } from './browser-store.ts';
 import { INQUIRY_TYPE, inquiryNode, resolvePassage, type InquiryNote } from './sky-inquiry-record.ts';
 import { landRecord } from './composition.ts';
+import { referenceCid, type CheckReference } from './collection-observation.ts';
 import {
   buildConstellation, extractDagConstellation, extractUrlConstellation,
   type ConstellationEdge, type ConstellationNode, type UrlSnapshot,
@@ -324,6 +325,20 @@ export async function exportInquiryCar(batch: SkyBatch, base: Uint8Array) {
   const bytes = encodeCarV1Sync([batch.rootCid, ...ids], [...blocks, ...notes]);
   if (bytes.length > MAX_SKY_CAR_BYTES) throw new Error('Exchange exceeds replay limit');
   return bytes;
+}
+
+// Unlike arbitrary document ingestion, this base never touches the viewer
+// server or workspace store. A fixed name makes independently opened roots agree.
+export async function referenceBatch(reference: CheckReference) {
+  const cid = referenceCid(reference);
+  const blocks: Block[] = [];
+  const batch = await ingestSkyBatch({ urls: [], extractLinks: false,
+    files: [{ name: 'reference.json', bytes: new TextEncoder().encode(JSON.stringify(reference)) }] }, {
+    putBlock: (cid, bytes) => { blocks.push({ cid, bytes }); },
+    fetchUrl: async () => { throw Error('A reference cannot request a URL.'); },
+  });
+  if (!batch.rootCid || batch.failures.length || !batch.landings[cid]) throw Error('Cannot open this reference.');
+  return { batch, base: encodeCarV1Sync([batch.rootCid], blocks) };
 }
 
 /** Caller persists fetched manifests/chunks. Only complete, verified sources contribute stars. */

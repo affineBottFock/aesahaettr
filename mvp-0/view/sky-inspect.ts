@@ -3,6 +3,7 @@ import { compareObservers, DELIB_DECISION_TYPE, type ObserverPosition } from '..
 import { canonicalJson } from '../storage/cid-codec.ts';
 import type { Constellation, ConstellationNode } from './constellation.ts';
 import { INQUIRY_TYPE, type InquiryNote, classifySupport } from './sky-inquiry-record.ts';
+import { compareObservations } from './collection-observation.ts';
 
 type Graph = Pick<Constellation, 'nodes' | 'edges' | 'unresolved'>;
 const normalize = (text: string) => text.normalize('NFKC').toLowerCase();
@@ -108,9 +109,14 @@ export function compareSkyRecords(graph: Graph, a: ConstellationNode, b: Constel
   if (a.kind === DELIB_DECISION_TYPE && b.kind === DELIB_DECISION_TYPE) {
     return { kind: 'decision', result: compareObservers(position(graph, a), position(graph, b)) } as const;
   }
-  if (a.kind === INQUIRY_TYPE && b.kind === INQUIRY_TYPE &&
-      (a.record as InquiryNote).kind === 'reply' && (b.record as InquiryNote).kind === 'reply') {
-    return { kind: 'support', result: classifySupport(graph, a.cid, b.cid) } as const;
+  if (a.kind === INQUIRY_TYPE && b.kind === INQUIRY_TYPE) {
+    const left = a.record as InquiryNote, right = b.record as InquiryNote;
+    if (left.observation && right.observation) {
+      return { kind: 'checks', result: compareObservations(left.observation, right.observation), scheme: left.observation.reference.scheme } as const;
+    }
+    if (left.kind === 'reply' && right.kind === 'reply') {
+      return { kind: 'support', result: classifySupport(graph, a.cid, b.cid) } as const;
+    }
   }
   const terms = (n: ConstellationNode) => normalize(preview(n)).match(/[\p{L}\p{N}]{3,}/gu) ?? [];
   const left = a.citations ?? [], right = b.citations ?? [];

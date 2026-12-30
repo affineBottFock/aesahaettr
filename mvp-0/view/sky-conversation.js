@@ -68,7 +68,8 @@ export function conversation(panel, { current, land, select, jobs }) {
       } else {
         const batch = current();
         const parent = batch.nodes.find(n => n.cid === cid).record;
-        const reply = createInquiryNote({ ...parent, kind:'reply', inReplyToCid:cid, authorLabel,
+        const { subjectCids, passage, compositionCid } = parent;
+        const reply = createInquiryNote({ subjectCids, passage, compositionCid, kind:'reply', inReplyToCid:cid, authorLabel,
           body:body.value, consultedCids:[] });
         const updated = appendInquiry(batch, reply);
         if (updated === batch) throw new Error('This reply is already in the exchange.');

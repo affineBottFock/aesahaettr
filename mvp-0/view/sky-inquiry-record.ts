@@ -1,11 +1,13 @@
 import { computeDagJsonCid } from '../chronoscope/deliberation.ts';
 import { canonicalJson, CODEC_DAG_JSON, cidV1BytesFromDigest, decodeCidV1Bytes, encodeCidV1String } from '../storage/cid-codec.ts';
 import type { Constellation, ConstellationNode } from './constellation.ts';
+import { describeObservation, type CheckObservation } from './collection-observation.ts';
 
 export const INQUIRY_TYPE = 'aesa-sky-inquiry-v1' as const;
 export interface InquiryNote {
   type: typeof INQUIRY_TYPE;
   kind: 'question' | 'check' | 'reply';
+  observation?: CheckObservation;
   subjectCids: string[];
   /** Half-open range in one immutable document text or inquiry body, never its preview. */
   passage?: { startUtf16: number; endUtf16: number };
@@ -75,7 +77,13 @@ export function createInquiryNote(input: Omit<InquiryNote, 'type'>) {
       (input.kind === 'reply') !== (input.inReplyToCid !== undefined)) throw new Error('Only replies require a parent');
   const subjectCids = ids(input.subjectCids, 2);
   if (!!subjectCids.length === (input.compositionCid !== undefined)) throw new Error('Choose records or a composition, not both');
+  if (input.observation !== undefined) {
+    const { subject, body } = describeObservation(input.observation);
+    if (input.kind !== 'check' || subjectCids.length !== 1 || subjectCids[0] !== subject || input.passage !== undefined ||
+        input.consultedCids.length || input.body !== body) throw Error('Check does not match its reference or report.');
+  }
   const record: InquiryNote = { type: INQUIRY_TYPE, kind: input.kind, subjectCids,
+    ...(input.observation !== undefined ? { observation: input.observation } : {}),
     ...(input.passage !== undefined ? { passage: passageRange(input.passage, subjectCids) } : {}),
     ...(input.compositionCid !== undefined ? { compositionCid: cid(input.compositionCid) } : {}),
     consultedCids: ids(input.consultedCids, 128),
@@ -83,6 +91,11 @@ export function createInquiryNote(input: Omit<InquiryNote, 'type'>) {
     authorLabel: text(input.authorLabel, 80), body: text(input.body, 4096) };
   if (record.compositionCid && record.consultedCids.includes(record.compositionCid)) throw new Error('Layout is not a record input');
   return { cid: computeDagJsonCid(record), record };
+}
+
+export function createCheckNote(observation: CheckObservation, authorLabel: string) {
+  const { subject, body } = describeObservation(observation);
+  return createInquiryNote({ kind: 'check', subjectCids: [subject], consultedCids: [], authorLabel, body, observation });
 }
 
 export function inquiryNode(id: string, value: unknown): ConstellationNode {

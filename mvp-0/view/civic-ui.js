@@ -36,8 +36,10 @@ let closeLocalCheck;
 function clearLocalCheck() {
   closeLocalCheck?.();
   closeLocalCheck = null;
-  const button = document.getElementById('readerCheckLocal');
-  if (button) { button.hidden = true; button.onclick = null; }
+  for (const id of ['readerCheckLocal', 'readerDiscuss']) {
+    const button = document.getElementById(id);
+    if (button) { button.hidden = true; button.onclick = null; }
+  }
 }
 const civicState = {
   index: null,
@@ -595,15 +597,26 @@ function renderReaderHeader() {
   const { doc } = reader.current;
   const el = id => document.getElementById(id);
   el('civicActTitle').textContent = doc.title;
+  const discuss = el('readerDiscuss');
+  const active = () => reader.current?.doc === doc && civicState.readerOpen && !civicState.pendingRead;
+  if (discuss && doc.reference) {
+    discuss.hidden = false;
+    discuss.onclick = async () => {
+      try {
+        const { discussReference } = await import('./sky-inquiry.js');
+        if (active() && await discussReference(doc.reference, active)) setReaderOpen(false);
+      } catch (err) { showToast(err.message, 4500); }
+    };
+  }
   const check = el('readerCheckLocal');
   if (check && doc.checkLocal) {
     check.hidden = false;
     check.onclick = async () => {
       try {
         const { showLocalCheck } = await import('./sky-inquiry.js');
-        if (reader.current?.doc !== doc || !civicState.readerOpen || civicState.pendingRead) return;
+        if (!active()) return;
         closeLocalCheck?.();
-        closeLocalCheck = showLocalCheck(doc.checkLocal());
+        closeLocalCheck = showLocalCheck(doc.checkLocal(), () => setReaderOpen(false));
       } catch (err) { showToast(`Cannot start local check: ${err.message}`, 4500); }
     };
   }

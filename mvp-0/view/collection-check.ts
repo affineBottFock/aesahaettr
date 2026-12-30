@@ -1,6 +1,7 @@
 // One target, one selection, one approval. The plan contains only file metadata
 // and ordered ranges. No payload reads until the caller starts the worker.
 import type { ByteSpan } from './collection-coverage.ts';
+import type { CheckReference } from './collection-observation.ts';
 import { wholeFileLayout, type Manifest } from './collection-manifest.ts';
 
 type Lookup = (id: string) => Promise<File | null>;
@@ -66,7 +67,8 @@ function appendRange(ranges: ByteSpan[], span: ByteSpan) {
   } else ranges.push(span);
 }
 
-export function checkTarget(layout: Manifest, index: number, ordinals: readonly number[]) {
+export function checkTarget(layout: Manifest, reference: CheckReference, ordinals: readonly number[]) {
+  const { index } = reference;
   const file = layout.inventory[index]!;
   const id = file.id;
   const units: Unit[] = layout.kind === 'v1' ? ordinals.map(ordinal => ({
@@ -74,7 +76,7 @@ export function checkTarget(layout: Manifest, index: number, ordinals: readonly 
   })) : [];
   const paths = new Set([id]);
   for (const unit of units) for (const span of unit.spans) paths.add(span.id);
-  const sizes = new Map(layout.inventory.map(f => [f.id, f.bytes]));
+  const indices = new Map(layout.inventory.map((f, i) => [f.id, i]));
 
   async function prepare(lookup: Lookup, signal: AbortSignal) {
     const available = new Map<string, File>(), issues = new Map<string, string>();
@@ -82,7 +84,7 @@ export function checkTarget(layout: Manifest, index: number, ordinals: readonly 
       signal.throwIfAborted();
       try {
         const local = await lookup(path);
-        const expected = sizes.get(path);
+        const expected = layout.inventory[indices.get(path)!]!.bytes;
         if (!local) issues.set(path, 'missing or not selected');
         else if (expected != null && local.size > expected) issues.set(path, `larger than listed (${local.size} B)`);
         else {
@@ -136,8 +138,9 @@ export function checkTarget(layout: Manifest, index: number, ordinals: readonly 
       }
       signal.throwIfAborted();
     }
-    return { job, issues, blocked, bytes, ranges, missing, assertCurrent };
+    const gaps = missing.map(({ id, offset, length }): [number, number, number] => [indices.get(id)!, offset, length]);
+    return { job, issues, blocked, bytes, ranges, missing, gaps, assertCurrent };
   }
-  return { id, source: layout.source, fingerprint: layout.fingerprint, paths: [...paths],
+  return { id, reference, source: layout.source, fingerprint: layout.fingerprint, paths: [...paths],
     fromFiles: (files: readonly File[]) => selectedLookup(layout.inventory, files), prepare };
 }

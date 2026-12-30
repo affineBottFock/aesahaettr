@@ -1,4 +1,6 @@
 import { directoryLookup } from './collection-check.ts';
+import { observeCheck } from './collection-observation.ts';
+import { createCheckNote } from './sky-inquiry-record.ts';
 
 const size = n => `${n.toLocaleString('en-US')} B`;
 const range = s => `${s.id} [${s.offset}, ${s.offset + s.length}) · ${size(s.length)}`;
@@ -26,7 +28,7 @@ async function run(plan, signal, progress) {
 
 // The dialog owns the selection. Results describe a past read, never a durable
 // grant or an assertion about the next version of a file.
-export function showLocalCheck(target) {
+export function showLocalCheck(target, land) {
   const dialog = document.createElement('dialog');
   dialog.className = 'sky-panel';
   dialog.id = 'localCheck';
@@ -42,15 +44,38 @@ export function showLocalCheck(target) {
     <p role="status" id="checkStatus"></p>
     <button class="btn primary" id="checkStart" hidden>Check now</button>
     <button class="btn" id="checkCancel" hidden>Cancel check</button>
-    <pre id="checkResults"></pre>`;
+    <pre id="checkResults"></pre>
+    <section id="checkReport" hidden>
+      <strong>Keep this check as a sky note?</strong>
+      <p>Records the manifest fingerprint, entry number, time, bytes read and outcomes (including unchecked pieces). No paths or file contents.</p>
+      <label id="checkGapOption"><input type="checkbox" id="checkGaps"> Include known missing ranges by entry number</label>
+      <label>Unsigned name <input id="checkAuthor" maxlength="80" placeholder="Anonymous" autocomplete="off"></label>
+      <small>Local to this inquiry unless you share it. Linked tabs and auto-save apply if enabled.</small>
+      <button class="btn primary" id="checkLand">Land check in sky</button>
+      <p class="warning" role="alert" id="checkError"></p>
+    </section>`;
   const el = id => dialog.querySelector(`#check${id}`);
   const status = el('Status'), start = el('Start'), cancel = el('Cancel');
-  const folder = el('Folder'), pick = el('Pick'), input = dialog.querySelector('input');
+  const folder = el('Folder'), pick = el('Pick'), input = dialog.querySelector('input[type=file]');
   el('Target').textContent = `${target.id}\n${target.source} · ${target.fingerprint.slice(0, 12)}`;
   el('Needed').textContent = `Required paths (${target.paths.length})`;
   el('Paths').textContent = target.paths.join('\n');
   folder.hidden = !window.showDirectoryPicker;
-  let selection, plan;
+  let selection, plan, report;
+  el('Land').onclick = async () => {
+    if (!report || el('Land').disabled) return;
+    const saved = report;
+    el('Land').disabled = true;
+    el('Error').textContent = '';
+    try {
+      const { observation, gaps } = saved;
+      const note = createCheckNote(el('Gaps').checked && gaps.length ? { ...observation, gaps } : observation,
+        el('Author').value.trim() || 'Anonymous');
+      await land(note, () => dialog.open && report === saved);
+    } catch (err) {
+      if (report === saved) el('Error').textContent = err.message;
+    } finally { el('Land').disabled = false; }
+  };
   function busy(active) {
     folder.disabled = pick.disabled = active;
     cancel.hidden = !active;
@@ -58,7 +83,10 @@ export function showLocalCheck(target) {
   }
   function reset() {
     selection?.abort();
-    selection = plan = null;
+    selection = plan = report = null;
+    el('Report').hidden = true;
+    el('Gaps').checked = false;
+    el('Author').value = el('Error').textContent = '';
     input.value = '';
     for (const key of ['Issues', 'Ranges', 'Results', 'Status']) el(key).textContent = '';
     busy(false);
@@ -109,6 +137,10 @@ export function showLocalCheck(target) {
       });
       if (signal.aborted) return;
       const { matched, mismatched, bytesRead, peakSlice } = result;
+      const observation = observeCheck(target.reference, result, approved.blocked, new Date().toISOString());
+      report = { observation, gaps: approved.gaps };
+      el('GapOption').hidden = !approved.gaps.length;
+      el('Report').hidden = false;
       const pieces = approved.job.scheme === 'sha1';
       const outcome = mismatched.length ? (pieces ? 'Piece mismatch. This does not identify a faulty file.' : 'Whole-file SHA-256 mismatch.')
         : approved.blocked.length ? 'Partial match. Other pieces remain unchecked.' : 'Snapshot matches the reference.';
@@ -118,7 +150,7 @@ export function showLocalCheck(target) {
     } catch (err) {
       if (!signal.aborted) status.textContent = `Unchecked. ${err.message}`;
     } finally {
-      if (!signal.aborted) { plan = selection = null; busy(false); }
+      if (!signal.aborted) { input.value = ''; plan = selection = null; busy(false); }
     }
   };
   cancel.onclick = () => { reset(); status.textContent = 'Canceled. No result retained.'; };

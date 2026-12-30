@@ -4,8 +4,9 @@ import { recognizeCollection, recognizeFolder, sourceExtensions } from './collec
 import { sourceLink } from './structured-reader.js';
 export { collectionSources, roomSource, sourceExtensions, routesToSources } from './collection-sources.ts';
 export { downloadSky } from './sky-inspector.js';
-export { showLocalCheck } from './collection-check-ui.js';
-import { appendInquiry, exportInquiryCar, MAX_SKY_CAR_BYTES, readInquiryUpdate } from './sky-ingest.ts';
+import { showLocalCheck as checkDialog } from './collection-check-ui.js';
+import { referenceCid } from './collection-observation.ts';
+import { appendInquiry, exportInquiryCar, MAX_SKY_CAR_BYTES, readInquiryUpdate, referenceBatch } from './sky-ingest.ts';
 import { mountSkyInspector, downloadSky } from './sky-inspector.js';
 import { state, showToast } from './state.js';
 import { drawOverlay, setViewMode, centerCameraOnMint, setContainerStack } from './ui.js';
@@ -267,8 +268,29 @@ export function showSources(text, files, folder) {
   if (folder) void inspectEntry(folder);
 }
 
-async function encodeExchange(snapshot) {
-  const base = new Uint8Array(await backend.skyCar(snapshot.rootCid));
+export function showLocalCheck(target, onLanded) {
+  return checkDialog(target, async (note, active) => {
+    if (await discussReference(target.reference, active, note)) onLanded();
+  });
+}
+
+// One sealed source per target. Never replace another open thread or silently
+// add its other sources to a report export. Reuse a matching replay as-is.
+export async function discussReference(reference, active, note) {
+  const cid = referenceCid(reference);
+  const prepared = await referenceBatch(reference);
+  if (!active()) return false;
+  if (!state.inquiry && !state.theatre) await openBatch([], [], false, prepared);
+  if (!active()) return false;
+  if (!state.inquiry || state.inquiry.rootCid !== prepared.batch.rootCid) {
+    throw Error('Close the other sky inquiry before opening this reference.');
+  }
+  state.inquiry.discuss(cid, note);
+  return true;
+}
+
+async function encodeExchange(snapshot, localBase) {
+  const base = localBase ?? new Uint8Array(await backend.skyCar(snapshot.rootCid));
   return snapshot.inquiryCids?.length ? exportInquiryCar(snapshot, base) : base;
 }
 
@@ -389,7 +411,7 @@ function liveExchange(panel, signal, getBatch, land, select, outbox, activity) {
   return { seen(id) { if (pending.delete(id)) showCount(); }, manual, tabs };
 }
 
-async function openBatch(urls, docs, demo = false) {
+async function openBatch(urls, docs, demo = false, prepared) {
   const panel = document.createElement('section');
   panel.id = 'skyBatch';
   panel.className = 'sky-panel';
@@ -410,7 +432,7 @@ async function openBatch(urls, docs, demo = false) {
       <small aria-live="polite" id="liveStatus">Watch read-only or load a matching CAR.</small>
       <div class="sky-row"><button class="btn" id="writeSky" hidden aria-pressed="false">Auto-save on land</button>
       <button class="btn" id="retrySky" hidden>Save pending</button></div>
-      <small>Each save includes all source files, filenames, failures and landed notes. No drafts or private marks.</small></div>
+      <small>${prepared ? 'Saves the reference and all landed notes, not the manifest or checked files.' : 'Each save includes all source files, filenames, failures and landed notes.'} No drafts or private marks.</small></div>
     <div class="sky-row" id="pins"><label>A<select aria-label="Trace a source"></select></label>
     <label>B<select aria-label="Compare with" disabled></select></label></div>
     <p class="warning" role="alert"></p>
@@ -434,7 +456,8 @@ async function openBatch(urls, docs, demo = false) {
     if (log.childElementCount > 32) log.lastChild.remove();
     el('#skyActivity summary').textContent = `Activity · ${message}`;
   }
-  const outbox = skyOutbox(panel, signal, encodeExchange);
+  const encode = snapshot => encodeExchange(snapshot, prepared?.base);
+  const outbox = skyOutbox(panel, signal, encode);
   function localLanding(snapshot, cid) {
     land(snapshot);
     outbox.landed(snapshot, cid);
@@ -477,6 +500,17 @@ async function openBatch(urls, docs, demo = false) {
     if (details.open) details.ontoggle();
   }
   const lens = {
+    get rootCid() { return rootCid; },
+    discuss(cid, note) {
+      if (!current?.rootCid) throw Error('Wait for the inquiry to finish loading.');
+      if (note) {
+        const updated = appendInquiry(current, note);
+        if (updated !== current) localLanding(updated, note.cid);
+      }
+      if (state.viewMode !== 'sky') setViewMode('sky');
+      if (panel.classList.contains('compact')) lens.toggle();
+      select(note?.cid ?? cid);
+    },
     pick(x, y, compare) {
       let nearest, distance = 14;
       for (const point of layer.points) {
@@ -530,7 +564,7 @@ async function openBatch(urls, docs, demo = false) {
   save.onclick = async () => {
     try {
       const snapshot = current;
-      const bytes = await encodeExchange(snapshot);
+      const bytes = await encode(snapshot);
       downloadSky(bytes, 'application/vnd.ipld.car', `${rootCid}${snapshot.inquiryCids?.length ? '.exchange' : ''}.car`);
     } catch (err) { warning.hidden = false; warning.textContent = err.message; }
   };
@@ -568,6 +602,7 @@ async function openBatch(urls, docs, demo = false) {
     select(next.has(first) ? first : '', next.has(second) ? second : '', live);
     if (!animation && layer.pulses.size) animation = requestAnimationFrame(animate);
   }
+  if (prepared) return land(prepared.batch);
   try {
     const files = await Promise.all(docs.map(async f => ({ name:f.name, bytes:new Uint8Array(await f.arrayBuffer()) })));
     if (signal.aborted) return;
