@@ -280,7 +280,8 @@ it('merges war across mounted books, offline headers, workspace and UK without o
     input.value = 'war';
     input.fire('input');
     await vi.waitFor(() => expect(results.innerHTML).toContain('Hong Kong'));
-    for (const text of ['Many Copies', 'War and Peace', 'Remote &lt;headers&gt;', 'REMOTE BOOK', 'Workspace', 'UK title index']) {
+    expect(results.innerHTML.match(/War and Peace/g)).toHaveLength(1);
+    for (const text of ['Many Copies + Remote &lt;headers&gt; · BOOK', 'Workspace', 'UK title index']) {
       expect(results.innerHTML).toContain(text);
     }
     expect(el('civicPaletteMeta').textContent).toContain('Broken source unavailable');

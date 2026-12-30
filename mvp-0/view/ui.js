@@ -1,6 +1,7 @@
 // UI Panels, HUD, Inspector, Breadcrumbs, Populated Bases, Mint/API Actions & Replay
 
-import { backend, resolveMediaContentUrl } from "./backend.js";
+import { backend, localCollection, resolveMediaContentUrl } from "./backend.js";
+import { sourceLink } from './structured-reader.js';
 import { documentForMint } from './civic-document.js';
 import {
   getBrowserWasmVerifier,
@@ -1420,7 +1421,8 @@ export function renderBaseDocumentOverlay() {
 
   const prevScroll = bodyEl.scrollTop;
   const directory = renderBaseDirectoryHtml(portals, documents);
-  bodyEl.innerHTML = directory + (directory && refs.length === passing.length ? '' : renderRecomposedDocumentHtml(recomposed));
+  const credit = state.baseSpecs.length === 1 && localCollection(state.baseSpecs[0].label)?.credit;
+  bodyEl.innerHTML = sourceLink(credit) + directory + (directory && refs.length === passing.length ? '' : renderRecomposedDocumentHtml(recomposed));
   bodyEl.scrollTop = prevScroll;
   bodyEl.querySelectorAll('[data-doc-portal]').forEach(btn => {
     btn.addEventListener('click', async () => {

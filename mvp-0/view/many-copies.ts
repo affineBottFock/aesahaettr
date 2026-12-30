@@ -15,8 +15,13 @@ export type BookHeader = Readonly<Pick<Book, 'slug' | 'title' | 'author' | 'year
   id: string; sha256: string; bytes: number; paths: readonly Readonly<ReadingPath>[];
 }>;
 type FetchItem = (header: BookHeader) => Promise<Uint8Array>;
-type Copy = { book: Book; read: () => Uint8Array };
+type Copy = { book: Book; read: () => Uint8Array; sections?: ReturnType<typeof sectionsFor> };
+type Lookup = (header: BookHeader) => Copy | undefined;
 type Edition = { header: BookHeader; copy?: Copy };
+// Compare the validated display and route claims too, not just a peer's digest.
+const contentKey = (h: BookHeader) => JSON.stringify([h.id, h.sha256, h.bytes, h.slug, h.title, h.author, h.year,
+  h.paths.map(p => [p.id, p.title])]);
+const credit = { url: 'https://manycopies.org', label: 'About Many Copies' };
 const localName = 'Many Copies';
 const maxSessionBytes = 64 * 1024 * 1024;
 const maxHeaderBytes = 8192;
@@ -135,31 +140,33 @@ function sectionsFor(book: Book) {
   }));
 }
 
-function indexBook(edition: Edition, name: string, download: (h: BookHeader) => Promise<Copy>) {
+function indexBook(edition: Edition, name: string, download: (h: BookHeader) => Promise<Copy>, lookup?: Lookup) {
   const { header } = edition;
   const { id, title } = header;
   const hex = id.slice('many-copies:'.length);
-  const collectionLink = { url: 'https://manycopies.org', label: localName };
+  const collectionLink = { ...credit, label: 'Reader format: Many Copies' };
+  const key = contentKey(header);
+  const available = () => edition.copy ?? lookup?.(header);
   let pending: Promise<Copy> | undefined;
-  let sections: ReturnType<typeof sectionsFor> | undefined;
   let anchor: LandedMintPacket | undefined;
-  return { edition, id, title,
+  return { edition, id, title, available,
     reference(route: string, bases: readonly BasePairSpec[]) {
       return {
         id, route, collection: name, title, label: header.author || header.slug, preserveCamera: true,
-        ...(name === localName ? {} : { roomItem: header }),
-        get remote() { return !edition.copy; },
-        get badge() { return edition.copy ? 'BOOK' : 'REMOTE BOOK'; },
+        contentKey: key, ...(name === localName ? {} : { roomItem: header }),
+        get remote() { return !available(); },
+        get badge() { return available() ? 'BOOK' : 'REMOTE BOOK'; },
         load: async () => {
           // All routes share one in-flight request. Only success makes a copy searchable and available for seeding.
-          if (!edition.copy) {
+          let copy = available();
+          if (!copy) {
             pending ??= download(header).then(copy => edition.copy = copy).finally(() => { pending = undefined; });
-            await pending;
+            copy = await pending;
           }
-          const { book } = edition.copy!;
+          const { book } = copy;
           const source = sourceFor(book);
-          sections ??= sectionsFor(book);
-          const links = [collectionLink, ...(source ? [source] : [])];
+          const sections = copy.sections ??= sectionsFor(book);
+          const links = [...(source ? [source] : []), collectionLink];
           return { title: book.title, sections, unit: 'pages', contentLabel: 'Pages',
             meta: [book.author, book.year, `${book.chapters.length} chapters`, `${sections.length} pages`].filter(Boolean).join(' · '),
             outlinePlaceholder: 'Filter chapters or pages…',
@@ -167,8 +174,9 @@ function indexBook(edition: Edition, name: string, download: (h: BookHeader) => 
             source,
             links,
             provenance: [
-              ['Collection', name, false, name === localName ? collectionLink.url : undefined],
-              ...(name === localName ? [] : [['Swarm', 'Verified in this tab'], ['Transfer SHA-256', header.sha256, true]]),
+              ['Reader format', localName, false, credit.url],
+              ['Opened from', name === localName ? 'Local file' : `${name} · ${edition.copy ? 'Verified room copy' : 'Mounted local file'}`],
+              ['Transfer SHA-256', header.sha256, true],
               ['Book', book.slug],
               ['Source', book.source && book.source_id != null ? `${book.source} #${book.source_id}` : book.source, false, source?.url],
               ['Rights', book.copyright],
@@ -204,12 +212,13 @@ export async function manyCopiesLibrary(json: string, containersInSky: Container
       paths: [...new Set(book.groups)].map(id => paths.get(id)!) };
     editions.push({ header, copy: { book, read } });
   }
-  return collection(editions, data.paths, containersInSky, localName);
+  const fingerprint = await hash(encode([data.paths, editions.map(e => e.header.sha256)]));
+  return { ...collection(editions, data.paths, containersInSky, localName), fingerprint };
 }
 
 /** Mount a catalog only. The caller chooses the room label and resolves peer offers by edition ID. */
 export async function roomLibrary(headers: readonly unknown[], fetchItem: FetchItem, containersInSky: Containers = [], name = 'Room books',
-  previous?: ReturnType<typeof collection>) {
+  previous?: ReturnType<typeof collection>, lookup?: Lookup) {
   if (!Array.isArray(headers) || !headers.length || headers.length > MAX_CATALOG_ITEMS || typeof fetchItem !== 'function' ||
       !text(name) || name.length > 128 || name.trim().toLowerCase() === localName.toLowerCase()) {
     throw new Error('Invalid or oversized room catalog.');
@@ -231,12 +240,16 @@ export async function roomLibrary(headers: readonly unknown[], fetchItem: FetchI
     const copy = previous?.verified?.(header);
     editions.push(copy ? { header, copy } : { header });
   }
-  return collection(editions, [...paths.values()], containersInSky, name, fetchItem);
+  return collection(editions, [...paths.values()], containersInSky, name, fetchItem, lookup);
 }
 
-function collection(editions: Edition[], paths: readonly ReadingPath[], containersInSky: Containers, name: string, fetchItem?: FetchItem) {
+function collection(editions: Edition[], paths: readonly ReadingPath[], containersInSky: Containers, name: string,
+  fetchItem?: FetchItem, lookup?: Lookup) {
   let reserved = editions.reduce((n, e) => n + (e.copy ? e.header.bytes : 0), 0);
-  const verified = fetchItem ? (h: BookHeader) => editions.find(e => e.header.id === h.id && e.header.sha256 === h.sha256)?.copy : undefined;
+  const owned = new Map(editions.map(e => [contentKey(e.header), e]));
+  const verified = (h: BookHeader) => owned.get(contentKey(h))?.copy;
+  // Only owned copies can be offered, carried across refreshes, or counted as cached.
+  const localCopy = fetchItem ? undefined : verified;
   async function download(header: BookHeader) {
     if (!fetchItem || reserved + header.bytes > maxSessionBytes) throw new Error('Room book cache limit reached.');
     reserved += header.bytes;
@@ -257,7 +270,7 @@ function collection(editions: Edition[], paths: readonly ReadingPath[], containe
   const pathKeys: string[] = [];
   const byPath = new Map<string, ReturnType<typeof indexBook>[]>();
   for (const edition of editions) {
-    const indexed = indexBook(edition, name, download);
+    const indexed = indexBook(edition, name, download, lookup);
     for (const { id } of edition.header.paths) {
       let members = byPath.get(id);
       if (!members) byPath.set(id, members = []);
@@ -324,8 +337,9 @@ function collection(editions: Edition[], paths: readonly ReadingPath[], containe
         hits.push({ ref, detail, rank: 0, remote: ref.remote });
         continue;
       }
-      if (!edition.copy) continue;
-      const { book } = edition.copy;
+      const copy = entry.available();
+      if (!copy) continue;
+      const { book } = copy;
       let page = 1;
       const chapter = book.chapters.find(c => contains(c.title));
       for (const c of book.chapters) {
@@ -346,5 +360,5 @@ function collection(editions: Edition[], paths: readonly ReadingPath[], containe
   }
   const pathCount = containers.length - 1;
   const summary = `${bookCount} book${bookCount === 1 ? '' : 's'} · ${pathCount} reading path${pathCount === 1 ? '' : 's'}`;
-  return { name, mount, search, swarmItems, verified, summary, bookCount, pathCount, memberships: entries.length };
+  return { name, mount, search, swarmItems, verified, localCopy, credit, summary, bookCount, pathCount, memberships: entries.length };
 }

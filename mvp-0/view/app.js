@@ -429,7 +429,7 @@ offer.className = 'sky-panel';
 offer.id = 'skyOffer';
 offer.setAttribute('aria-labelledby', 'offerTitle');
 offer.innerHTML = `<form method="dialog" class="sky-row"><strong id="offerTitle">Keep Æsahættr open</strong><button class="btn">Close</button></form>
-  <p>I’ve spent 13 years digging. If this helped you, help me keep going.</p>
+  <p>This is just an MVP — there’s a lot more work to be done to fulfill the true potential of this novel stack. Help me build the Universal UI for both humans and machines.</p>
   <h3>Bring me one question.</h3>
   <p>Send two versions of a public source and a decision that depends on them. I’ll quote the work up front. You’ll get a comparison and a check someone else can replay offline, even if the answer is “we don’t know yet.”</p>
   <a href="mailto:affinebottfock@proton.me?subject=Chronoscope%20pilot">Commission a small pilot</a>
@@ -446,11 +446,11 @@ support.onclick = () => offer.showModal();
 dom.stage.append(support);
 document.body.append(offer);
 const urlList = text => /^https?:\/\/\S+(?:\s+https?:\/\/\S+)*$/i.test(text.trim());
-async function openSources(text = '', files = []) {
+async function openSources(text = '', files = [], folder) {
   if (sourcesButton.disabled || state.theatre || state.inquiry) return;
   try {
     const { showSources } = await import('./sky-inquiry.js');
-    if (!state.theatre && !state.inquiry) showSources(text, files);
+    if (!state.theatre && !state.inquiry) showSources(text, files, folder);
   } catch (err) { showToast(`Sources unavailable: ${err.message}`, 5000); }
 }
 sourcesButton.onclick = () => state.inquiry ? state.inquiry.toggle() : openSources(payload.value);
@@ -952,13 +952,7 @@ if (hashFilePointerBtn && hashFilePointerInput) {
 }
 
 /** Recursively extract files (preserving top-level dropped folder name) from DataTransfer items. */
-async function collectDroppedFiles(dataTransfer) {
-  const items = Array.from(dataTransfer?.items || []);
-  const hasEntryApi = items.length > 0 && typeof items[0]?.webkitGetAsEntry === "function";
-  if (!hasEntryApi) {
-    return Array.from(dataTransfer?.files || []).map((file) => ({ file, folderName: "" }));
-  }
-
+async function collectDroppedFiles(entries) {
   const out = [];
   const MAX_FILES = 64;
 
@@ -985,15 +979,9 @@ async function collectDroppedFiles(dataTransfer) {
     }
   };
 
-  for (const item of items) {
-    if (item.kind !== "file") continue;
-    const entry = item.webkitGetAsEntry();
-    if (entry) {
-      await readEntry(entry, "");
-    } else {
-      const file = item.getAsFile();
-      if (file) out.push({ file, folderName: "" });
-    }
+  for (const entry of entries) {
+    if (entry instanceof File) out.push({ file: entry, folderName: '' });
+    else await readEntry(entry, '');
     if (out.length >= MAX_FILES) break;
   }
   return out;
@@ -1018,24 +1006,29 @@ function wireDropTarget(el) {
     if (state.inquiry && !pointerOnly && el !== mediaDropzone && e.dataTransfer.files.length === 1 && /\.car$/i.test(e.dataTransfer.files[0].name)) {
       return state.inquiry.receiveCar(e.dataTransfer.files[0]);
     }
+    // Capture handles synchronously: the drag data store expires after this event.
+    const files = Array.from(e.dataTransfer.files);
+    const items = Array.from(e.dataTransfer.items || []).filter(item => item.kind === 'file');
+    const entries = items.length ? items.map(item => item.webkitGetAsEntry?.() || item.getAsFile()) : files;
+    const importFiles = async () => handleBatchFileDrop(await collectDroppedFiles(entries), { pointerOnly });
+    if (!pointerOnly && el !== mediaDropzone && entries.some(entry => entry?.isDirectory)) {
+      if (state.inquiry) return showToast('Leave the current inquiry before opening a folder.');
+      if (entries.length !== 1) return showToast('Open a collection folder by itself.');
+      return openSources('', [], { entry: entries[0], importFiles });
+    }
     if (!state.inquiry && !pointerOnly && el !== mediaDropzone) {
-      const files = Array.from(e.dataTransfer.files);
       if (!files.length) {
         const text = e.dataTransfer.getData('text/plain') || e.dataTransfer.getData('text/uri-list');
         if (text) return openSources(text);
       } else {
-        // The drag store expires across await. Capture the ordinary fallback before loading Sources.
-        const entries = collectDroppedFiles(e.dataTransfer);
         try {
           const { sourceExtensions } = await import('./sky-inquiry.js');
           const extensions = sourceExtensions();
           if (files.every(file => extensions.some(ext => file.name.toLowerCase().endsWith(ext)))) return openSources('', files);
         } catch (err) { return showToast(`Sources unavailable: ${err.message}`, 5000); }
-        return handleBatchFileDrop(await entries, { pointerOnly });
       }
     }
-    const entries = await collectDroppedFiles(e.dataTransfer);
-    await handleBatchFileDrop(entries, { pointerOnly });
+    await importFiles();
   });
 }
 wireDropTarget(mediaDropzone);

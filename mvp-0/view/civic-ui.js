@@ -1,7 +1,7 @@
 // Shared search palette and structured reader. Typeahead reads mounted indexes
 // only. Tab-only queries stay on this side of both viewer transports.
 
-import { backend, listLocalCollections, searchLocalCollections } from "./backend.js";
+import { backend, listLocalCollections, localCollection, searchLocalCollections } from "./backend.js";
 import { civicDocument, documentForMint } from './civic-document.js';
 import {
   createReadingSession,
@@ -365,7 +365,7 @@ function renderPaletteResults(status) {
       if (item.kind !== 'act' && item.kind !== 'section') {
         return `<div class="civic-pal-item${active}" data-idx="${idx}">
           <div class="civic-pal-row"><span class="civic-pal-title">${escHtml(item.title)}</span>
-            <span class="civic-pill ok">${escHtml(item.ref?.collection || 'Workspace')} · ${escHtml(item.badge)}</span></div>
+            <span class="civic-pill ok">${escHtml(item.sources?.join(' + ') || item.ref?.collection || 'Workspace')} · ${escHtml(item.badge)}</span></div>
           ${item.detail ? `<div class="civic-pal-sub">${escHtml(item.detail)}</div>` : ''}
           ${item.snippet ? `<div class="civic-pal-snippet">${escHtml(item.snippet)}</div>` : ''}</div>`;
       }
@@ -1410,6 +1410,8 @@ export function updateSkyHoverSearch(target, screenX, screenY) {
   inputEl.setAttribute('aria-label', `Search ${scope.label}`);
   inputEl.placeholder = !scope.bases && !backend.isWorker ? `Viewer server · ${scope.placeholder}` : scope.placeholder;
   if (changed) {
+    const credit = target.portal && scope.bases?.length === 1 && localCollection(scope.bases[0].label)?.credit;
+    document.getElementById('skyHoverCredit').innerHTML = sourceLink(credit);
     resEl.innerHTML = "";
     inputEl.value = "";
   }

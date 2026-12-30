@@ -14,7 +14,7 @@
 
 **Got a book room link?** Choose **Browse room**, pick a title and **Open in tab**. No library file or workspace sync needed. To help the next reader, choose **Re-seed tab copies…** and keep the tab open. [Share a Many Copies collection](./docs/06-viewer-status.md#share-one-book-on-the-static-site) or [add your own short text](./docs/06-viewer-status.md#contribute-a-short-text). Opening a room link alone does not join or publish anything.
 
-**Read locally.** Open a Many Copies `library.json` by itself in **Sources**. Press `Ctrl/Cmd+K` to search the books and loaded UK indexes together. Swarm can stay off.
+**Read locally.** Drop your Many Copies reader folder onto the sky, check the preview and choose **Open in this tab**. Or open `library.json` by itself in **Sources**. Press `Ctrl/Cmd+K` to search the books and loaded UK indexes together. Swarm can stay off. Opening the folder neither copies it to disk nor shares it.
 
 *Press `B` outside the Theatre to toggle Black Sky. Changing the view leaves the addresses intact.*
 

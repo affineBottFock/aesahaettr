@@ -1,6 +1,7 @@
 import { focusConstellation } from './constellation.ts';
-import { backend, listLocalCollections, mountLocalCollection, unmountLocalCollection } from './backend.js';
-import { recognizeCollection, sourceExtensions } from './collection-sources.ts';
+import { backend, listLocalCollections, localCollection, mountLocalCollection, unmountLocalCollection } from './backend.js';
+import { recognizeCollection, recognizeFolder, sourceExtensions } from './collection-sources.ts';
+import { sourceLink } from './structured-reader.js';
 export { collectionSources, roomSource, sourceExtensions } from './collection-sources.ts';
 export { downloadSky } from './sky-inspector.js';
 import { appendInquiry, exportInquiryCar, MAX_SKY_CAR_BYTES, readInquiryUpdate } from './sky-ingest.ts';
@@ -16,7 +17,7 @@ import { createInquiryNote } from './sky-inquiry-record.ts';
 
 // Pasting never makes a network request. Only an explicit list of URLs is
 // opened; links found in prose, JSON, CARs or downloaded pages stay inert.
-export function showSources(text, files) {
+export function showSources(text, files, folder) {
   const previous = document.getElementById('sourcesDialog');
   if (previous?.open) return;
   // Background tabs can defer the close event until the next rendered frame.
@@ -27,20 +28,25 @@ export function showSources(text, files) {
   dialog.setAttribute('aria-labelledby', 'sourcesTitle');
   dialog.innerHTML = `<form>
     <div class="sky-row"><strong id="sourcesTitle">Add sources to this sky</strong><button type="button" class="btn">Cancel</button></div>
+    <div id="sourceInputs">
     <p>Open the same collection in two tabs and choose Link tabs in both, or load an exchange CAR.</p>
     <button type="button" id="tryJob" class="btn">Try a worker · UK law example</button>
     <small>Two teaching extracts and one question. No network or model needed.</small>
     <p>Paste HTTP(S) URLs, one per line, or a single JSON or text document. Only listed URLs will be fetched.</p>
     <textarea rows="6" aria-label="URLs or document" placeholder="Paste here, or drop files…" autofocus></textarea>
-    <p>Drop files here, or open one supported collection by itself to mount it in this tab. Up to 32 sources. 4 MiB per local document, 16 MiB total for files. A single replay CAR can be up to 40 MiB.</p>
+    <p>Drop files here, or open a collection folder or its entry file by itself in this tab. Up to 32 sources. 4 MiB per local document, 16 MiB total for files. A single replay CAR can be up to 40 MiB.</p>
     <div class="sky-row sky-file-row">
       <input type="file" multiple aria-label="Source files" hidden>
       <button type="button" class="btn" id="pickFiles">Choose files</button>
+      <button type="button" class="btn" id="pickFolder">Choose folder</button>
+      <input type="file" id="folderFiles" webkitdirectory multiple hidden>
       <span id="fileStatus" class="sky-file-status">No files selected</span>
       <button type="button" class="btn" id="clearFiles" hidden>Clear</button>
     </div>
     <div class="sky-file-list" id="fileList"></div>
     <div class="sky-mounted" id="mountedCollections" hidden></div>
+    </div>
+    <p id="folderPreview" role="status"></p>
     <p class="warning" role="alert"></p>
     <div class="sky-row"><span>Local only · no publishing</span><button class="btn primary">Land sources</button></div>
   </form>`;
@@ -107,19 +113,83 @@ export function showSources(text, files) {
         await setContainerStack(leaving ? [] : state.baseSpecs, 'force', { resetFlight: leaving, skipVisitEmit: true });
         showToast(`Unmounted ${name}`, 2500);
       };
-      row.append(label, btn);
+      row.append(label);
+      const credit = localCollection(name)?.credit;
+      if (credit) row.insertAdjacentHTML('beforeend', sourceLink(credit));
+      row.append(btn);
       return row;
     }));
   };
   update();
   renderMounted();
   if (backend.isWorker) warning.textContent = 'Static sky: sites must permit CORS. If blocked, save and drop the file or use the local viewer.';
+  const submit = dialog.querySelector('button.primary');
+  const pickFolder = dialog.querySelector('#pickFolder');
+  const folderFiles = dialog.querySelector('#folderFiles');
+  const preview = dialog.querySelector('#folderPreview');
+  let prepared, ordinaryImport;
+  const hasDraft = () => files.length || area.value.trim();
+  async function inspectFolder(lookup, importFiles) {
+    if (!dialog.open || prepared || ordinaryImport || submit.disabled) return;
+    if (hasDraft()) { warning.textContent = 'Open a collection folder by itself.'; return; }
+    submit.disabled = true;
+    dialog.querySelector('#sourceInputs').hidden = true;
+    warning.textContent = '';
+    preview.textContent = 'Checking for a collection…';
+    try {
+      const found = await recognizeFolder(async name => {
+        try { return await lookup(name); }
+        catch (err) { if (err.name === 'NotFoundError') return null; throw err; }
+      }, state.workspaceContainers);
+      if (!dialog.open) return;
+      if (found) {
+        prepared = found.collection;
+        preview.textContent = `${prepared.name} reader format · ${prepared.summary || 'Collection'} · Only ${found.filename} was read. No disk copy or sharing.`;
+        if (prepared.credit) preview.insertAdjacentHTML('beforeend', ' ' + sourceLink(prepared.credit));
+        submit.textContent = 'Open in this tab';
+      } else if (importFiles) {
+        ordinaryImport = importFiles;
+        submit.previousElementSibling.textContent = 'Workspace import';
+        preview.textContent = 'No supported collection at the folder root. Ordinary import can store up to 64 files in your workspace and share them if sync is on.';
+        submit.textContent = 'Import as workspace files';
+      } else throw new Error('No supported collection at the folder root. Choose its entry file instead.');
+      submit.disabled = false;
+      submit.focus();
+    } catch (err) {
+      preview.textContent = '';
+      warning.textContent = err.message || 'Cannot read this folder. Choose the collection file instead.';
+      dialog.querySelector('#sourceInputs').hidden = false;
+      submit.disabled = false;
+    }
+  }
+  const inspectEntry = ({ entry, importFiles }) => inspectFolder(name => new Promise((resolve, reject) =>
+    entry.getFile(name, { create: false }, child => child.file(resolve, reject), reject)), importFiles);
+  pickFolder.hidden = !window.showDirectoryPicker && !('webkitdirectory' in folderFiles);
+  pickFolder.onclick = async () => {
+    if (!window.showDirectoryPicker) return folderFiles.click();
+    try {
+      const dir = await window.showDirectoryPicker({ mode: 'read' });
+      await inspectFolder(async name => (await dir.getFileHandle(name)).getFile());
+    } catch (err) { if (err.name !== 'AbortError') warning.textContent = 'Cannot open folder. Choose its entry file instead.'; }
+  };
+  folderFiles.onchange = () => {
+    const roots = Array.from(folderFiles.files).filter(f => f.webkitRelativePath.split('/').length === 2);
+    folderFiles.value = '';
+    void inspectFolder(name => roots.find(f => f.name === name) ?? null);
+  };
   pickBtn.onclick = () => input.click();
   clearBtn.onclick = () => { files = []; update(); };
   input.onchange = () => { if (input.files?.length) addFiles(Array.from(input.files)); };
   dialog.ondragover = e => e.preventDefault();
   dialog.ondrop = e => {
     e.preventDefault();
+    if (prepared || ordinaryImport || submit.disabled) return;
+    const dropped = Array.from(e.dataTransfer.items || []).filter(item => item.kind === 'file');
+    const entry = dropped.map(item => item.webkitGetAsEntry?.()).find(item => item?.isDirectory);
+    if (entry) {
+      if (dropped.length !== 1) { warning.textContent = 'Open a collection folder by itself.'; return; }
+      return inspectEntry({ entry });
+    }
     if (e.dataTransfer.files.length) {
       addFiles(Array.from(e.dataTransfer.files));
     } else area.value = [area.value, e.dataTransfer.getData('text/plain')].filter(Boolean).join('\n');
@@ -134,6 +204,12 @@ export function showSources(text, files) {
   dialog.onkeydown = e => e.stopPropagation();
   dialog.querySelector('form').onsubmit = async e => {
     e.preventDefault();
+    if (submit.disabled) return;
+    if (ordinaryImport) {
+      dialog.close();
+      return ordinaryImport();
+    }
+    if (prepared) return openCollection(prepared);
     const value = area.value.trim();
     const docs = [...files];
     const urls = [];
@@ -151,8 +227,6 @@ export function showSources(text, files) {
     }
     if (!urls.length && !docs.length) { warning.textContent = 'Add at least one source.'; return; }
     if (docs.length + urls.length > 32) { warning.textContent = 'Use at most 32 sources per batch.'; return; }
-    const submit = dialog.querySelector('button.primary');
-    if (submit.disabled) return;
     submit.disabled = true;
     let collection;
     try {
@@ -164,17 +238,31 @@ export function showSources(text, files) {
       submit.disabled = false;
     }
     if (!dialog.open) return;
+    if (collection) return openCollection(collection);
+    closeSources();
+    return openBatch(urls, docs);
+  };
+  function closeSources() {
     dialog.close();
     const omni = document.getElementById('omniPayloadInput');
     if (omni.value === text) omni.value = '';
-    if (!collection) return openBatch(urls, docs);
+  }
+  async function openCollection(collection) {
+    const mounted = localCollection(collection.name);
+    if (mounted && collection.fingerprint && mounted.fingerprint === collection.fingerprint) {
+      closeSources();
+      return showToast(`${collection.name} is already open. Sharing unchanged.`);
+    }
+    if (mounted && !confirm(`Replace ${collection.name} in this tab? This stops its current offers.`)) return;
+    closeSources();
     mountLocalCollection(collection);
     if (state.viewMode !== 'sky') setViewMode('sky');
     await setContainerStack([], 'force', { resetFlight: true, skipVisitEmit: true });
     showToast([collection.name, collection.summary, 'this tab only'].filter(Boolean).join(' · '), 4500);
-  };
+  }
   document.body.append(dialog);
   dialog.showModal();
+  if (folder) void inspectEntry(folder);
 }
 
 async function encodeExchange(snapshot) {

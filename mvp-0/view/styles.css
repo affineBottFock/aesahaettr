@@ -2113,6 +2113,9 @@ kbd {
   text-shadow: 0 1px 4px #000;
 }
 .sky-hover-search.open { display: flex; }
+#skyHoverCredit:not(:empty) { padding: 4px 8px; font: 12px ui-monospace, monospace; }
+#skyHoverCredit a, #sourcesDialog .doc-link { color: #8adacf; }
+#folderPreview:empty { display: none; }
 #skyHoverInput {
   background: none;
   border: 0;

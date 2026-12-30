@@ -80,9 +80,16 @@ export function localCollection(name) {
 export function listLocalCollections() {
   return [...localMounts.keys()];
 }
+// Look up the current mount at read time. Do not retain a borrowed copy in a room.
+export function mountedCopy(header) {
+  for (const collection of localMounts.values()) {
+    const copy = collection.localCopy?.(header);
+    if (copy) return copy;
+  }
+}
 // References and page text stay on this side of both transports.
 export function searchLocalCollections(q, options) {
-  return [...localMounts.values()].flatMap(collection => {
+  const hits = [...localMounts.values()].flatMap(collection => {
     if (options?.collection && collection.name !== options.collection) return [];
     try {
       return collection.search?.(q, options) ?? [];
@@ -92,6 +99,17 @@ export function searchLocalCollections(q, options) {
       return [];
     }
   });
+  if (options?.collection || options?.scope) return hits;
+  const unique = new Map();
+  for (const hit of hits) {
+    const key = hit.ref?.contentKey ?? hit;
+    const prior = unique.get(key);
+    if (!prior) { unique.set(key, hit); continue; }
+    const sources = [...(prior.sources ?? [prior.ref.collection]), hit.ref.collection];
+    const preferLocal = prior.ref.roomItem && !hit.ref.roomItem;
+    unique.set(key, { ...(preferLocal ? hit : prior), sources });
+  }
+  return [...unique.values()];
 }
 
 async function withLocalCollections(data) {

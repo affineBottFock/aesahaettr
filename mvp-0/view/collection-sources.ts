@@ -13,14 +13,37 @@ type Containers = readonly { baseSpecs: readonly BasePairSpec[] }[];
 type Collection = { name: string; mount: CollectionMount; summary?: string };
 type Adapter = {
   extensions: readonly string[];
+  // Only literal root filenames. Never walk a mirror looking for a match.
+  entryPoints?: readonly string[];
   maxFileBytes?: number;
   // Return null for unrelated input. A recognized but invalid collection must not land as a document.
   read: (file: File, containers: Containers) => Promise<Collection | null>;
 };
 
 export const collectionSources: Adapter[] = [
-  { extensions: ['.json'], maxFileBytes: MAX_PORTABLE_BYTES, read: async (file, containers) => manyCopiesLibrary(await file.text(), containers) },
+  { extensions: ['.json'], entryPoints: ['library.json'], maxFileBytes: MAX_PORTABLE_BYTES,
+    read: async (file, containers) => manyCopiesLibrary(await file.text(), containers) },
 ];
+
+// Both the drop and picker supply read-only lookups. A missing entry is the
+// only non-match; denial, ambiguity and corrupt data must never fall into minting.
+export async function recognizeFolder(lookup: (name: string) => Promise<File | null>, containers: Containers) {
+  const candidates: { file: File; adapter: Adapter }[] = [];
+  for (const adapter of collectionSources) {
+    for (const name of adapter.entryPoints ?? []) {
+      if (!name || /[/\\]/.test(name) || name === '.' || name === '..') throw new Error('Invalid collection entry point.');
+      const file = await lookup(name);
+      if (file) candidates.push({ adapter, file });
+    }
+  }
+  if (!candidates.length) return null;
+  if (candidates.length > 1) throw new Error('Multiple collections found. Choose one entry file instead.');
+  const { file, adapter } = candidates[0]!;
+  if (file.size > (adapter.maxFileBytes ?? 16 * 1024 * 1024)) throw new Error(`${file.name} exceeds the collection size limit.`);
+  const collection = await adapter.read(file, containers);
+  if (!collection) throw new Error(`${file.name} is not a supported collection. Nothing imported.`);
+  return { collection, filename: file.name };
+}
 
 export function sourceExtensions() {
   return [...new Set(['.json', '.car', '.md', '.txt', ...collectionSources.flatMap(a => a.extensions)])];

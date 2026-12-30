@@ -122,6 +122,45 @@ describe('selective room catalog', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('borrows exact matches dynamically without borrowing grants or retaining a second cache', async () => {
+    // @ts-expect-error Browser module.
+    const { mountedCopy, mountLocalCollection, unmountLocalCollection, searchLocalCollections } = await import('../../view/backend.js');
+    const local = (await manyCopiesLibrary(json))!;
+    expect((await manyCopiesLibrary(` ${json}`))!.fingerprint).toBe(local.fingerprint);
+    expect((await manyCopiesLibrary(json.replace('Three', 'Four')))!.fingerprint).not.toBe(local.fingerprint);
+    const { header, read } = local.swarmItems()[0]!;
+    const fetch = vi.fn(async () => read());
+    const room = await roomLibrary([header], fetch, [], 'Room', undefined, mountedCopy);
+    mountLocalCollection(room);
+    try {
+      const ref = room.search('symposium')[0]!.ref;
+      expect(ref.remote).toBe(true);
+      mountLocalCollection(local);
+      expect(ref.remote).toBe(false);
+      expect(searchLocalCollections('symposium')).toMatchObject([{ ref: { collection: local.name }, sources: ['Room', local.name] }]);
+      expect(room.search('three')).toMatchObject([{ target: 'page-3' }]);
+      expect((await ref.load()).sections).toBe((await local.search('symposium')[0]!.ref.load()).sections);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(room.swarmItems()).toEqual([]);
+      for (const patch of [{ title: 'Not Plato' }, { bytes: 1 }, { sha256: '0'.repeat(64) }, { paths: [paths[0]!] }]) {
+        const other = await roomLibrary([{ ...header, ...patch }], fetch, [], 'Other', undefined, mountedCopy);
+        expect(other.search('')[0]!.ref.remote).toBe(true);
+      }
+      unmountLocalCollection(local.name);
+      expect(ref.remote).toBe(true);
+      expect(room.search('three')).toEqual([]);
+      await ref.load();
+      mountLocalCollection(local);
+      unmountLocalCollection(local.name);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(room.swarmItems()).toHaveLength(1);
+      expect(ref.remote).toBe(false);
+    } finally {
+      unmountLocalCollection(local.name);
+      unmountLocalCollection(room.name);
+    }
+  });
+
   it('keeps failures out of search and seeding, and permits a clean retry', async () => {
     const { header, read } = (await manyCopiesLibrary(json))!.swarmItems()[0]!;
     const fetch = vi.fn(async () => read()).mockResolvedValueOnce(read().slice(1)).mockResolvedValueOnce(read().fill(0));
@@ -152,6 +191,29 @@ describe('selective room catalog', () => {
 });
 
 describe('portable library in the existing sky', () => {
+  it('probes only adapter entry points, rejecting ambiguity, denied reads and broken or oversized folders', async () => {
+    const { collectionSources, recognizeFolder } = await import('../../view/collection-sources.ts');
+    const { zoneSource } = await import('../fixtures/time-zones.ts');
+    const file = new File([json], 'library.json');
+    const lookup = vi.fn(async (name: string) => name === file.name ? file : null);
+    expect(await recognizeFolder(lookup, [])).toMatchObject({ filename: file.name, collection: { summary: '2 books · 2 reading paths' } });
+    expect(lookup.mock.calls).toEqual([['library.json']]);
+    expect(await recognizeFolder(async () => null, [])).toBeNull();
+    await expect(recognizeFolder(async () => { throw Error('denied'); }, [])).rejects.toThrow('denied');
+    await expect(recognizeFolder(async () => new File(['{}'], file.name), [])).rejects.toThrow('not a supported collection');
+    const oversized = new File([], file.name);
+    Object.defineProperty(oversized, 'size', { value: 30 * 1024 * 1024 });
+    const read = vi.spyOn(oversized, 'text');
+    await expect(recognizeFolder(async () => oversized, [])).rejects.toThrow('size limit');
+    expect(read).not.toHaveBeenCalled();
+    const zone = new File(['CH\t+4723+00832\tEurope/Zurich'], 'zone1970.tab');
+    collectionSources.push({ ...zoneSource, entryPoints: [zone.name] });
+    try {
+      expect((await recognizeFolder(async n => n === zone.name ? zone : null, []))?.collection.name).toBe('Time zones');
+      await expect(recognizeFolder(async n => n === zone.name ? zone : file, [])).rejects.toThrow('Multiple collections');
+    } finally { collectionSources.pop(); }
+  });
+
   it('recognizes a standalone collection, preserves validation and leaves ordinary batches alone', async () => {
     const { recognizeCollection } = await import('../../view/collection-sources.ts');
     const library = new File([json], 'renamed.JSON');

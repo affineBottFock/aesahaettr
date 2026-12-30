@@ -1,6 +1,6 @@
 // Browsing a room never constructs the legacy workspace client. Its callbacks
 // can only be installed by the separate, confirmed two-way sync action.
-import { backend, isBrowserWorkerMode, listLocalCollections, localCollection, mountLocalCollection, unmountLocalCollection } from './backend.js';
+import { backend, isBrowserWorkerMode, listLocalCollections, localCollection, mountedCopy, mountLocalCollection, unmountLocalCollection } from './backend.js';
 import { applyFrame, state, showToast } from './state.js';
 import { hexToBytes, getBrowserWasmVerifier } from './wasm-client.js';
 import { parseRoomSlugFromLocation } from './pointer-utils.js';
@@ -48,10 +48,10 @@ function showPanel() {
   el('swarmPanel').showPopover();
   position();
 }
-function renderAvailability(cached) {
+const availableCopy = h => catalog?.verified(h) ?? mountedCopy(h);
+function renderAvailability() {
   const online = room.openRelays > 0;
-  const local = new Set(cached.map(item => item.header.sha256));
-  const available = h => local.has(h.sha256) || (online && room.providers(h).length > 0);
+  const available = h => availableCopy(h) || (online && room.providers(h).length > 0);
   const book = selected();
   const fresh = newHeaders().length;
   let message;
@@ -75,7 +75,8 @@ function renderAvailability(cached) {
   const detail = el('swarmItemStatus');
   detail.hidden = !book;
   if (!book) return;
-  const status = local.has(book.sha256) ? 'Verified in this tab. No download needed.'
+  const status = catalog.verified(book) ? 'Verified in this tab. No download needed.'
+    : mountedCopy(book) ? 'Available here · Mounted local file. No download needed.'
     : !online ? 'Reconnect to fetch this book.'
     : !available(book) ? 'No current offer for this book. Wait for a peer to share it again.'
     : 'Fetch only this book with Open or Save.';
@@ -107,7 +108,7 @@ function render() {
   const previous = items.value;
   items.replaceChildren(...headers.map(h => new Option(`${h.title} · ${size(h.bytes)} · ${count(room.providers(h).length, 'offer')}`, h.id)));
   if (headers.some(h => h.id === previous)) items.value = previous;
-  renderAvailability(cached);
+  renderAvailability();
   el('swarmCache').textContent = `In tab: ${cached.length} · ${total(cached.map(i => i.header))}`;
   el('swarmClear').disabled = Boolean(transfer) || !cached.length;
   el('swarmShared').replaceChildren(...[...grants.values()].map(({ item }) => {
@@ -167,7 +168,7 @@ async function mountOffers(clear = false) {
   if (!session || !next.length || transfer) return;
   const name = `${source.label} · ${session.room}`;
   if (localCollection(name) && localCollection(name) !== catalog) throw new Error('Collection name already in use.');
-  const mounted = await source.mount(next, h => fetchForReader(session, h), state.workspaceContainers, name, clear ? undefined : catalog);
+  const mounted = await source.mount(next, h => fetchForReader(session, h), state.workspaceContainers, name, clear ? undefined : catalog, mountedCopy);
   if (room !== session || transfer) return;
   if (clear) revoke(g => g.name === name);
   leftCatalog = false;
@@ -232,8 +233,9 @@ async function runTransfer(session, task) {
 async function request(job, h, prefix = '') {
   const signal = job.controller.signal;
   signal.throwIfAborted();
-  const cached = copies().find(i => i.header.sha256 === h.sha256);
+  const cached = availableCopy(h);
   if (cached) return cached.read();
+  if (!job.reader && !job.approved.has(h)) throw new Error('Local copy no longer available. Choose Save again to fetch it.');
   const progress = loaded => {
     job.pct = Math.floor(100 * loaded / h.bytes);
     el('swarmProgress').textContent = `${prefix}${h.title} · ${size(loaded)} / ${size(h.bytes)}`;
@@ -269,11 +271,12 @@ function initDownloads() {
   async function saveItems(items, batch) {
     const session = room;
     const filename = h => `aesa-${h.title.replace(/[^a-z0-9_-]+/gi, '-').slice(0, 64)}-${h.sha256.slice(0, 12)}${source.extension}`;
-    const missing = items.filter(h => !copies().some(c => c.header.sha256 === h.sha256));
+    const missing = items.filter(h => !availableCopy(h));
     if (missing.length && !session.openRelays) throw new Error('Open Swarm and reconnect to the room before fetching missing items.');
     if (missing.some(h => !session.providers(h).length)) throw new Error('Some items have no current offers. Select an available item instead.');
     if (missing.length && !window.confirm(`Fetch ${batch ? `${missing.length} items` : missing[0].title} (${total(missing)}) from “${session.room}” for disk only? ${notice}`)) return;
     await runTransfer(session, async job => {
+      job.approved = new Set(missing);
       const signal = job.controller.signal;
       el('swarmProgress').textContent = 'Choose a destination…';
       const folder = batch ? await window.showDirectoryPicker({ mode: 'readwrite', id: 'aesa-room' }) : null;
@@ -398,7 +401,7 @@ export function initSwarmControls() {
     if (e.target.checked && (!workspace || !window.confirm('Publish future mints to public relays until disconnect? Copies may persist.'))) e.target.checked = false;
   };
   action('swarmRetry', () => { room.retryRelays(); render(); });
-  el('swarmPick').onchange = () => renderAvailability(copies());
+  el('swarmPick').onchange = renderAvailability;
   action('swarmRefresh', () => mountOffers());
   action('swarmClear', () => mountOffers(true));
   action('swarmShare', () => share(localChoices[el('swarmLocal').selectedIndex]));
