@@ -1,7 +1,7 @@
 import { computeDagJsonCid } from '../chronoscope/deliberation.ts';
 import { canonicalJson, CODEC_DAG_JSON, cidV1BytesFromDigest, decodeCidV1Bytes, encodeCidV1String } from '../storage/cid-codec.ts';
 import type { Constellation, ConstellationNode } from './constellation.ts';
-import { describeObservation, type CheckObservation } from './collection-observation.ts';
+import { describeObservation, referenceCid, type CheckObservation, type CheckReference } from './collection-observation.ts';
 
 export const INQUIRY_TYPE = 'aesa-sky-inquiry-v1' as const;
 export interface InquiryNote {
@@ -41,7 +41,66 @@ function passageRange(range: NonNullable<InquiryNote['passage']>, subjects: stri
   return { startUtf16, endUtf16 };
 }
 
+// Adapters supply a stable edition key, never a route, title or picker path.
+// Only the commitments and positions travel; the reading stays in this tab.
+export const READER_REFERENCE = 'aesa-reader-reference-v1' as const;
+export type ReaderReference = {
+  type: typeof READER_REFERENCE; documentCid: string;
+  section?: { index: number; locatorCid: string; textCid: string; length: number };
+};
+export type DiscussionReference = CheckReference | ReaderReference;
+
+export function readerReference(edition: string, row?: { index: number; id: string; cid?: string; text: string }): ReaderReference {
+  if (typeof edition !== 'string' || !edition) throw Error('Missing reader identity.');
+  const documentCid = computeDagJsonCid({ edition });
+  if (!row) return { type: READER_REFERENCE, documentCid };
+  const { index, id, cid: block, text } = row;
+  if (typeof id !== 'string' || !id || typeof text !== 'string') throw Error('Missing section identity or text.');
+  return { type: READER_REFERENCE, documentCid, section: { index, locatorCid: computeDagJsonCid({ id, block }),
+    textCid: computeDagJsonCid(text), length: text.length } };
+}
+
+// A standalone text has one section and no external edition or filename dependency.
+export function textReference(text: string): ReaderReference {
+  if (typeof text !== 'string' || !text.trim()) throw Error('Choose nonempty text.');
+  const textCid = computeDagJsonCid(text);
+  return { type: READER_REFERENCE, documentCid: computeDagJsonCid({ textCid }),
+    section: { index: 0, locatorCid: computeDagJsonCid({ id: 'body' }), textCid, length: text.length } };
+}
+
+export function discussionCid(ref: DiscussionReference) {
+  if (ref.type !== READER_REFERENCE) return referenceCid(ref);
+  const expected: ReaderReference = { type: READER_REFERENCE, documentCid: cid(ref.documentCid) };
+  if (ref.section !== undefined) {
+    const { index, locatorCid, textCid, length } = ref.section;
+    if (!Number.isSafeInteger(index) || index < 0 || !Number.isSafeInteger(length) || length < 0) {
+      throw Error('Invalid section position or length.');
+    }
+    expected.section = { index, locatorCid: cid(locatorCid), textCid: cid(textCid), length };
+  }
+  if (canonicalJson(ref) !== canonicalJson(expected)) throw Error('Unexpected reader reference fields.');
+  return computeDagJsonCid(expected);
+}
+
+// Keep local text out of record, metadata, raw JSON, tab messages and exports.
+const readings = new WeakMap<ConstellationNode, string>();
+export function attachReading(graph: Pick<Constellation, 'nodes'>, subject: string, text: string) {
+  const node = graph.nodes.get(subject);
+  const ref = node?.record as ReaderReference;
+  if (node?.kind !== READER_REFERENCE || !ref.section || discussionCid(ref) !== subject ||
+      ref.section.length !== text.length || ref.section.textCid !== computeDagJsonCid(text)) {
+    throw Error('This text does not match the section reference.');
+  }
+  // A detached CAR could not check for a selector splitting a surrogate pair.
+  for (const n of graph.nodes.values()) {
+    const note = n.record as InquiryNote;
+    if (n.kind === INQUIRY_TYPE && note.passage && note.subjectCids[0] === subject) checkRange(text, note.passage);
+  }
+  readings.set(node, text);
+}
+
 export function documentText(node: ConstellationNode) {
+  if (node.kind === READER_REFERENCE) return readings.get(node);
   if (node.kind === INQUIRY_TYPE) return (node.record as InquiryNote).body;
   const text = (node.record as { text?: unknown } | null)?.text;
   return node.kind === 'aesa-sky-document-v1' && typeof text === 'string' ? text : undefined;
@@ -64,11 +123,27 @@ export function resolvePassage(graph: Pick<Constellation, 'nodes'>, note: Inquir
   const source = graph.nodes.get(note.subjectCids[0]!);
   if (!source) return;
   const text = documentText(source);
-  const splitsPair = (s: string, i: number) => /[\uD800-\uDBFF]/.test(s.charAt(i - 1)) && /[\uDC00-\uDFFF]/.test(s.charAt(i));
-  if (text === undefined || end > text.length || splitsPair(text, start) || splitsPair(text, end)) {
-    throw new Error('Invalid passage for this text');
+  if (source.kind === READER_REFERENCE && text === undefined) {
+    const section = (source.record as ReaderReference).section;
+    if (!section || end > section.length) throw Error('Invalid passage for this section');
+    return; // Range is plausible, but there is no local text to quote yet.
   }
+  if (text === undefined) throw new Error('Invalid passage for this text');
+  checkRange(text, note.passage);
   return text.slice(start, end);
+}
+
+function checkRange(text: string, { startUtf16, endUtf16 }: NonNullable<InquiryNote['passage']>) {
+  const splitsPair = (i: number) => /[\uD800-\uDBFF]/.test(text.charAt(i - 1)) && /[\uDC00-\uDFFF]/.test(text.charAt(i));
+  if (endUtf16 > text.length || splitsPair(startUtf16) || splitsPair(endUtf16)) throw new Error('Invalid passage for this text');
+}
+
+// A reader without the source can still answer the note, not reselect unseen text.
+export function replyTarget(graph: Pick<Constellation, 'nodes'>, parent: ConstellationNode) {
+  const note = parent.record as InquiryNote;
+  return { inReplyToCid: parent.cid, subjectCids: note.subjectCids,
+    ...(note.passage && resolvePassage(graph, note) !== undefined ? { passage: note.passage } : {}),
+    ...(note.compositionCid ? { compositionCid: note.compositionCid } : {}) };
 }
 
 /** The author declares a reading list. This is neither a signature nor proof of reading. */

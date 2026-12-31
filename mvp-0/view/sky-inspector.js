@@ -1,5 +1,5 @@
 import { compareSkyRecords, revisionGroups, searchConstellation } from './sky-inspect.ts';
-import { createInquiryNote, documentText, INQUIRY_TYPE, passageFromSelection, resolvePassage } from './sky-inquiry-record.ts';
+import { createInquiryNote, documentText, INQUIRY_TYPE, passageFromSelection, READER_REFERENCE, replyTarget, resolvePassage } from './sky-inquiry-record.ts';
 import { appendInquiry } from './sky-ingest.ts';
 import { compose, compareCompositions, replayInquiryLayout, landRecord } from './composition.ts';
 import { buildConstellation } from './constellation.ts';
@@ -19,6 +19,12 @@ function describePair(graph, a, b) {
     const pair = compareSkyRecords(graph, a, b);
     if (pair.kind === 'history') return `First divergence: ${pair.result.firstDivergenceStage}. ${pair.result.summary}`;
     if (pair.kind === 'decision') return `${pair.result.primaryKinds.join(', ').replaceAll('_', ' ')} · ${pair.result.summary}`;
+    if (pair.kind === 'passages') return pair.same ? 'Same source and exact selection.'
+      : pair.overlap ? `Same source. Selections overlap by ${pair.overlap} UTF-16 units.` : 'Same source. Separate selections.';
+    if (pair.kind === 'reader') {
+      const edition = pair.sameDocument ? 'Same document edition.' : 'Different document editions.';
+      return edition + (pair.sameText === undefined ? '' : pair.sameText ? ' Identical section text.' : ' Different section text.');
+    }
     if (pair.kind === 'checks') {
       if (!pair.result) return 'Different references. These results are not comparable.';
       const { agree, onlyA, onlyB, neither, conflicts } = pair.result;
@@ -225,6 +231,14 @@ export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, si
     if (meta.finalUrl) line(meta.finalUrl, 'p', info);
     if (meta.headings?.length) line(meta.headings.join(' · '), 'p', info);
     const text = documentText(node);
+    const reader = node.kind === READER_REFERENCE;
+    if (reader) {
+      line(`Document: ${record.documentCid}`, 'small', info);
+      if (record.section) line(text === undefined
+        ? 'Text not included. Open the same section or text separately, then use Load update with this CAR.'
+        : 'Local text only. Selections share offsets, not quotes. Anything you write in a note travels with it.', 'small');
+      else line('Whole document reference. Choose Discuss on a section to ask about specific words.', 'small');
+    }
     const reference = node.kind === REFERENCE_TYPE ? record : note?.observation?.reference;
     if (reference) {
       const { fingerprint, index, scheme, first, count } = reference;
@@ -298,8 +312,8 @@ export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, si
       });
       button(info, 'Save note JSON', () => downloadSky(JSON.stringify(note, null, 2), 'application/json', `${cid}.json`));
     }
-    if (!reference && !note && text === undefined && meta.excerpt) line(meta.excerpt).className = 'sky-body';
-    if (text !== undefined || reference) {
+    if (!reader && !reference && !note && text === undefined && meta.excerpt) line(meta.excerpt).className = 'sky-body';
+    if (reader || text !== undefined || reference) {
       const list = line('');
       refreshThreads.push(() => {
         const threads = layer.graph.edges.filter(e => e.kind === 'subject' && e.to === cid)
@@ -340,11 +354,8 @@ export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, si
     if (map) kind.value = 'question';
     const reply = kind.value === 'reply' && first?.kind === INQUIRY_TYPE;
     if (kind.value === 'reply' && !reply) kind.value = 'question';
-    setTarget(map ? { subjectCids: [], compositionCid:receipt.cid } : reply ? {
-      inReplyToCid:first.cid, subjectCids:first.record.subjectCids,
-      ...(first.record.passage ? { passage:first.record.passage } : {}),
-      ...(first.record.compositionCid ? { compositionCid:first.record.compositionCid } : {}),
-    } : { subjectCids:pins() });
+    setTarget(map ? { subjectCids: [], compositionCid:receipt.cid }
+      : reply ? replyTarget(layer.graph, first) : { subjectCids:pins() });
   }
   function setTarget(value) {
     target = value;

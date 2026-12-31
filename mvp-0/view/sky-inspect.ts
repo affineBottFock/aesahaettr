@@ -2,7 +2,7 @@ import { compareInspectionHistories, deliberateInspection, type InspectedAccount
 import { compareObservers, DELIB_DECISION_TYPE, type ObserverPosition } from '../chronoscope/deliberation.ts';
 import { canonicalJson } from '../storage/cid-codec.ts';
 import type { Constellation, ConstellationNode } from './constellation.ts';
-import { INQUIRY_TYPE, type InquiryNote, classifySupport } from './sky-inquiry-record.ts';
+import { INQUIRY_TYPE, READER_REFERENCE, type ReaderReference, type InquiryNote, classifySupport } from './sky-inquiry-record.ts';
 import { compareObservations } from './collection-observation.ts';
 
 type Graph = Pick<Constellation, 'nodes' | 'edges' | 'unresolved'>;
@@ -103,6 +103,11 @@ function common(a: string[], b: string[]) {
   return [...new Set(a.filter(value => right.has(value)))].sort();
 }
 export function compareSkyRecords(graph: Graph, a: ConstellationNode, b: ConstellationNode) {
+  if (a.kind === READER_REFERENCE && b.kind === READER_REFERENCE) {
+    const left = a.record as ReaderReference, right = b.record as ReaderReference;
+    return { kind: 'reader', sameDocument: left.documentCid === right.documentCid,
+      sameText: left.section && right.section ? left.section.textCid === right.section.textCid : undefined } as const;
+  }
   if (isAccount(a) && isAccount(b)) {
     return { kind: 'history', result: compareInspectionHistories(account(graph, a), account(graph, b)) } as const;
   }
@@ -116,6 +121,11 @@ export function compareSkyRecords(graph: Graph, a: ConstellationNode, b: Constel
     }
     if (left.kind === 'reply' && right.kind === 'reply') {
       return { kind: 'support', result: classifySupport(graph, a.cid, b.cid) } as const;
+    }
+    if (left.passage && right.passage && left.subjectCids[0] === right.subjectCids[0]) {
+      const x = left.passage, y = right.passage;
+      const overlap = Math.max(0, Math.min(x.endUtf16, y.endUtf16) - Math.max(x.startUtf16, y.startUtf16));
+      return { kind: 'passages', same: x.startUtf16 === y.startUtf16 && x.endUtf16 === y.endUtf16, overlap } as const;
     }
   }
   const terms = (n: ConstellationNode) => normalize(preview(n)).match(/[\p{L}\p{N}]{3,}/gu) ?? [];

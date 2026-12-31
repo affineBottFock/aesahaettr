@@ -1,7 +1,7 @@
 import { computeDagJsonCid } from '../chronoscope/deliberation.ts';
 import { CODEC_DAG_JSON, CODEC_RAW, cidV1BytesFromDigest, decodeCidV1Bytes, encodeCidV1String, sha256Sync } from '../storage/cid-codec.ts';
 import type { MediaManifest } from '../storage/media-pointer.ts';
-import { INQUIRY_TYPE, inquiryNode } from './sky-inquiry-record.ts';
+import { INQUIRY_TYPE, inquiryNode, READER_REFERENCE, discussionCid, type ReaderReference } from './sky-inquiry-record.ts';
 import { REFERENCE_TYPE, referenceCid, referenceLabel, type CheckReference } from './collection-observation.ts';
 
 export interface ConstellationNode {
@@ -123,6 +123,12 @@ function dagNode(cid: string, record: unknown): ConstellationNode {
   const r = object(record);
   const kind = typeof r.type === 'string' ? r.type : 'dag-json';
   if (kind === INQUIRY_TYPE) return inquiryNode(cid, record);
+  if (kind === READER_REFERENCE) {
+    const ref = record as ReaderReference;
+    if (discussionCid(ref) !== cid) throw Error('Noncanonical reader reference.');
+    const scope = ref.section ? `Section ${ref.section.index + 1}` : 'Document';
+    return { cid, kind, label: `${scope} · ${ref.documentCid.slice(-12)}`, record, inputs: [] };
+  }
   if (kind === REFERENCE_TYPE) {
     const ref = record as CheckReference;
     if (referenceCid(ref) !== cid) throw Error('Noncanonical manifest reference.');

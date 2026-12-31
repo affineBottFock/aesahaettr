@@ -90,6 +90,14 @@ Reopening the same library leaves its offers alone. Replacing it with a differen
 
 ---
 
+### Discuss the same passage from two copies
+
+Open a Many Copies page or UK clause and choose **Discuss** beside it. **Discuss document** in the header addresses the whole edition instead. For a standalone UTF-8 `.txt` or `.md` file or paste, use **Sources → Discuss text** instead of **Land sources**. The text stays in this tab. Select words on the Sky card, choose **Ask about selection**, then **Land note**.
+
+In another tab, open the same target and choose **Link tabs** in both, or use **Save CAR** on one side and **Load update** on the other. The address does not deliver messages by itself. The exchange carries the reference, section position and length, selected offsets and landed notes, not the original text, filename or reading path. Anyone with a candidate copy can check for a match. Anything you type or quote in a note travels with it. Worker jobs separately disclose the extracts you choose.
+
+Opening the CAR alone shows the discussion without the missing text. To check a selection, use the matching local copy. Selection offsets refer to the original text (raw Markdown for clauses), not rendered HTML. Even different line endings matter. Structured sources supply a stable, version-specific `edition` key and section IDs; a revised edition, changed section or repeated page at a different position gets a separate thread. Manifest entries keep their existing **Discuss reference** and **Check local copy** actions.
+
 ### One worker, one draft
 
 Choose **Sources → Try a worker · UK law example**. This uses two teaching extracts, not a certified legal record. The offline rehearsal exercises the handoff without answering the question. For your own material, land a question and choose **Assign** on its card. Select text in a document or note and choose **Add passage to job**. Check the ordered passages and **Preview request**. The 6 KiB limit includes instructions and JSON. Narrow the selection if needed; no silent truncation.

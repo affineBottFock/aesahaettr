@@ -184,6 +184,7 @@ export function sectionHtml(doc, target, { section: s, content }) {
       <span class="civic-clause-title">${escHtml(s.title)}</span>
     </div><div class="civic-clause-actions">
       ${s.cid ? `<span class="civic-cid-tag" title="Section IPLD CIDv1: ${escHtml(s.cid)}">${escHtml(shortCid(s.cid))}</span>` : ''}
+      ${doc.edition && typeof (content.text ?? content.markdown) === 'string' ? '<button type="button" class="btn small civic-discuss-btn" title="Discuss this section without sharing its text">Discuss</button>' : ''}
       ${doc.receipt ? `<button type="button" class="btn small emerald civic-receipt-btn" data-uri="${escHtml(s.id)}" title="Export self-verifying IPLD CAR v1 proof receipt for this section">⤓ Receipt .car</button>` : ''}
     </div></header>
     <div class="civic-clause-body">${text}</div>

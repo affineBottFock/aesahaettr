@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { attachReading, createInquiryNote, discussionCid, passageFromSelection, readerReference, replyTarget, resolvePassage, textReference } from '../../view/sky-inquiry-record.ts';
+import { appendInquiry, exportInquiryCar, ingestSkyBatch, inquiryMessage, readInquiryUpdate, referenceBatch, type SkyBatch } from '../../view/sky-ingest.ts';
+import { compareSkyRecords } from '../../view/sky-inspect.ts';
 
 // Exercise the existing HUD's public entry points and handlers. No atlas download,
 // live browser profile or persistent workspace is needed for this regression.
@@ -156,9 +159,110 @@ it('offers discussion and checks only while the reference is open', async () => 
   const source = manifestCollection(await parseManifest(new File([`${'a'.repeat(64)}  local`], 'SHA256SUMS')), []);
   await ui.openStructuredDocument(source.referenceAt(0)!);
   for (const id of ['readerDiscuss', 'readerCheckLocal']) expect(el(id).hidden).toBe(false);
-  await ui.openCivicAct('A');
-  for (const id of ['readerDiscuss', 'readerCheckLocal']) expect(el(id)).toMatchObject({ hidden: true, onclick: null });
+  expect(el('readerDiscuss').textContent).toBe('Discuss reference');
+  expect(el('civicReaderBody').innerHTML).not.toContain('civic-discuss-btn');
+  await ui.openCivicAct('A', 'A/0');
+  expect(el('readerCheckLocal')).toMatchObject({ hidden: true, onclick: null });
+  expect(el('readerDiscuss')).toMatchObject({ hidden: false, textContent: 'Discuss document' });
+  expect(el('civicReaderBody').innerHTML.match(/civic-discuss-btn/g)).toHaveLength(10);
+  await ui.openCivicAct('pdf');
+  expect(el('readerDiscuss')).toMatchObject({ hidden: true, onclick: null });
   ui.closeCivicOverlays();
+});
+
+const graphOf = (batch: SkyBatch) => ({ ...batch, nodes: new Map(batch.nodes.map(n => [n.cid, n])) });
+
+it('converges across book routes and exchanges an exact selection and reply without the book', async () => {
+  const { manyCopiesLibrary } = await import('../../view/many-copies.ts');
+  const text = 'hidden first\r\nsecond phrase';
+  async function open(route: string, index = 1, last = 'end') {
+    const library = (await manyCopiesLibrary(JSON.stringify({ paths: [{ id: route, title: route }], books: [{
+      title: 'Hidden title', slug: 'example', groups: [route], chapters: [{ title: 'Intro', pages: [text, text, last] }],
+    }] })))!;
+    const doc = await library.search('example')[0]!.ref.load();
+    const section = doc.sections[index]!;
+    const ref = readerReference(doc.edition, { index, id: section.id, ...(await section.read()) });
+    const prepared = await referenceBatch(ref);
+    const source = graphOf(prepared.batch).nodes.get(discussionCid(ref))!;
+    attachReading(graphOf(prepared.batch), source.cid, text);
+    return { ...prepared, source };
+  }
+  const a = await open('private-route'), b = await open('another-route');
+  expect(a.source.cid).toBe(b.source.cid);
+  expect(a.batch.rootCid).toBe(b.batch.rootCid);
+  expect(a.base).toEqual(b.base);
+  const other = await open('private-route', 0);
+  expect(other.batch.rootCid).not.toBe(a.batch.rootCid);
+  expect(compareSkyRecords(graphOf(a.batch), a.source, other.source)).toEqual({ kind: 'reader', sameDocument: true, sameText: true });
+  const revision = await open('private-route', 1, 'changed');
+  expect(revision.batch.rootCid).not.toBe(a.batch.rootCid);
+  const subjectCids = [a.source.cid];
+  const ask = createInquiryNote({ kind: 'question', subjectCids, consultedCids: [], authorLabel: 'A', body: 'Why?',
+    passage: passageFromSelection(text, 13, 19) });
+  const sent = appendInquiry(a.batch, ask);
+  const graphA = graphOf(sent);
+  for (const [startUtf16, same, overlap] of [[14, true, 6], [16, false, 4], [20, false, 0]] as const) {
+    const second = createInquiryNote({ ...ask.record, authorLabel: 'B', passage: { startUtf16, endUtf16: startUtf16 + 6 } });
+    const pair = graphOf(appendInquiry(sent, second));
+    expect(compareSkyRecords(pair, graphA.nodes.get(ask.cid)!, pair.nodes.get(second.cid)!)).toEqual({ kind: 'passages', same, overlap });
+  }
+  const bytes = await exportInquiryCar(sent, a.base);
+  for (const value of [new TextDecoder().decode(bytes), JSON.stringify(inquiryMessage(sent)), JSON.stringify(sent)]) {
+    expect(value).not.toMatch(/private-route|Hidden title|hidden first|second phrase|page-2/);
+  }
+  expect(await readInquiryUpdate(bytes, other.batch.rootCid!)).toBeNull();
+  const received = (await readInquiryUpdate(bytes, b.batch.rootCid!))!(b.batch);
+  expect(resolvePassage(graphOf(received), ask.record)).toBe('second');
+  const reply = createInquiryNote({ kind: 'reply', subjectCids, inReplyToCid: ask.cid, consultedCids: [], authorLabel: 'B', body: 'Here.' });
+  const answer = await exportInquiryCar(appendInquiry(received, reply), b.base);
+  const merged = (await readInquiryUpdate(answer, a.batch.rootCid!))!(sent);
+  expect(merged.edges).toContainEqual({ kind: 'causal', from: reply.cid, to: ask.cid });
+  const detached = await ingestSkyBatch({ urls: [], files: [{ name: 'answer.car', bytes: answer }] }, {
+    putBlock: vi.fn(), fetchUrl: async () => { throw Error('No network'); },
+  });
+  expect(detached.inquiryCids).toEqual(merged.inquiryCids);
+  const graph = graphOf(detached);
+  expect(resolvePassage(graph, ask.record)).toBeUndefined();
+  const parent = graph.nodes.get(ask.cid)!;
+  expect(replyTarget(graph, parent)).toEqual({ inReplyToCid: ask.cid, subjectCids });
+  expect(() => attachReading(graph, a.source.cid, text.replace('first', 'other'))).toThrow(/match/);
+  attachReading(graph, a.source.cid, text);
+  expect(replyTarget(graph, parent).passage).toEqual(ask.record.passage);
+  expect(resolvePassage(graph, ask.record)).toBe('second');
+});
+
+it('binds a clause to the edition, block, position and raw markdown, not a route or heading', async () => {
+  // @ts-expect-error Shared browser adapter.
+  const { civicDocument } = await import('../../view/civic-document.js');
+  async function clause() {
+    const doc = await civicDocument('A').load();
+    const { id, cid, read } = doc.sections[7];
+    const row = { index: 7, id, cid, text: (await read()).markdown };
+    return { edition: doc.edition, row, ref: readerReference(doc.edition, row) };
+  }
+  const { edition, row, ref } = await clause();
+  const { batch } = await referenceBatch(ref);
+  expect((await referenceBatch((await clause()).ref)).batch.rootCid).toBe(batch.rootCid);
+  for (const other of [readerReference(edition), readerReference(edition + ':revision', row),
+    ...[{ index: 8 }, { cid: 'new' }, { id: 'other' }, { text: 'different' }].map(change => readerReference(edition, { ...row, ...change }))]) {
+    expect(discussionCid(other)).not.toBe(discussionCid(ref));
+  }
+});
+
+it('rejects malformed or path-bearing references and keeps standalone text local', async () => {
+  const ref = textReference('/private/notes.txt');
+  const { base, batch } = await referenceBatch(ref);
+  expect(new TextDecoder().decode(base)).not.toContain('private');
+  expect(batch.rootCid).toBe((await referenceBatch(textReference('/private/notes.txt'))).batch.rootCid);
+  expect(batch.rootCid).not.toBe((await referenceBatch(textReference('/private/notes.txt!'))).batch.rootCid);
+  for (const bad of [{ ...ref, filename: 'leak' }, { ...ref, documentCid: 'bad' },
+    ...[{ index: -1 }, { length: 1.5 }, { textCid: 'bad' }, { path: 'leak' }].map(change => ({ ...ref, section: { ...ref.section!, ...change } }))]) {
+    await expect(referenceBatch(bad)).rejects.toThrow();
+    const imported = await ingestSkyBatch({ urls: [], files: [{ name: 'ref.json', bytes: new TextEncoder().encode(JSON.stringify(bad)) }] }, {
+      putBlock: vi.fn(), fetchUrl: async () => { throw Error('No network'); },
+    });
+    expect(imported.failures).toHaveLength(1);
+  }
 });
 
 it('clears source-specific actions and ignores unrelated progress while switching documents', async () => {

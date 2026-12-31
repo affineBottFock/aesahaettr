@@ -167,7 +167,7 @@ function indexBook(edition: Edition, name: string, download: (h: BookHeader) => 
           const source = sourceFor(book);
           const sections = copy.sections ??= sectionsFor(book);
           const links = [...(source ? [source] : []), collectionLink];
-          return { title: book.title, sections, unit: 'pages', contentLabel: 'Pages',
+          return { title: book.title, edition: id, sections, unit: 'pages', contentLabel: 'Pages',
             meta: [book.author, book.year, `${book.chapters.length} chapters`, `${sections.length} pages`].filter(Boolean).join(' · '),
             outlinePlaceholder: 'Filter chapters or pages…',
             location: { baseSpecs: bases },

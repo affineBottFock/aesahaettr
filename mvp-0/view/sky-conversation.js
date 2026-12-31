@@ -1,4 +1,4 @@
-import { conversationTurns, createInquiryNote, documentText, passageFromSelection, resolvePassage } from './sky-inquiry-record.ts';
+import { conversationTurns, createInquiryNote, documentText, passageFromSelection, replyTarget, resolvePassage } from './sky-inquiry-record.ts';
 import { appendInquiry } from './sky-ingest.ts';
 
 // A view over ordinary notes. Reading a turn never adds it to an outgoing assignment.
@@ -67,9 +67,8 @@ export function conversation(panel, { current, land, select, jobs }) {
         jobs.followUp({ sourceCid:cid, ...passage }, authorLabel, body.value, dest.value);
       } else {
         const batch = current();
-        const parent = batch.nodes.find(n => n.cid === cid).record;
-        const { subjectCids, passage, compositionCid } = parent;
-        const reply = createInquiryNote({ subjectCids, passage, compositionCid, kind:'reply', inReplyToCid:cid, authorLabel,
+        const nodes = new Map(batch.nodes.map(n => [n.cid, n]));
+        const reply = createInquiryNote({ ...replyTarget({ nodes }, nodes.get(cid)), kind:'reply', authorLabel,
           body:body.value, consultedCids:[] });
         const updated = appendInquiry(batch, reply);
         if (updated === batch) throw new Error('This reply is already in the exchange.');

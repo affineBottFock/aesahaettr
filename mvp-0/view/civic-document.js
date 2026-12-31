@@ -42,6 +42,7 @@ export function civicDocument(id, title) {
       const enacted = e.enactmentDate || String(e.year);
       return {
         title: e.title, search: true,
+        edition: bundle && (e.bundleCid || e.rawXmlSha256) ? `uk:${e.idPath}:${e.bundleCid || e.rawXmlSha256}` : undefined,
         pinTitle: 'Fly to Act in #camSphere & pin Layer-0 mints',
         syncTitle: 'Automatically fly #camSphere to the Act currently being read (on by default)',
         popoutHint: 'Open clean statute document in external tab',

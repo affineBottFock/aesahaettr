@@ -4,9 +4,8 @@ import {
 } from '../storage/cid-codec.ts';
 import { inspectSkyHtml, MAX_MEDIA_BYTES, snapshotUrl, UrlCredentialsError, type MediaManifest } from '../storage/media-pointer.ts';
 import { decodeCarV1Async, encodeCarV1Sync } from './browser-store.ts';
-import { INQUIRY_TYPE, inquiryNode, resolvePassage, type InquiryNote } from './sky-inquiry-record.ts';
+import { discussionCid, INQUIRY_TYPE, inquiryNode, resolvePassage, type DiscussionReference, type InquiryNote } from './sky-inquiry-record.ts';
 import { landRecord } from './composition.ts';
-import { referenceCid, type CheckReference } from './collection-observation.ts';
 import {
   buildConstellation, extractDagConstellation, extractUrlConstellation,
   type ConstellationEdge, type ConstellationNode, type UrlSnapshot,
@@ -329,8 +328,8 @@ export async function exportInquiryCar(batch: SkyBatch, base: Uint8Array) {
 
 // Unlike arbitrary document ingestion, this base never touches the viewer
 // server or workspace store. A fixed name makes independently opened roots agree.
-export async function referenceBatch(reference: CheckReference) {
-  const cid = referenceCid(reference);
+export async function referenceBatch(reference: DiscussionReference) {
+  const cid = discussionCid(reference);
   const blocks: Block[] = [];
   const batch = await ingestSkyBatch({ urls: [], extractLinks: false,
     files: [{ name: 'reference.json', bytes: new TextEncoder().encode(JSON.stringify(reference)) }] }, {

@@ -106,7 +106,11 @@ export function workbench(panel, { current, land, select, inspect, download, sig
     if (!editing()) return;
     if (question && question !== node.cid) slots.length = 0;
     question = node.cid;
-    if (node.record.passage && current().nodes.some(n => n.cid === node.record.subjectCids[0])) add(node.record.subjectCids[0], node.record.passage);
+    if (node.record.passage) {
+      const nodes = new Map(current().nodes.map(n => [n.cid, n]));
+      if (resolvePassage({ nodes }, node.record) !== undefined) add(node.record.subjectCids[0], node.record.passage);
+      else warn('Open the original source before assigning this passage.');
+    }
     render();
   }
   dest.onchange = () => { if (editing()) render(); else if (job) dest.value = job.receipt.destination; };

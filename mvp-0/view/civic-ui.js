@@ -593,20 +593,28 @@ export async function openStructuredDocument(ref, target = null, push = true) {
   }
 }
 
+function readerActive(page) {
+  return reader.current === page && civicState.readerOpen && !civicState.pendingRead;
+}
+
+async function discussReading(page, row, active) {
+  try {
+    const { discussReaderTarget } = await import('./sky-inquiry.js');
+    if (active() && await discussReaderTarget(page.doc, row, active)) setReaderOpen(false);
+  } catch (err) { if (active()) showToast(err.message, 4500); }
+}
+
 function renderReaderHeader() {
-  const { doc } = reader.current;
+  const page = reader.current;
+  const { doc } = page;
   const el = id => document.getElementById(id);
   el('civicActTitle').textContent = doc.title;
   const discuss = el('readerDiscuss');
-  const active = () => reader.current?.doc === doc && civicState.readerOpen && !civicState.pendingRead;
-  if (discuss && doc.reference) {
+  const active = () => readerActive(page);
+  if (discuss && (doc.reference || doc.edition)) {
     discuss.hidden = false;
-    discuss.onclick = async () => {
-      try {
-        const { discussReference } = await import('./sky-inquiry.js');
-        if (active() && await discussReference(doc.reference, active)) setReaderOpen(false);
-      } catch (err) { showToast(err.message, 4500); }
-    };
+    discuss.textContent = doc.reference ? 'Discuss reference' : 'Discuss document';
+    discuss.onclick = () => discussReading(page, undefined, active);
   }
   const check = el('readerCheckLocal');
   if (check && doc.checkLocal) {
@@ -754,7 +762,14 @@ async function loadAndRenderSectionWindow(targetUri) {
   bodyEl.innerHTML = windowHtml(page, result);
 
   // Clicking any visible clause/page focuses it and syncs the outline box.
-  bodyEl.querySelectorAll('.civic-clause').forEach((article) => {
+  bodyEl.querySelectorAll('.civic-clause').forEach((article, i) => {
+    const button = article.querySelector('.civic-discuss-btn');
+    if (button) button.onclick = () => {
+      const { section, content } = result.loaded[i];
+      focusVisibleSection(section.id, bodyEl);
+      const row = { index: windowStart + i, id: section.id, cid: section.cid, text: content.text ?? content.markdown };
+      return discussReading(page, row, () => readerActive(page) && button.isConnected && page.target === section.id);
+    };
     article.addEventListener('click', (e) => {
       if (e.target.closest('button, a, input, select')) return;
       const sel = window.getSelection?.();

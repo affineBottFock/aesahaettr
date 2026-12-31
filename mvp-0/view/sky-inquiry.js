@@ -1,11 +1,12 @@
 import { focusConstellation } from './constellation.ts';
 import { backend, listLocalCollections, localCollection, mountLocalCollection, unmountLocalCollection } from './backend.js';
 import { recognizeCollection, recognizeFolder, sourceExtensions } from './collection-sources.ts';
+import { isChecksumManifestFilename } from './pointer-utils.js';
 import { sourceLink } from './structured-reader.js';
 export { collectionSources, roomSource, sourceExtensions, routesToSources } from './collection-sources.ts';
 export { downloadSky } from './sky-inspector.js';
 import { showLocalCheck as checkDialog } from './collection-check-ui.js';
-import { referenceCid } from './collection-observation.ts';
+import { attachReading, createInquiryNote, discussionCid, readerReference, textReference } from './sky-inquiry-record.ts';
 import { appendInquiry, exportInquiryCar, MAX_SKY_CAR_BYTES, readInquiryUpdate, referenceBatch } from './sky-ingest.ts';
 import { mountSkyInspector, downloadSky } from './sky-inspector.js';
 import { state, showToast } from './state.js';
@@ -15,7 +16,6 @@ import { linkTabs } from './sky-tabs.js';
 import { workbench, example } from './sky-workbench.js';
 import { conversation } from './sky-conversation.js';
 import { witnessPanel } from './sky-witness-panel.js';
-import { createInquiryNote } from './sky-inquiry-record.ts';
 
 // Pasting never makes a network request. Only an explicit list of URLs is
 // opened; links found in prose, JSON, CARs or downloaded pages stay inert.
@@ -47,6 +47,8 @@ export function showSources(text, files, folder) {
       <button type="button" class="btn" id="clearFiles" hidden>Clear</button>
     </div>
     <div class="sky-file-list" id="fileList"></div>
+    <div class="sky-row"><button type="button" class="btn" id="discussText">Discuss text</button>
+      <small>One paste or .txt / .md file. Keep the text and filename out of the exchange.</small></div>
     <div class="sky-mounted" id="mountedCollections" hidden></div>
     </div>
     <p id="folderPreview" role="status"></p>
@@ -132,6 +134,22 @@ export function showSources(text, files, folder) {
   const preview = dialog.querySelector('#folderPreview');
   let prepared, ordinaryImport;
   const hasDraft = () => files.length || area.value.trim();
+  const discussText = dialog.querySelector('#discussText');
+  discussText.onclick = async () => {
+    if (submit.disabled) return;
+    const [file] = files, paste = area.value;
+    const active = () => dialog.open && area.value === paste && files[0] === file && files.length === (file ? 1 : 0);
+    discussText.disabled = submit.disabled = true;
+    try {
+      if (file && (files.length !== 1 || paste.trim() || !/\.(txt|md)$/i.test(file.name) || isChecksumManifestFilename(file.name))) {
+        throw Error('Choose one .txt or .md file, or paste text by itself.');
+      }
+      if ((file?.size ?? new TextEncoder().encode(paste).length) > 4 * 1024 * 1024) throw Error('Text exceeds 4 MiB.');
+      const body = file ? new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()) : paste;
+      if (active() && await discussReference(textReference(body), active, undefined, body)) closeSources();
+    } catch (err) { warning.textContent = err.message; }
+    finally { discussText.disabled = submit.disabled = false; }
+  };
   async function inspectFolder(lookup, importFiles) {
     if (!dialog.open || prepared || ordinaryImport || submit.disabled) return;
     if (hasDraft()) { warning.textContent = 'Open a collection folder by itself.'; return; }
@@ -274,10 +292,15 @@ export function showLocalCheck(target, onLanded) {
   });
 }
 
+export function discussReaderTarget(doc, row, active) {
+  const reference = !row && doc.reference ? doc.reference : readerReference(doc.edition, row);
+  return discussReference(reference, active, undefined, row?.text);
+}
+
 // One sealed source per target. Never replace another open thread or silently
 // add its other sources to a report export. Reuse a matching replay as-is.
-export async function discussReference(reference, active, note) {
-  const cid = referenceCid(reference);
+export async function discussReference(reference, active, note, text) {
+  const cid = discussionCid(reference);
   const prepared = await referenceBatch(reference);
   if (!active()) return false;
   if (!state.inquiry && !state.theatre) await openBatch([], [], false, prepared);
@@ -285,6 +308,7 @@ export async function discussReference(reference, active, note) {
   if (!state.inquiry || state.inquiry.rootCid !== prepared.batch.rootCid) {
     throw Error('Close the other sky inquiry before opening this reference.');
   }
+  if (text !== undefined) attachReading(state.inquiry.layer.graph, cid, text);
   state.inquiry.discuss(cid, note);
   return true;
 }
@@ -432,7 +456,7 @@ async function openBatch(urls, docs, demo = false, prepared) {
       <small aria-live="polite" id="liveStatus">Watch read-only or load a matching CAR.</small>
       <div class="sky-row"><button class="btn" id="writeSky" hidden aria-pressed="false">Auto-save on land</button>
       <button class="btn" id="retrySky" hidden>Save pending</button></div>
-      <small>${prepared ? 'Saves the reference and all landed notes, not the manifest or checked files.' : 'Each save includes all source files, filenames, failures and landed notes.'} No drafts or private marks.</small></div>
+      <small>${prepared ? 'Saves only the reference and all landed notes. No original texts, manifests or checked files.' : 'Each save includes all source files, filenames, failures and landed notes.'} No drafts or private marks.</small></div>
     <div class="sky-row" id="pins"><label>A<select aria-label="Trace a source"></select></label>
     <label>B<select aria-label="Compare with" disabled></select></label></div>
     <p class="warning" role="alert"></p>

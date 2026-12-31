@@ -37,7 +37,7 @@ export function timeZones(tsv: string, occupiedRoots: string[] = []) {
       const steps = path([area!, country, ...parts]);
       const bases = steps.slice(0, -1);
       const ref = { id: `tz:${zone}`, route: country, collection: name, title: zone, badge: 'Zone', preserveCamera: true,
-        load: async () => ({ title: zone, sections, location: { baseSpecs: bases },
+        load: async () => ({ title: zone, edition: `tz:${line}`, sections, location: { baseSpecs: bases },
           provenance: [['Source', 'zone1970.tab'], ['Via', country]] }) };
       return { ref, steps, bases, fields };
     });
