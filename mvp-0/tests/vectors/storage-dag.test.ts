@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -15,6 +15,8 @@ import {
   verifyWitnessSnapshotSignature,
 } from "../../storage/index.ts";
 import {
+  SUPPORTED_SIGNATURE_ALGORITHMS,
+  computeAuthorKeyId,
   generateAuthorKeyPair,
   isSignatureAlgorithmSupported,
   signMint,
@@ -33,11 +35,44 @@ function makeMint(text: string, pStart = 1009n, bases = [] as readonly typeof PE
 }
 
 describe("M8 Phase 8B — Layer-1 Append-Only IPLD Witness DAG, Wave Digests & PQ Envelopes", () => {
-  it("supports post-quantum ML-DSA-65 & SLH-DSA envelopes with zero changes to core/ v4 bytes", () => {
+  it("defaults to ML-DSA-87 and checks the snapshot key type independently of the short ID", () => {
+    const store = new WitnessDagStore();
+    const author = store.getAuthor();
+    expect(author.algorithm).toBe("ml-dsa-87");
+    expect(computeAuthorKeyId(author.publicKeyDer)).toBe(author.keyId);
+    const { snapshot } = store.appendSnapshot({ trigger: "genesis", mintCIDs: [] });
+    expect(verifyWitnessSnapshotSignature(snapshot)).toMatchObject({ signed: true, valid: true });
+    const witnessSig = {
+      ...snapshot.witnessSig!, algorithm: "ml-dsa-65" as const,
+      authorKeyId: computeAuthorKeyId(author.publicKeyDer, "ml-dsa-65"),
+    };
+    expect(verifyWitnessSnapshotSignature({ ...snapshot, witnessSig }).valid).toBe(false);
+  });
+
+  it.each(["ed25519", "ml-dsa-87"] as const)("reopens %s unchanged and refuses mismatched identity files", (algorithm) => {
+    const storeDir = mkdtempSync(join(tmpdir(), "aesa-identity-"));
+    try {
+      const first = new WitnessDagStore({ storeDir, algorithm });
+      const file = join(storeDir, "identity.json");
+      const original = readFileSync(file, "utf8");
+      if (process.platform !== "win32") expect(statSync(file).mode & 0o077).toBe(0);
+      const next = new WitnessDagStore({ storeDir });
+      expect(next.getAuthor().keyId).toBe(first.getAuthor().keyId);
+      expect(readFileSync(file, "utf8")).toBe(original);
+      const other = generateAuthorKeyPair(undefined, algorithm);
+      const mismatch = { ...JSON.parse(original), publicKeyBase64: Buffer.from(other.publicKeyDer).toString("base64") };
+      writeFileSync(file, JSON.stringify(mismatch));
+      expect(() => new WitnessDagStore({ storeDir })).toThrow(/mismatch/);
+    } finally {
+      rmSync(storeDir, { recursive: true, force: true });
+    }
+  });
+
+  it("supports all native signature suites with zero changes to core/ v4 bytes", () => {
     const m = makeMint("PQ-aesa", 2003n, [PERIOD2_ALPHABET]);
     const rawCore = serializeMint(m);
 
-    for (const alg of ["ed25519", "ml-dsa-44", "ml-dsa-65", "slh-dsa-sha2-128s"] as const) {
+    for (const alg of SUPPORTED_SIGNATURE_ALGORITHMS) {
       if (!isSignatureAlgorithmSupported(alg)) continue;
       const author = generateAuthorKeyPair(27n, alg);
       expect(author.algorithm).toBe(alg);

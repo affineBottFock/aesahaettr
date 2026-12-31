@@ -27,6 +27,48 @@ import { BrowserWitnessDagStore, encodeCarV1Sync } from "../../view/browser-stor
 import { CODEC_RAW, computeCidV1Async, encodeDagJsonBlockAsync } from "../../storage/cid-codec.ts";
 import { allocateNamedBaseMinibrot, mintAndLandPlace } from "../../view/scene.ts";
 import { ROOT_TIMELINE } from "../../core/time/index.ts";
+import { WitnessDagStore, verifyWitnessSnapshotSignature } from "../../storage/dag.ts";
+
+describe("browser witness interoperability", () => {
+  it.each(["native", "Ed25519 only"])("produces a Node-verifiable snapshot (%s)", async (mode) => {
+    const store = new BrowserWitnessDagStore();
+    const generate = vi.spyOn(crypto.subtle, "generateKey");
+    try {
+      if (mode === "Ed25519 only") {
+        generate.mockRejectedValueOnce(new DOMException("Unavailable", "NotSupportedError"));
+      }
+      await store.init();
+      expect(generate.mock.calls[0]?.[0]).toBe("ML-DSA-87");
+      const { snapshot } = await store.commitSnapshot({ mintCids: [], reason: "genesis", note: "Æ" });
+      if (mode === "Ed25519 only") expect(snapshot.witnessSig?.algorithm).toBe("ed25519");
+      else if (generate.mock.calls.length === 1) expect(snapshot.witnessSig?.algorithm).toBe("ml-dsa-87");
+      expect(verifyWitnessSnapshotSignature(snapshot)).toEqual({
+        signed: true, valid: true, authorKeyId: store.getSummary().authorKeyId,
+      });
+      expect(verifyWitnessSnapshotSignature({ ...snapshot, note: "changed" }).valid).toBe(false);
+    } finally {
+      generate.mockRestore();
+    }
+  });
+
+  it("omits the signature on signing failure and never reports unsigned peers as verified", async () => {
+    const store = new BrowserWitnessDagStore();
+    await store.init();
+    const sign = vi.spyOn(crypto.subtle, "sign").mockRejectedValueOnce(new Error("unavailable"));
+    try {
+      const { snapshot } = await store.commitSnapshot({ mintCids: [], reason: "genesis" });
+      expect(sign).toHaveBeenCalledOnce();
+      expect(snapshot).not.toHaveProperty("witnessSig");
+      expect(store.getSummary().authorKeyId).toBe("unsigned");
+      const peer = new WitnessDagStore().absorbPeerSnapshot({
+        snapshotBytes: new TextEncoder().encode(JSON.stringify(snapshot)), mintBlocks: {},
+      });
+      expect(peer.peerSigValid).toBe(false);
+    } finally {
+      sign.mockRestore();
+    }
+  });
+});
 
 describe('room consent boundaries', () => {
   it('only subscribes on browse, refuses ungranted requests and withdraws on Stop', () => {

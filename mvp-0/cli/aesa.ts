@@ -3,7 +3,7 @@
  * Headless, scriptable `aesa` CLI for Æsahættr.
  *
  * Commands (all emit clean JSON to stdout for pipes / agents / scripts, except raw binary streams):
- *   aesa mint <text> [--p 1009] [--modulus Q --residue r] [--base B0:B1[:label]] [--store dir] [--alg ed25519|ml-dsa-65]
+ *   aesa mint <text> [--p 1009] [--modulus Q --residue r] [--base B0:B1[:label]] [--store dir] [--alg name]
  *   aesa cut <text> [--profile id] [--file path] [--p 1009] [--modulus Q --residue r] [--base B0:B1[:label]] [--store dir]
  *   aesa verify <wireHex> [--modulus Q --residue r] [--store dir]
  *   aesa frame [--base B0:B1[:label]] [--maxPortals N] [--modulus Q --residue r] [--store dir]
@@ -12,7 +12,7 @@
  *   aesa export [--format json|0x84] [--base B0:B1[:label]] [--subtree] [--out file] [--store dir]
  *   aesa import <bundle.json> [--no-pin] [--store dir]
  *   aesa sync <http://peer-host:port> [--token SECRET] [--store dir]
- *   aesa serve [--port 4180] [--host 127.0.0.1] [--token SECRET] [--cors '*'] [--store dir] [--alg ed25519|ml-dsa-65]
+ *   aesa serve [--port 4180] [--host 127.0.0.1] [--token SECRET] [--cors '*'] [--store dir] [--alg name]
  *   aesa status [--store dir]
  */
 
@@ -38,7 +38,9 @@ import {
   type RelayTierId,
 } from "../relay/index.ts";
 import {
-  type SignatureAlgorithm,
+  DEFAULT_SIGNATURE_ALGORITHM,
+  SUPPORTED_SIGNATURE_ALGORITHMS,
+  parseSignatureAlgorithm,
   decodeVaultKey,
   encodeVaultKey,
   generateVaultKey,
@@ -102,11 +104,12 @@ function usage(): string {
     "  aesa index [--rebuild] [--source-sha256 HEX] [--profile ID] [--groove-l L --groove-cell C] [--modulus Q --residue r] [--store .aesa-store]",
     "  aesa announce <http://broker-host:port> [--endpoint URL] [--modulus Q --residue r] [--ttl 3600] [--token SECRET] [--store .aesa-store]",
     "  aesa discover <http://broker-host:port> [--top 5] [--min-sim 0.3] [--modulus Q --residue r] [--auto-sync] [--token SECRET] [--store .aesa-store]",
-    "  aesa serve [--port 4180] [--host 127.0.0.1] [--token SECRET] [--cors '*'] [--store .aesa-store] [--alg ed25519|ml-dsa-65]",
+    "  aesa serve [--port 4180] [--host 127.0.0.1] [--token SECRET] [--cors '*'] [--store .aesa-store] [--alg name]",
     "  aesa relay [--port 4202] [--host 127.0.0.1] [--root .aesa-relay] [--monero-rpc URL] [--monero-user U --monero-pass P] [--monero-account 0] [--monero-min-conf 1] [--phoenixd-url URL --phoenixd-pass P] [--lnbits-url URL --lnbits-key K] [--mock-rails] [--admin-token SECRET] [--public-reads] [--allow-plaintext] [--cors '*']",
     "  aesa buy-pass --relay <url> --vault <id> [--rail xmr402|l402] [--tier pass-100mb] [--poll] [--interval 5000] [--timeout 1800] [--out .aesa-pass]",
     "  aesa watch <folderDir> --relay <url> --vault <id> (--auth <header> | --auth-file <path>) (--key-file path | --key B64|HEX | --passphrase P) [--interval 5000] [--once]",
     "  aesa status [--store .aesa-store]",
+    `  --alg ${SUPPORTED_SIGNATURE_ALGORITHMS.join("|")} (new identities only; default ${DEFAULT_SIGNATURE_ALGORITHM})`,
   ].join("\n");
 }
 
@@ -176,7 +179,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const alg = (typeof flags["alg"] === "string" ? flags["alg"] : "ed25519") as SignatureAlgorithm;
+  const alg = parseSignatureAlgorithm(flags["alg"]);
 
   if (flags["key"] === true || (typeof flags["key"] === "string" && flags["key"].trim() === "")) {
     throw new Error(

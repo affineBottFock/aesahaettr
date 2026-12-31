@@ -5,6 +5,8 @@ import {
   replayAuthenticatedTimeline,
   signInvite,
   signMint,
+  signSnapshotBytes,
+  verifySnapshotEnvelope,
   verifySignedInvite,
   verifySignedMint,
 } from "../../userland/index.ts";
@@ -14,7 +16,22 @@ import { findEraNear, timelineBallsEqual } from "../../core/time/index.ts";
 import { createInvite, createMint } from "../../core/record/index.ts";
 import { bytesFromWord } from "../../core/codec/index.ts";
 
-describe("M7 #userLand thin Ed25519 authorship envelope over v4 Prüfer molecules (outside core/)", () => {
+describe("M7 #userLand authorship envelope over v4 Prüfer molecules (outside core/)", () => {
+  it("accepts untagged Ed25519 only and binds new signatures to the key's algorithm", () => {
+    const bytes = Uint8Array.of(42);
+    const legacy = generateAuthorKeyPair(undefined, "ed25519");
+    const { algorithm: _old, ...untagged } = signSnapshotBytes(bytes, legacy);
+    expect(verifySnapshotEnvelope(untagged)).toBe(true);
+    expect(verifySnapshotEnvelope({ ...untagged, algorithm: "ml-dsa-87" })).toBe(false);
+    const fresh = generateAuthorKeyPair();
+    expect(fresh.algorithm).toBe("ml-dsa-87");
+    const signed = signSnapshotBytes(bytes, fresh);
+    expect(verifySnapshotEnvelope(signed)).toBe(true);
+    const { algorithm: _tag, ...pq } = signed;
+    expect(verifySnapshotEnvelope(pq)).toBe(false);
+    expect(() => signSnapshotBytes(bytes, { ...legacy, algorithm: "ml-dsa-87" })).toThrow(/algorithm/);
+  });
+
   it("signs, verifies, and rejects tampered v4 Mint and Invite envelopes", () => {
     const alice = generateAuthorKeyPair(27n);
     expect(alice.defaultTimeline.modulus).toBe(27n);

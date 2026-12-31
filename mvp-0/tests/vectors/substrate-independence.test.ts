@@ -355,23 +355,15 @@ describe("Substrate Completeness & Observer Independence (Hardening)", () => {
       rails: [l402, xmr402],
       requireEncryptedPayloads: true,
       publicReads: false,
-      tiers: {
-        ...DEFAULT_RELAY_TIERS,
-        "pass-10mb": {
-          ...DEFAULT_RELAY_TIERS["pass-10mb"],
-          quotaBytes: 24 * 1024,
-        },
-      },
+      // Leave room for the ML-DSA witness and base64 bundle so both reach the blind-media check.
+      tiers: DEFAULT_RELAY_TIERS,
     });
     const server = relay.createServer();
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
     const passFor = (vaultId: string, proofId: string, tierId: "pass-10mb" | "pass-100mb" = "pass-10mb") => {
-      const tier =
-        tierId === "pass-10mb"
-          ? { ...DEFAULT_RELAY_TIERS["pass-10mb"], quotaBytes: 24 * 1024 }
-          : DEFAULT_RELAY_TIERS["pass-100mb"];
+      const tier = DEFAULT_RELAY_TIERS[tierId];
       return `Bearer ${issueRelayBearerPass(rootSecret, {
         ok: true,
         rail: "l402",

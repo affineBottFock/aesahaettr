@@ -91,12 +91,12 @@ describe("Track 2 — Cross-Profile Indexer & Zero-Trust Spectral Broker", () =>
     }
   });
 
-  it("verifies Ed25519 + PQ ML-DSA-65 beacons, rejects forgeries, flags concurrent divergence, and ranks by wave resonance + Prüfer compatibility", () => {
+  it("verifies Ed25519 and ML-DSA-65/87 beacons, rejects forgeries, flags concurrent divergence, and ranks by wave resonance + Prüfer compatibility", () => {
     const dirA = mkdtempSync(join(tmpdir(), "aesa-broker-a-"));
     const dirB = mkdtempSync(join(tmpdir(), "aesa-broker-b-"));
     const dirC = mkdtempSync(join(tmpdir(), "aesa-broker-c-"));
     try {
-      const storeA = new WitnessDagStore({ storeDir: dirA, algorithm: "ed25519" });
+      const storeA = new WitnessDagStore({ storeDir: dirA });
       const storeB = new WitnessDagStore({ storeDir: dirB, algorithm: "ml-dsa-65" });
       const storeC = new WitnessDagStore({ storeDir: dirC, algorithm: "ed25519" });
       const apiA = new AesaNodeApi(storeA);
@@ -130,6 +130,9 @@ describe("Track 2 — Cross-Profile Indexer & Zero-Trust Spectral Broker", () =>
         pruferHints: [{ modulus: "3", residue: "2" }],
       });
 
+      const beaconA = apiA.createBeacon({});
+      expect(beaconA.algorithm).toBe("ml-dsa-87");
+      expect(verifySpectralBeacon(beaconA).valid).toBe(true);
       expect(verifySpectralBeacon(beaconB).valid).toBe(true);
       expect(verifySpectralBeacon(beaconC).valid).toBe(true);
 

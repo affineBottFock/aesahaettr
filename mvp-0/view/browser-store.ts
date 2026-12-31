@@ -4,10 +4,10 @@
  * Implements a zero-dependency, browser-native Layer-1 IPLD Witness DAG backed by:
  *   - IndexedDB (`aesa-witness-dag-v1`) with two object stores:
  *       * `blocks` — immutable `(cid -> Uint8Array)` CIDv1 raw & dag-json blocks
- *       * `meta`   — workspace heads, Ed25519 witness keypair (Web Crypto / fallback), genesis marker
+ *       * `meta`   — workspace heads, optional Web Crypto witness keypair, genesis marker
  *   - Standard IPLD CAR v1 import & export (100% wire-compatible with `storage/car.ts`,
  *     Kubo, Helia, and the Æsahættr Node CLI `aesa export-car` / `aesa import-car`).
- *   - Web Crypto (`crypto.subtle`) SHA-256 CIDv1 verification & optional Ed25519 snapshot signing.
+ *   - Web Crypto (`crypto.subtle`) SHA-256 CIDv1 verification & optional ML-DSA-87 or Ed25519 snapshot signing.
  *   - Spectral digests (`storage/spectrum.ts`) & content-addressed media chunking.
  *
  * Zero `node:*` imports — runs inside a browser Web Worker (or main thread) with zero server trust.
@@ -43,22 +43,10 @@ import {
   computeSpectralDigest,
 } from "../storage/spectrum.ts";
 
-export type BrowserWitnessSnapshot = {
-  readonly version: 1;
-  readonly trigger: "genesis" | "mint-close" | "visit-handoff" | "witness-absorb" | "checkpoint";
-  readonly workspace: string;
-  readonly createdAt: string;
-  readonly prevCIDs: readonly string[];
-  readonly mintCIDs: readonly string[];
-  readonly spectrum: SpectralDigest;
-  readonly note?: string;
-  readonly witnessSig?: {
-    readonly algorithm: string;
-    readonly authorKeyId: string;
-    readonly authorPublicKeyBase64: string;
-    readonly signatureBase64: string;
-  };
-};
+import type { WitnessSnapshot, WitnessSignatureBlock } from "../storage/dag.ts";
+import { authorKeyIdBytes, WITNESS_SNAPSHOT_DOMAIN } from "../userland/signature-policy.ts";
+
+export type BrowserWitnessSnapshot = WitnessSnapshot;
 
 export type BrowserStoredMint = {
   readonly cid: string;
@@ -307,6 +295,7 @@ type AnyIdbStore = {
   openCursor(): AnyIdbRequest;
   put(value: unknown, key: string): AnyIdbRequest;
   get(key: string): AnyIdbRequest;
+  delete(key: string): AnyIdbRequest;
   clear(): AnyIdbRequest;
 };
 
@@ -324,6 +313,13 @@ type AnyIdbDatabase = {
 };
 
 type AnyCryptoKeyPair = { publicKey: CryptoKey; privateKey: CryptoKey };
+type BrowserSigner = Omit<WitnessSignatureBlock, "signatureBase64"> & {
+  readonly pair: AnyCryptoKeyPair;
+};
+
+function toBase64(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes));
+}
 
 class IdbKv {
   private db: AnyIdbDatabase | null = null;
@@ -417,7 +413,8 @@ class IdbKv {
     });
     await new Promise<void>((resolve, reject) => {
       const tx = this.db!.transaction(STORE_META, "readwrite");
-      tx.objectStore(STORE_META).clear();
+      // Keep both current and legacy witness keys, even if signing is temporarily unavailable.
+      tx.objectStore(STORE_META).delete("state");
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -447,7 +444,7 @@ export class BrowserWitnessDagStore {
   private baseLabels: Record<string, string> = {};
   private genesisLoaded = false;
   private witnessPubKeyHex = "";
-  private ed25519KeyPair: AnyCryptoKeyPair | null = null;
+  private signer: BrowserSigner | null = null;
   private idbAvailable = false;
 
   async init(): Promise<void> {
@@ -468,46 +465,47 @@ export class BrowserWitnessDagStore {
           this.baseLabels = { ...saved.baseLabels };
         }
       }
-      const savedKp = await this.idb.getMeta<AnyCryptoKeyPair>("ed25519-keypair");
-      if (savedKp) this.ed25519KeyPair = savedKp;
     }
-
-    if (!this.witnessPubKeyHex) {
-      await this.initWitnessIdentity();
-    }
+    await this.initWitnessIdentity();
     await this.saveState();
   }
 
   private async initWitnessIdentity(): Promise<void> {
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) return;
+    const saved = await this.idb.getMeta<AnyCryptoKeyPair>("witness-keypair") ??
+      await this.idb.getMeta<AnyCryptoKeyPair>("ed25519-keypair");
+    // A saved public identifier alone is not signing material. Never impersonate or rotate it.
+    if (!saved && this.witnessPubKeyHex) return;
     try {
-      if (globalThis.crypto?.subtle) {
-        const kp = (await globalThis.crypto.subtle.generateKey(
-          { name: "Ed25519" } as { name: string },
-          false,
-          ["sign", "verify"],
-        )) as unknown as AnyCryptoKeyPair;
-        const rawPub = new Uint8Array(await globalThis.crypto.subtle.exportKey("raw", kp.publicKey));
-        this.ed25519KeyPair = kp;
-        this.witnessPubKeyHex = bytesToHex(rawPub);
-        if (this.idbAvailable) {
-          try {
-            await this.idb.putMeta("ed25519-keypair", kp);
-          } catch {
-            // Some browsers disallow non-extractable keypair structured clone in private mode
-          }
+      let pair = saved;
+      if (!pair) {
+        try {
+          pair = await subtle.generateKey("ML-DSA-87", false, ["sign", "verify"]) as AnyCryptoKeyPair;
+        } catch (err) {
+          if (!(err instanceof Error) || err.name !== "NotSupportedError") throw err;
+          pair = await subtle.generateKey("Ed25519", false, ["sign", "verify"]) as AnyCryptoKeyPair;
         }
-        return;
       }
+      const name = pair.publicKey.algorithm.name;
+      if ((name !== "Ed25519" && name !== "ML-DSA-87") || pair.privateKey.algorithm.name !== name) return;
+      const algorithm = name === "Ed25519" ? "ed25519" : "ml-dsa-87";
+      const spki = new Uint8Array(await subtle.exportKey("spki", pair.publicKey));
+      // Keep the original raw Ed25519 identifier in browser state and bundle metadata.
+      const pubHex = name === "Ed25519"
+        ? bytesToHex(new Uint8Array(await subtle.exportKey("raw", pair.publicKey))) : bytesToHex(spki);
+      if (this.witnessPubKeyHex && this.witnessPubKeyHex !== pubHex) return;
+      const digest = await sha256Async(authorKeyIdBytes(algorithm, spki));
+      if (!saved) await this.idb.putMeta("witness-keypair", pair);
+      this.witnessPubKeyHex = pubHex;
+      this.signer = {
+        pair, algorithm, authorPublicKeyBase64: toBase64(spki),
+        authorKeyId: `${algorithm}:${bytesToHex(digest).slice(0, 16)}`,
+      };
     } catch {
-      // Fall back to deterministic random 32-byte witness identity when Ed25519 subtle isn't supported
+      // No usable/persistable Web Crypto key: local snapshots remain explicitly unsigned.
+      this.signer = null;
     }
-    const rnd = new Uint8Array(32);
-    if (globalThis.crypto?.getRandomValues) {
-      globalThis.crypto.getRandomValues(rnd);
-    } else {
-      for (let i = 0; i < rnd.length; i++) rnd[i] = Math.floor(Math.random() * 256);
-    }
-    this.witnessPubKeyHex = bytesToHex(rnd);
   }
 
   private async saveState(): Promise<void> {
@@ -609,13 +607,6 @@ export class BrowserWitnessDagStore {
     this.baseLabels = {};
     this.genesisLoaded = opts.keepGenesisFlag !== false;
     await this.idb.clearAll();
-    if (this.idbAvailable && this.ed25519KeyPair) {
-      try {
-        await this.idb.putMeta("ed25519-keypair", this.ed25519KeyPair);
-      } catch {
-        // ignore
-      }
-    }
     await this.saveState();
   }
 
@@ -741,23 +732,20 @@ export class BrowserWitnessDagStore {
     return { manifestCid: encoded.cid, manifest, leafBytes };
   }
 
-  private async signSnapshotPayload(unsignedPayload: Record<string, unknown>): Promise<string> {
-    const msg = new TextEncoder().encode(canonicalJson(unsignedPayload));
-    if (this.ed25519KeyPair && globalThis.crypto?.subtle) {
-      try {
-        const sig = await globalThis.crypto.subtle.sign(
-          { name: "Ed25519" } as { name: string },
-          this.ed25519KeyPair.privateKey,
-          msg,
-        );
-        return bytesToHex(new Uint8Array(sig));
-      } catch {
-        // fall through
-      }
+  private async signSnapshotPayload(body: Record<string, unknown>): Promise<WitnessSignatureBlock | null> {
+    if (!this.signer) return null;
+    const { pair, ...identity } = this.signer;
+    const msg = new TextEncoder().encode(WITNESS_SNAPSHOT_DOMAIN + canonicalJson(body));
+    try {
+      const subtle = globalThis.crypto.subtle;
+      const name = pair.privateKey.algorithm.name;
+      const sig = await subtle.sign(name, pair.privateKey, msg);
+      if (!await subtle.verify(name, pair.publicKey, sig, msg)) throw new Error("Witness key mismatch");
+      return { ...identity, signatureBase64: toBase64(new Uint8Array(sig)) };
+    } catch {
+      this.signer = null;
+      return null;
     }
-    // Fallback deterministic digest tag when browser WebCrypto lacks Ed25519 or crypto.subtle (non-HTTPS origin)
-    const digest = await sha256Async(msg);
-    return bytesToHex(digest);
   }
 
   async commitSnapshot(params: {
@@ -801,16 +789,8 @@ export class BrowserWitnessDagStore {
       spectrum,
       ...(params.note !== undefined ? { note: params.note } : {}),
     };
-    const sigHex = await this.signSnapshotPayload(body);
-    const snapshot: BrowserWitnessSnapshot = {
-      ...body,
-      witnessSig: {
-        algorithm: "ed25519",
-        authorKeyId: this.witnessPubKeyHex.slice(0, 16),
-        authorPublicKeyBase64: this.witnessPubKeyHex,
-        signatureBase64: sigHex,
-      },
-    };
+    const witnessSig = await this.signSnapshotPayload(body);
+    const snapshot: BrowserWitnessSnapshot = witnessSig ? { ...body, witnessSig } : body;
     const encoded = await encodeDagJsonBlockAsync(snapshot);
     await this.putBlock(encoded.cid, encoded.bytes);
     this.heads[this.activeWorkspace] = encoded.cid;
@@ -1093,7 +1073,7 @@ export class BrowserWitnessDagStore {
     return {
       storeDir: this.idbAvailable ? "IndexedDB://aesa-witness-dag-v1" : "memory://ephemeral",
       witnessPubKeyHex: this.witnessPubKeyHex,
-      authorKeyId: this.witnessPubKeyHex.slice(0, 16),
+      authorKeyId: this.signer?.authorKeyId ?? "unsigned",
       activeWorkspace: this.activeWorkspace,
       workspaces: this.listWorkspaces(),
       headCid: head,

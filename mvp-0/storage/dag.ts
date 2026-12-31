@@ -37,6 +37,10 @@ import {
   verifyMintGroove,
 } from "../core/record/index.ts";
 import {
+  DEFAULT_SIGNATURE_ALGORITHM,
+  WITNESS_SNAPSHOT_DOMAIN,
+  assertAuthorKeyPair,
+  isSignatureAlgorithm,
   type AuthorKeyPair,
   type SignatureAlgorithm,
   computeAuthorKeyId,
@@ -60,7 +64,7 @@ import {
 } from "./spectrum.ts";
 
 export const SNAPSHOT_SCHEMA_VERSION = 1 as const;
-const SNAPSHOT_SIG_DOMAIN = new TextEncoder().encode("aesa:l1:witness-snapshot:v1:");
+const SNAPSHOT_SIG_DOMAIN = new TextEncoder().encode(WITNESS_SNAPSHOT_DOMAIN);
 
 export type SnapshotTrigger =
   | "genesis"
@@ -168,10 +172,14 @@ export function verifyWitnessSnapshotSignature(snapshot: WitnessSnapshot): {
   readonly valid: boolean;
   readonly authorKeyId: string | null;
 } {
-  if (!snapshot.witnessSig) {
+  if (snapshot.witnessSig === undefined) {
     return { signed: false, valid: true, authorKeyId: null };
   }
   const { witnessSig, ...body } = snapshot;
+  if (!witnessSig || !isSignatureAlgorithm(witnessSig.algorithm) ||
+      typeof witnessSig.authorPublicKeyBase64 !== "string" || typeof witnessSig.signatureBase64 !== "string") {
+    return { signed: true, valid: false, authorKeyId: null };
+  }
   const canonicalBody = new TextEncoder().encode(canonicalJson(body));
   const pubBytes = new Uint8Array(Buffer.from(witnessSig.authorPublicKeyBase64, "base64"));
   const sigBytes = new Uint8Array(Buffer.from(witnessSig.signatureBase64, "base64"));
@@ -179,7 +187,7 @@ export function verifyWitnessSnapshotSignature(snapshot: WitnessSnapshot): {
   if (computedId !== witnessSig.authorKeyId) {
     return { signed: true, valid: false, authorKeyId: witnessSig.authorKeyId };
   }
-  const ok = verifyDomainBytes(SNAPSHOT_SIG_DOMAIN, canonicalBody, pubBytes, sigBytes);
+  const ok = verifyDomainBytes(SNAPSHOT_SIG_DOMAIN, canonicalBody, pubBytes, sigBytes, witnessSig.algorithm);
   return { signed: true, valid: ok, authorKeyId: witnessSig.authorKeyId };
 }
 
@@ -245,7 +253,7 @@ export class WitnessDagStore {
       mkdirSync(this.blocksDir, { recursive: true });
     }
 
-    this.author = opts.author ?? this.loadOrCreateIdentity(opts.algorithm ?? "ed25519");
+    this.author = opts.author ?? this.loadOrCreateIdentity(opts.algorithm ?? DEFAULT_SIGNATURE_ALGORITHM);
     this.index = this.loadOrCreateIndex(defaultWs);
     this.syncIndexSetsFromMemory();
   }
@@ -310,6 +318,7 @@ export class WitnessDagStore {
       const parsed = JSON.parse(readFileSync(this.identityPath, "utf8")) as IdentityFile;
       const publicKeyDer = new Uint8Array(Buffer.from(parsed.publicKeyBase64, "base64"));
       const privateKeyDer = new Uint8Array(Buffer.from(parsed.privateKeyBase64, "base64"));
+      assertAuthorKeyPair({ algorithm: parsed.algorithm, publicKeyDer, privateKeyDer });
       return {
         algorithm: parsed.algorithm,
         publicKeyDer,
@@ -497,7 +506,7 @@ export class WitnessDagStore {
   private atomicWriteFile(targetPath: string, data: string | Uint8Array): void {
     const tmpPath = `${targetPath}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
     try {
-      writeFileSync(tmpPath, data);
+      writeFileSync(tmpPath, data, { flag: "wx", mode: targetPath === this.identityPath ? 0o600 : 0o666 });
       renameSync(tmpPath, targetPath);
     } catch (err) {
       try {
@@ -784,7 +793,7 @@ export class WitnessDagStore {
 
       return {
         peerCid,
-        peerSigValid: sigCheck.valid,
+        peerSigValid: sigCheck.signed && sigCheck.valid,
         localAbsorbSnapshot,
       };
     });

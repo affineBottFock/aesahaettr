@@ -6,7 +6,7 @@
  *   - `core/` remains 100% hash-free, key-free, identity-free, and pure-`bigint`.
  *   - Raw v4 `Mint` molecules `|p, a⟩` carry NO timeline or owner tag.
  *   - `#userLand` wraps raw v4 `serializeMint` / `serializeInvite` / Layer-1 snapshot bytes
- *     with an algorithm-tagged signature (`ed25519`, post-quantum `ml-dsa-44`, `ml-dsa-65`,
+ *     with an algorithm-tagged signature (`ed25519`, post-quantum `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`,
  *     or `slh-dsa-sha2-128s` via Node 24's native `node:crypto`) so observers can swap to
  *     or pair with PQ signatures with ZERO changes to `core/`.
  *   - `deriveTimelineBallFromPubKey(pubKeySpkiDer, modulus)`: deterministically maps an
@@ -41,31 +41,21 @@ import {
   inTimelineBall,
 } from "../core/time/index.ts";
 
+import {
+  DEFAULT_SIGNATURE_ALGORITHM,
+  authorKeyIdBytes,
+  isSignatureAlgorithm,
+  parseSignatureAlgorithm,
+  type SignatureAlgorithm,
+} from "./signature-policy.ts";
+export * from "./signature-policy.ts";
+
 export const ENVELOPE_VERSION = 2 as const;
 
 /** Default odd prime-power modulus for derived peer `#userLand` lenses (`3^10 = 59,049`, 39,366 unit residues). */
 export const DEFAULT_USERLAND_MODULUS = 59049n; // 3^10
 
-/**
- * Supported signature algorithms in `#userLand` & Layer 1 witness snapshots.
- * Defaults to `ed25519` for compact demos; post-quantum FIPS 204 (`ml-dsa-44`, `ml-dsa-65`)
- * and FIPS 205 (`slh-dsa-sha2-128s`) are first-class drop-ins on Node 24+.
- */
-export type SignatureAlgorithm =
-  | "ed25519"
-  | "ml-dsa-44"
-  | "ml-dsa-65"
-  | "slh-dsa-sha2-128s";
-
-export const SUPPORTED_SIGNATURE_ALGORITHMS: readonly SignatureAlgorithm[] = [
-  "ed25519",
-  "ml-dsa-44",
-  "ml-dsa-65",
-  "slh-dsa-sha2-128s",
-];
-
 export type AuthorKeyPair = {
-  /** Signature scheme tag (`ed25519` | `ml-dsa-44` | `ml-dsa-65` | `slh-dsa-sha2-128s`). */
   readonly algorithm: SignatureAlgorithm;
   /** DER-encoded SPKI public key bytes. */
   readonly publicKeyDer: Uint8Array;
@@ -104,16 +94,18 @@ function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
 /** Stable observer fingerprint (`sha256("aesa:key:" || alg || ":" || spkiDer)`). */
 export function computeAuthorKeyId(
   publicKeyDer: Uint8Array,
-  algorithm: SignatureAlgorithm = "ed25519",
+  algorithm?: SignatureAlgorithm,
 ): string {
-  const h = createHash("sha256");
-  h.update(`aesa:key:${algorithm}:`);
-  h.update(publicKeyDer);
-  return `${algorithm}:${h.digest("hex").slice(0, 16)}`;
+  const alg = algorithm ?? parseSignatureAlgorithm(createPublicKey({
+    key: Buffer.from(publicKeyDer), format: "der", type: "spki",
+  }).asymmetricKeyType);
+  const digest = createHash("sha256").update(authorKeyIdBytes(alg, publicKeyDer)).digest("hex");
+  return `${alg}:${digest.slice(0, 16)}`;
 }
 
 /** Check whether the current Node runtime supports a given signature algorithm natively. */
 export function isSignatureAlgorithmSupported(algorithm: SignatureAlgorithm): boolean {
+  if (!isSignatureAlgorithm(algorithm)) return false;
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     generateKeyPairSync(algorithm as any);
@@ -125,12 +117,13 @@ export function isSignatureAlgorithmSupported(algorithm: SignatureAlgorithm): bo
 
 /**
  * Generate a fresh author identity + its default derived Prüfer `TimelineBall`.
- * Supports `"ed25519"` (default), `"ml-dsa-44"`, `"ml-dsa-65"`, and `"slh-dsa-sha2-128s"`.
+ * No fallback if the runtime cannot generate the requested key.
  */
 export function generateAuthorKeyPair(
   modulus: bigint = DEFAULT_USERLAND_MODULUS,
-  algorithm: SignatureAlgorithm = "ed25519",
+  algorithm: SignatureAlgorithm = DEFAULT_SIGNATURE_ALGORITHM,
 ): AuthorKeyPair {
+  parseSignatureAlgorithm(algorithm);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { publicKey, privateKey } = generateKeyPairSync(algorithm as any);
   const publicKeyDer = new Uint8Array(
@@ -148,6 +141,15 @@ export function generateAuthorKeyPair(
   };
 }
 
+/** Check persisted key material before attributing any new records to this identity. */
+export function assertAuthorKeyPair(author: Pick<AuthorKeyPair, "algorithm" | "privateKeyDer" | "publicKeyDer">): void {
+  const key = createPrivateKey({ key: Buffer.from(author.privateKeyDer), format: "der", type: "pkcs8" });
+  if (!isSignatureAlgorithm(author.algorithm) || key.asymmetricKeyType !== author.algorithm ||
+      !createPublicKey(key).export({ format: "der", type: "spki" }).equals(author.publicKeyDer)) {
+    throw new Error("Witness identity algorithm or public/private key mismatch");
+  }
+}
+
 /** Sign arbitrary domain-separated bytes with any supported `AuthorKeyPair` (Ed25519 / ML-DSA / SLH-DSA). */
 export function signDomainBytes(
   domain: Uint8Array,
@@ -159,6 +161,9 @@ export function signDomainBytes(
     format: "der",
     type: "pkcs8",
   });
+  if (!isSignatureAlgorithm(author.algorithm) || privKey.asymmetricKeyType !== author.algorithm) {
+    throw new Error("Signing key does not match the declared algorithm");
+  }
   const msg = concatBytes(domain, payload);
   return new Uint8Array(sign(null, msg, privKey));
 }
@@ -169,6 +174,7 @@ export function verifyDomainBytes(
   payload: Uint8Array,
   authorPublicKey: Uint8Array,
   signature: Uint8Array,
+  algorithm?: SignatureAlgorithm,
 ): boolean {
   try {
     const pubKey = createPublicKey({
@@ -176,6 +182,8 @@ export function verifyDomainBytes(
       format: "der",
       type: "spki",
     });
+    if (!isSignatureAlgorithm(pubKey.asymmetricKeyType) ||
+        (algorithm !== undefined && pubKey.asymmetricKeyType !== algorithm)) return false;
     const msg = concatBytes(domain, payload);
     return verify(null, msg, pubKey, signature);
   } catch {
@@ -260,10 +268,16 @@ export function signSnapshotBytes(
   };
 }
 
+function verifyEnvelopeSignature(domain: Uint8Array, env: SignedEnvelope): boolean {
+  // Only the original Ed25519 envelopes predate algorithm tags.
+  const algorithm = env.algorithm === undefined ? "ed25519" : env.algorithm;
+  return verifyDomainBytes(domain, env.payload, env.authorPublicKey, env.signature, algorithm);
+}
+
 /** Verify a `SignedEnvelope` for canonical Layer-1 snapshot bytes. */
 export function verifySnapshotEnvelope(env: SignedEnvelope): boolean {
   if (env.version !== ENVELOPE_VERSION || env.kind !== "snapshot") return false;
-  return verifyDomainBytes(SNAPSHOT_DOMAIN, env.payload, env.authorPublicKey, env.signature);
+  return verifyEnvelopeSignature(SNAPSHOT_DOMAIN, env);
 }
 
 export type VerifiedSignedMint = {
@@ -307,12 +321,7 @@ export function verifySignedMint(
     };
   }
 
-  const signatureValid = verifyDomainBytes(
-    MINT_DOMAIN,
-    env.payload,
-    env.authorPublicKey,
-    env.signature,
-  );
+  const signatureValid = verifyEnvelopeSignature(MINT_DOMAIN, env);
 
   let mint: Mint | null = null;
   let grooveConsistent = false;
@@ -342,12 +351,7 @@ export function verifySignedInvite(env: SignedEnvelope): {
   if (env.version !== ENVELOPE_VERSION || env.kind !== "invite") {
     return { signatureValid: false, inGroove: false, invite: null };
   }
-  const signatureValid = verifyDomainBytes(
-    INVITE_DOMAIN,
-    env.payload,
-    env.authorPublicKey,
-    env.signature,
-  );
+  const signatureValid = verifyEnvelopeSignature(INVITE_DOMAIN, env);
 
   let invite: Invite | null = null;
   let inGroove = false;

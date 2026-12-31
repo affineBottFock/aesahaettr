@@ -47,7 +47,7 @@ import {
   decodeMediaLeafPointer,
   isEmptyVisitMint,
 } from "../storage/index.ts";
-import { isEncryptedPayload, type SignatureAlgorithm } from "../userland/index.ts";
+import { DEFAULT_SIGNATURE_ALGORITHM, isEncryptedPayload, type SignatureAlgorithm } from "../userland/index.ts";
 import {
   DEFAULT_RELAY_TIERS,
   L402PaymentRail,
@@ -119,7 +119,7 @@ export type BlindRelayOptions = {
   readonly publicReads?: boolean;
   /** Optional operator admin Bearer token (for local ops/testing/comped vaults). */
   readonly adminToken?: string;
-  /** Relay witness signature algorithm (default: ed25519). */
+  /** Witness signature algorithm for new relay stores. */
   readonly algorithm?: SignatureAlgorithm;
   /** CORS origin header (optional). */
   readonly corsOrigin?: string;
@@ -279,7 +279,7 @@ export class BlindWitnessRelay {
     this.#requireEncrypted = opts.requireEncryptedPayloads ?? true;
     this.#publicReads = opts.publicReads ?? false;
     this.#adminToken = opts.adminToken;
-    this.#algorithm = opts.algorithm ?? "ed25519";
+    this.#algorithm = opts.algorithm ?? DEFAULT_SIGNATURE_ALGORITHM;
     this.#corsOrigin = opts.corsOrigin;
     this.#maxBodyBytes = opts.maxBodyBytes ?? 32 * 1024 * 1024;
 

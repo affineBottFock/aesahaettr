@@ -12,10 +12,10 @@ Start a headless node backed by any `.aesa-store` directory:
 
 ```bash
 cd mvp-0
-npm run api -- --port 4180 --store .aesa-store --alg ed25519 --token "$AESA_API_TOKEN"
-# Post-quantum signing:
-npm run api -- --port 4180 --store .aesa-store --alg ml-dsa-65
+npm run api -- --port 4180 --store .aesa-store --token "$AESA_API_TOKEN"
 ```
+
+New stores default to `ml-dsa-87` (FIPS 204). Use a current Node 24 release with native ML-DSA support. `--alg` selects a key **only when creating an identity**. Check `aesa status --store .aesa-store` for the actual algorithm. To migrate, start a separate store, authenticate its new public key with peers and retain the old store for history. A new workspace in the same store is not a key rotation. Protect `identity.json`: it contains the unencrypted private key. New files use mode `0600` on POSIX; check permissions on older stores.
 
 ### REST v1 Endpoints
 
@@ -76,7 +76,7 @@ npm run aesa -- ipfs-push <http://127.0.0.1:5001> [--store dir]
 npm run aesa -- ipfs-pull <rootCid> [--gateway https://ipfs.io | --kubo http://127.0.0.1:5001] [--store dir]
 npm run aesa -- mesh [--listen /ip4/0.0.0.0/tcp/0] [--bootstrap <multiaddr>] [--mdns] [--min-sim 0.2] [--http-port 4180] [--store dir]
 npm run aesa -- sync <http://peer-host:port> [--token <secret>] [--store dir]
-npm run aesa -- serve [--host 127.0.0.1] [--port 4180] [--token <secret>] [--cors <origin>] [--store dir] [--alg ed25519|ml-dsa-65]
+npm run aesa -- serve [--host 127.0.0.1] [--port 4180] [--token <secret>] [--cors <origin>] [--store dir] [--alg ml-dsa-87|ml-dsa-65|ml-dsa-44|slh-dsa-sha2-128s|ed25519]
 npm run aesa -- relay [--host 127.0.0.1] [--port 4202] [--root .aesa-relay] [--admin-token <secret>] [--public-reads] [--allow-plaintext] [--cors <origin>]
 npm run aesa -- watch <folderDir> --relay <url> --vault <id> --auth <L402|XMR402|Bearer header> (--key-file path | --key <b64url> | --passphrase <pw>) [--interval 5000] [--once]
 ```

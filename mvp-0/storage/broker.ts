@@ -5,7 +5,7 @@
  *   - Nodes publish compact signed `SpectralBeacon` announcements containing ONLY:
  *       `headCid`, `workspace`, `SpectralDigest` (12-harmonic wave header), optional Prüfer
  *       lens hints, reachable endpoints (HTTP URLs and/or libp2p multiaddrs), TTL, and a
- *       cryptographic signature (`ed25519`, `ml-dsa-44`, `ml-dsa-65`, or `slh-dsa-sha2-128s`).
+ *       cryptographic signature using the store's witness key.
  *   - Every beacon is self-verifying via `verifySpectralBeacon()`. Forged, tampered, or
  *     expired beacons are rejected locally.
  *   - `SpectralBroker` indexes active peers per `(authorKeyId, workspace)`, flags
@@ -18,6 +18,7 @@
 import { type TimelineBall, createTimelineBall, intersectTimelines } from "../core/time/index.ts";
 import {
   type AuthorKeyPair,
+  isSignatureAlgorithm,
   type SignatureAlgorithm,
   computeAuthorKeyId,
   signDomainBytes,
@@ -143,6 +144,9 @@ export function verifySpectralBeacon(
     return { valid: false, expired, reason: "Invalid base64 key or signature" };
   }
 
+  if (!isSignatureAlgorithm(beacon.algorithm)) {
+    return { valid: false, expired, reason: "Unsupported beacon signature algorithm" };
+  }
   const computedId = computeAuthorKeyId(pubBytes, beacon.algorithm);
   if (computedId !== beacon.authorKeyId) {
     return { valid: false, expired, reason: "authorKeyId does not match public key" };
@@ -150,7 +154,7 @@ export function verifySpectralBeacon(
 
   const { signatureBase64: _sig, ...body } = beacon;
   const canonical = new TextEncoder().encode(canonicalJson(body));
-  const sigOk = verifyDomainBytes(BEACON_SIG_DOMAIN, canonical, pubBytes, sigBytes);
+  const sigOk = verifyDomainBytes(BEACON_SIG_DOMAIN, canonical, pubBytes, sigBytes, beacon.algorithm);
   if (!sigOk) {
     return { valid: false, expired, reason: "Invalid cryptographic signature" };
   }

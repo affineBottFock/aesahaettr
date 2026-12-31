@@ -5,12 +5,12 @@
  * Usage:
  *   node --experimental-strip-types api/server.ts \
  *     [--port 4180] [--host 127.0.0.1] [--store .aesa-store] \
- *     [--alg ed25519|ml-dsa-65] [--token SECRET] [--cors '*']
+ *     [--alg ml-dsa-87|ml-dsa-65|ml-dsa-44|slh-dsa-sha2-128s|ed25519] [--token SECRET] [--cors '*']
  */
 
 import { resolve } from "node:path";
 import { WitnessDagStore } from "../storage/index.ts";
-import type { SignatureAlgorithm } from "../userland/index.ts";
+import { parseSignatureAlgorithm } from "../userland/index.ts";
 import { AesaNodeApi, createAesaApiServer } from "./service.ts";
 
 function argVal(flag: string): string | undefined {
@@ -21,7 +21,7 @@ function argVal(flag: string): string | undefined {
 const port = Number(argVal("--port") ?? process.env["PORT"] ?? 4180);
 const host = argVal("--host") ?? process.env["AESA_HOST"] ?? "127.0.0.1";
 const storeDir = resolve(argVal("--store") ?? process.env["AESA_STORE"] ?? ".aesa-store");
-const alg = (argVal("--alg") ?? "ed25519") as SignatureAlgorithm;
+const alg = parseSignatureAlgorithm(process.argv.includes("--alg") ? argVal("--alg") ?? "" : undefined);
 const bearerToken = argVal("--token") ?? process.env["AESA_API_TOKEN"] ?? undefined;
 const corsOrigin = argVal("--cors") ?? process.env["AESA_CORS_ORIGIN"] ?? undefined;
 

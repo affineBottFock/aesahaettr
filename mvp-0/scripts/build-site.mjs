@@ -7,7 +7,7 @@
  *                                  + `userland/cut-pure.ts` + `session/projection.ts` + IndexedDB
  *                                  IPLD Witness DAG & CAR v1 codec, zero `node:*` imports)
  *   - `site/viewer/{app,backend,lorentz,render2d,render3d,state,ui,wasm-client}.js` + `styles.css`
- *   - `site/genesis.car`          (curated, Ed25519-signed IPLD CAR v1 initial sky)
+ *   - `site/genesis.car`          (curated, witness-signed IPLD CAR v1 initial sky)
  *   - `site/aesa-verifier.wasm`   (synced from `bend/wasm/aesa-verifier.wasm` + `.sha256`)
  *
  * Run via: `npm run build:site`
