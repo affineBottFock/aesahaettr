@@ -1,6 +1,7 @@
 // The portable reader's JSON stays in this tab. A path is a membership, not
 // part of the document (or the bytes of its sky anchor).
 import { sha256Async } from '../storage/cid-codec.ts';
+import { readerReference } from './sky-inquiry-record.ts';
 import { projectCollection, siblingStep, type CollectionMount } from './collection-sky.ts';
 import { MAX_CATALOG_ITEMS, MAX_ITEM_BYTES } from './swarm-protocol.ts';
 import { allocateNamedBaseMinibrot, mintAndLandPlace, type BasePairSpec, type LandedMintPacket } from './scene.ts';
@@ -358,7 +359,14 @@ function collection(editions: Edition[], paths: readonly ReadingPath[], containe
     }
     return hits.sort((a, b) => a.rank - b.rank).slice(0, limit);
   }
+  // A reference must never take the download branch of a remote room item.
+  const localEditions = new Map(entries.map(e => [readerReference(e.id).documentCid, e]));
+  function localEdition(documentCid: string) {
+    const entry = localEditions.get(documentCid);
+    if (!entry?.available()) return;
+    return entry.reference(entry.route, entry.baseSpecs);
+  }
   const pathCount = containers.length - 1;
   const summary = `${bookCount} book${bookCount === 1 ? '' : 's'} · ${pathCount} reading path${pathCount === 1 ? '' : 's'}`;
-  return { name, mount, search, swarmItems, verified, localCopy, credit, summary, bookCount, pathCount, memberships: entries.length };
+  return { name, mount, search, swarmItems, verified, localCopy, localEdition, credit, summary, bookCount, pathCount, memberships: entries.length };
 }

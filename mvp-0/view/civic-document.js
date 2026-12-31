@@ -58,6 +58,7 @@ export function civicDocument(id, title) {
             id: ref.canonicalUri, group: ref.partTitle, title: ref.title || '',
             outlineTitle: ref.title || ref.localId, shortLabel: `${schedule ? 'Sch ' : '§'}${number}`,
             label: `${schedule ? 'Schedule' : 'Section'} ${number}`, cid: ref.sectionBlockCid,
+            cached: () => sectionCache.has(ref.sectionBlockCid),
             read: () => readSection(ref, e, bundle),
           };
         }),

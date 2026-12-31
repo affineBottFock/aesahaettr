@@ -90,6 +90,14 @@ Reopening the same library leaves its offers alone. Replacing it with a differen
 
 ---
 
+### Follow a reference without sending the source
+
+Choose **Copy reference** on a document, page, clause, manifest entry or Sky card. For a passage, select words in the Sky card and choose **Copy selection reference**. On a question, **Copy reference** addresses the note itself; **Copy passage reference** addresses the original words without the note. Paste the `aesa:1:` address in **Search** (Ctrl/⌘+K) and press Enter. It is a local lookup, not a web URL or a request to join a discussion.
+
+The other reader needs the matching book mounted or already downloaded, the exact manifest mounted, the Act and clause already opened in this tab, or the same standalone text open via **Discuss text**. A note address requires the record in the loaded inquiry. Missing material is reported, never downloaded by following an address. A reader address carries commitments, positions and optional UTF-16 offsets, not the title, path, words or conversation. Someone with a candidate copy can test for a match.
+
+**Open in reader** on a question returns to the referenced section and highlights the exact range. A highlighted Markdown clause shows its source spelling so formatting cannot move the selection. Standalone text opens on the Sky card instead. Note counts on **Discuss** and in the outline reflect direct subjects in the currently loaded inquiry, including replies, not a search for public discussions.
+
 ### Discuss the same passage from two copies
 
 Open a Many Copies page or UK clause and choose **Discuss** beside it. **Discuss document** in the header addresses the whole edition instead. For a standalone UTF-8 `.txt` or `.md` file or paste, use **Sources → Discuss text** instead of **Land sources**. The text stays in this tab. Select words on the Sky card, choose **Ask about selection**, then **Land note**.

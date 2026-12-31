@@ -34,9 +34,9 @@ function text(value: string, max: number) {
   return value.trim();
 }
 
-function passageRange(range: NonNullable<InquiryNote['passage']>, subjects: string[]) {
+function passageRange(range: NonNullable<InquiryNote['passage']>, subjects?: string[]) {
   const { startUtf16, endUtf16 } = range ?? {};
-  if (subjects.length !== 1 || !Number.isSafeInteger(startUtf16) || !Number.isSafeInteger(endUtf16) ||
+  if ((subjects && subjects.length !== 1) || !Number.isSafeInteger(startUtf16) || !Number.isSafeInteger(endUtf16) ||
       startUtf16 < 0 || endUtf16 <= startUtf16) throw new Error('Expected a nonempty passage on one document or note');
   return { startUtf16, endUtf16 };
 }
@@ -80,6 +80,41 @@ export function discussionCid(ref: DiscussionReference) {
   }
   if (canonicalJson(ref) !== canonicalJson(expected)) throw Error('Unexpected reader reference fields.');
   return computeDagJsonCid(expected);
+}
+
+/** A record address may carry a self-checking locator, never a note or source body. */
+export type PortableTarget = { cid: string; reference?: DiscussionReference; passage?: InquiryNote['passage'] };
+export function portableAddress(target: PortableTarget) {
+  const id = cid(target.cid);
+  const { reference, passage } = target;
+  if (reference && discussionCid(reference) !== id) throw Error('Reference does not match the record address.');
+  if (passage) {
+    passageRange(passage, [id]);
+    if (reference && (reference.type !== READER_REFERENCE || !reference.section || passage.endUtf16 > reference.section.length)) {
+      throw Error('Invalid passage for this reference.');
+    }
+  }
+  const locator = reference ? ':' + canonicalJson(reference) : '';
+  return `aesa:1:${id}${passage ? `:${passage.startUtf16}:${passage.endUtf16}` : ''}${locator}`;
+}
+
+export function parseAddress(input: string): PortableTarget {
+  const match = input.length <= 1024 && /^aesa:1:([a-z2-7]{61})(?::(\d+):(\d+))?(?::(\{.*\}))?$/.exec(input);
+  if (!match) throw Error('Invalid Æsa reference.');
+  const [, id, start, end, locator] = match;
+  const target = { cid: id!, ...(locator ? { reference: JSON.parse(locator) } : {}),
+    ...(start ? { passage: { startUtf16: Number(start), endUtf16: Number(end) } } : {}) };
+  if (portableAddress(target) !== input) throw Error('Noncanonical Æsa reference.');
+  return target;
+}
+
+// Check the original source before projecting a range into a reader or textarea.
+export function verifySelection(text: string, passage: NonNullable<InquiryNote['passage']>) {
+  passageRange(passage);
+  checkRange(text, passage);
+  if ([passage.startUtf16, passage.endUtf16].some(i => text.slice(i - 1, i + 1) === '\r\n')) {
+    throw Error('Selection splits a line ending.');
+  }
 }
 
 // Keep local text out of record, metadata, raw JSON, tab messages and exports.

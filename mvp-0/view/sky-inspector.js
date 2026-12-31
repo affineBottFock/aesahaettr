@@ -1,10 +1,19 @@
 import { compareSkyRecords, revisionGroups, searchConstellation } from './sky-inspect.ts';
-import { createInquiryNote, documentText, INQUIRY_TYPE, passageFromSelection, READER_REFERENCE, replyTarget, resolvePassage } from './sky-inquiry-record.ts';
+import { createInquiryNote, documentText, INQUIRY_TYPE, passageFromSelection, portableAddress, READER_REFERENCE, replyTarget, resolvePassage, verifySelection } from './sky-inquiry-record.ts';
+import { showToast } from './state.js';
 import { appendInquiry } from './sky-ingest.ts';
 import { compose, compareCompositions, replayInquiryLayout, landRecord } from './composition.ts';
 import { buildConstellation } from './constellation.ts';
 import { REFERENCE_TYPE, referenceCid } from './collection-observation.ts';
 import { listLocalCollections, localCollection } from './backend.js';
+
+export async function copyReference(target) {
+  const address = portableAddress(target);
+  try {
+    await navigator.clipboard.writeText(address);
+    showToast('Reference copied. Paste in Search (Ctrl/⌘+K).', 3500);
+  } catch { window.prompt('Copy this reference, then paste in Search (Ctrl/⌘+K):', address); }
+}
 
 export function downloadSky(data, type, name) {
   const link = document.createElement('a');
@@ -183,7 +192,7 @@ export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, si
       return true;
     } catch (err) { p.append(err.message); return false; }
   }
-  function documentReader(card, cid, text, isNote) {
+  function documentReader(card, cid, text, isNote, reference) {
     const reader = document.createElement('textarea');
     reader.readOnly = true; reader.rows = isNote ? 1 : 10; reader.value = text;
     reader.setAttribute('aria-label', isNote ? 'Inquiry text' : 'Document text');
@@ -199,9 +208,15 @@ export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, si
       passageFromSelection(text, reader.selectionStart, reader.selectionEnd)));
     const follow = button(card, 'Ask worker about selection', () => chat.compose(cid,
       passageFromSelection(text, reader.selectionStart, reader.selectionEnd)));
-    ask.disabled = add.disabled = follow.disabled = true;
+    const copy = button(card, 'Copy selection reference', () => {
+      const passage = passageFromSelection(text, reader.selectionStart, reader.selectionEnd);
+      try { verifySelection(text, passage); }
+      catch (err) { return showToast(err.message); }
+      return copyReference({ cid, reference, passage });
+    });
+    copy.disabled = ask.disabled = add.disabled = follow.disabled = true;
     reader.onselect = reader.onselectionchange = reader.onkeyup = reader.onpointerup = () => {
-      ask.disabled = add.disabled = follow.disabled = !batch.rootCid || reader.selectionStart === reader.selectionEnd;
+      copy.disabled = ask.disabled = add.disabled = follow.disabled = !batch.rootCid || reader.selectionStart === reader.selectionEnd;
     };
     return ({ startUtf16, endUtf16 }) => {
       reader.focus();
@@ -232,10 +247,20 @@ export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, si
     if (meta.headings?.length) line(meta.headings.join(' · '), 'p', info);
     const text = documentText(node);
     const reader = node.kind === READER_REFERENCE;
+    const locator = reader || node.kind === REFERENCE_TYPE ? record : undefined;
+    button(card, 'Copy reference', () => copyReference({ cid, reference: locator }));
+    const subject = note?.subjectCids.length === 1 ? layer.graph.nodes.get(note.subjectCids[0]) : node;
+    if (subject?.kind === READER_REFERENCE) {
+      const target = { cid: subject.cid, reference: subject.record, passage: note?.passage };
+      if (note?.passage) button(card, 'Copy passage reference', () => copyReference(target));
+      button(card, 'Open in reader', () => window.dispatchEvent(new CustomEvent('aesa:follow-reference', {
+        detail: portableAddress(target),
+      })));
+    }
     if (reader) {
       line(`Document: ${record.documentCid}`, 'small', info);
       if (record.section) line(text === undefined
-        ? 'Text not included. Open the same section or text separately, then use Load update with this CAR.'
+        ? 'No text attached. Open in reader checks for an exact local copy without downloading.'
         : 'Local text only. Selections share offsets, not quotes. Anything you write in a note travels with it.', 'small');
       else line('Whole document reference. Choose Discuss on a section to ask about specific words.', 'small');
     }
@@ -269,7 +294,7 @@ export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, si
         if (gaps) line('Reported gaps (end excluded):\n' + gaps.map(([n, start, length]) => `Entry ${n + 1} [${start}, ${start + length})`).join('\n'), 'small');
       }
     }
-    if (text !== undefined) revealPassage = documentReader(card, cid, text, !!note);
+    if (text !== undefined) revealPassage = documentReader(card, cid, text, !!note, locator);
     if (note) {
       line('Unsigned author label', 'small', info);
       for (const [ref] of note.body.matchAll(/(?:^|(?<=\s))#m=[a-f0-9]{4,}(?=\s|$)/gi)) {

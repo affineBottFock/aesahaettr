@@ -9,6 +9,7 @@ import {
   escHtml,
   formatSectionMarkdown,
   headerLinksHtml,
+  highlightPassage,
   outlineHtml,
   provenanceHtml,
   relationsHtml,
@@ -36,7 +37,7 @@ let closeLocalCheck;
 function clearLocalCheck() {
   closeLocalCheck?.();
   closeLocalCheck = null;
-  for (const id of ['readerCheckLocal', 'readerDiscuss']) {
+  for (const id of ['readerCheckLocal', 'readerDiscuss', 'readerCopy']) {
     const button = document.getElementById(id);
     if (button) { button.hidden = true; button.onclick = null; }
   }
@@ -208,7 +209,7 @@ function updatePaletteControls() {
     button.setAttribute('aria-pressed', String(key === mode));
   }
   const input = document.getElementById('civicPaletteInput');
-  input.placeholder = scope?.placeholder ?? (collection ? `Search ${collection}…` : 'Title, file, passage, base or star…');
+  input.placeholder = scope?.placeholder ?? (collection ? `Search ${collection}…` : 'Title, file, passage, star or aesa: reference…');
   document.getElementById('civicPaletteYearWrap').style.display = scope?.year ? 'flex' : 'none';
   if (!scope?.year) document.getElementById('civicPaletteYear').value = '';
   const more = document.getElementById('civicSearchMoreBtn');
@@ -285,6 +286,13 @@ async function runPaletteQuery(deeper = false) {
   const current = () => querySeq === civicState.querySeq;
   const meta = document.getElementById('civicPaletteMeta');
   const q = document.getElementById('civicPaletteInput').value.trim();
+  if (/^aesa:/i.test(q)) {
+    document.getElementById('civicSearchMoreBtn').disabled = true;
+    meta.textContent = 'Reference · local lookup only. No downloads.';
+    civicState.paletteResults = [{ kind: 'address', title: 'Open reference', badge: 'This tab', address: q }];
+    renderPaletteResults();
+    return;
+  }
   const scope = indexMode();
   const year = scope?.year ? document.getElementById('civicPaletteYear').value.trim() : '';
   const more = document.getElementById('civicSearchMoreBtn');
@@ -359,6 +367,7 @@ function renderPaletteResults(status) {
 async function activatePaletteIndex(idx) {
   const item = civicState.paletteResults[idx];
   if (!item) return;
+  if (item.kind === 'address') return followAddress(item.address, () => civicState.paletteResults[idx] === item);
   setPaletteOpen(false);
   await openMatch(item);
 }
@@ -535,7 +544,29 @@ export function openCivicAct(idPath, targetSectionUri = null, pushHistory = true
   return openStructuredDocument(civicDocument(idPath), targetSectionUri, pushHistory);
 }
 
-export async function openStructuredDocument(ref, target = null, push = true) {
+export async function followAddress(address, active = () => true) {
+  const seq = civicState.loadingSeq;
+  const inquiry = state.inquiry;
+  const current = () => active() && seq === civicState.loadingSeq && inquiry === state.inquiry;
+  try {
+    const { resolveAddress } = await import('./sky-inquiry.js');
+    if (!current()) return;
+    const hit = await resolveAddress(address, reader.localPages());
+    if (!current() || (hit.mount && localCollection(hit.mount.name) !== hit.mount)) return;
+    if (civicState.paletteOpen) setPaletteOpen(false);
+    if (hit.lens) {
+      if (civicState.readerOpen) setReaderOpen(false);
+      return hit.lens.reveal(hit.cid, hit.passage);
+    }
+    return openStructuredDocument(hit.ref, hit.target, true, hit);
+  } catch (err) {
+    if (!current()) return;
+    if (civicState.paletteOpen) document.getElementById('civicPaletteMeta').textContent = err.message;
+    else showToast(err.message, 6000);
+  }
+}
+
+export async function openStructuredDocument(ref, target = null, push = true, hit) {
   clearLocalCheck();
   if (civicState.pendingRead?.ref.id !== ref.id) civicState.loadingLastDetail?.cancel?.();
   const seq = ++civicState.loadingSeq;
@@ -559,7 +590,7 @@ export async function openStructuredDocument(ref, target = null, push = true) {
     updateCivicLoadingDisplay();
 
     const remote = ref.remote;
-    const page = await reader.open(ref, target, push);
+    const page = await reader.open(ref, target, push, hit?.doc);
     if (remote) window.dispatchEvent(new Event('aesa:item-loaded'));
     if (!page || civicState.loadingSeq !== seq) return;
     stopCivicLoadingIndicator();
@@ -571,12 +602,12 @@ export async function openStructuredDocument(ref, target = null, push = true) {
     renderReaderOutline();
     renderReaderProvenance();
     syncHudBoxVisibility();
-    if (civicState.syncSkyOnRead && doc.location?.baseSpecs?.length) {
+    if (!hit && civicState.syncSkyOnRead && doc.location?.baseSpecs?.length) {
       syncSkyToDocument(ref, doc.location.baseSpecs);
     }
     const bodyEl = document.getElementById('civicReaderBody');
     if (sections.length) {
-      await loadAndRenderSectionWindow(page.target);
+      await loadAndRenderSectionWindow(page.target, hit);
     } else if (bodyEl) {
       bodyEl.innerHTML = `<div class="civic-empty"><strong>${escHtml(doc.title)}</strong> ${escHtml(doc.emptyMessage || 'No readable content.')}<br/><br/>
         ${sourceLink(doc.source, doc.source?.action)}</div>`;
@@ -604,6 +635,46 @@ async function discussReading(page, row, active) {
   } catch (err) { if (active()) showToast(err.message, 4500); }
 }
 
+async function copyReading(page, row) {
+  try {
+    const { copyReaderTarget } = await import('./sky-inquiry.js');
+    if (readerActive(page)) await copyReaderTarget(page.doc, row);
+  } catch (err) { showToast(err.message); }
+}
+
+function paintCounts(page) {
+  const label = (id, title) => {
+    const count = page.counts?.get(id);
+    return count ? `${title} · ${count} note${count === 1 ? '' : 's'}` : title;
+  };
+  const header = document.getElementById('readerDiscuss');
+  if (header && !header.hidden) header.textContent = label(null, page.doc.reference ? 'Discuss reference' : 'Discuss document');
+  for (const button of document.querySelectorAll('#civicReaderBody .civic-discuss-btn')) {
+    button.textContent = label(button.closest('article').dataset.uri, 'Discuss');
+  }
+  for (const item of document.querySelectorAll('#civicOutlineList .civic-outline-item')) {
+    item.querySelector('.civic-note-count')?.remove();
+    const count = page.counts?.get(item.dataset.uri);
+    if (!count) continue;
+    const badge = document.createElement('span');
+    badge.className = 'civic-note-count';
+    badge.textContent = `${count} note${count === 1 ? '' : 's'}`;
+    item.append(badge);
+  }
+}
+
+async function refreshCounts() {
+  const page = reader.current;
+  if (!page || !readerActive(page)) return;
+  const graph = state.inquiry?.layer.graph;
+  if (!graph?.edges.length && !page.counts) return;
+  const { readingCounts } = await import('./sky-inquiry.js');
+  const counts = graph ? await readingCounts(page.doc, graph) : undefined;
+  if (!readerActive(page) || graph !== state.inquiry?.layer.graph) return;
+  page.counts = counts;
+  paintCounts(page);
+}
+
 function renderReaderHeader() {
   const page = reader.current;
   const { doc } = page;
@@ -615,6 +686,9 @@ function renderReaderHeader() {
     discuss.hidden = false;
     discuss.textContent = doc.reference ? 'Discuss reference' : 'Discuss document';
     discuss.onclick = () => discussReading(page, undefined, active);
+    const copy = el('readerCopy');
+    copy.hidden = false;
+    copy.onclick = () => copyReading(page);
   }
   const check = el('readerCheckLocal');
   if (check && doc.checkLocal) {
@@ -700,6 +774,7 @@ function renderReaderOutline() {
   const listEl = document.getElementById('civicOutlineList');
   if (!listEl || !reader.current || civicState.pendingRead) return;
   listEl.innerHTML = outlineHtml(reader.current, civicState.outlineFilter, civicState.expandedGroups);
+  if (reader.current.counts) paintCounts(reader.current);
 
   listEl.querySelectorAll(".civic-outline-toggle").forEach((btn) => {
     btn.addEventListener("click", (e) => {
@@ -736,14 +811,14 @@ function renderReaderOutline() {
 /**
  * Render the selected section and its neighbors without materializing the whole document.
  */
-async function loadAndRenderSectionWindow(targetUri) {
+async function loadAndRenderSectionWindow(targetUri, hit) {
   const bodyEl = document.getElementById('civicReaderBody');
   if (!bodyEl || civicState.pendingRead || !civicState.readerOpen) return;
   const page = reader.current;
   const { doc, sections } = page;
   let result;
   try {
-    result = await reader.window(targetUri);
+    result = await reader.window(targetUri, !!hit);
   } catch (err) {
     if (reader.current !== page || !civicState.readerOpen || civicState.pendingRead) return;
     bodyEl.innerHTML = `<div class="civic-empty">${escHtml(err.message || err)} <button class="btn small" id="civicRetryLoadBtn">Retry</button></div>`;
@@ -764,12 +839,15 @@ async function loadAndRenderSectionWindow(targetUri) {
   // Clicking any visible clause/page focuses it and syncs the outline box.
   bodyEl.querySelectorAll('.civic-clause').forEach((article, i) => {
     const button = article.querySelector('.civic-discuss-btn');
-    if (button) button.onclick = () => {
+    if (button) {
       const { section, content } = result.loaded[i];
-      focusVisibleSection(section.id, bodyEl);
       const row = { index: windowStart + i, id: section.id, cid: section.cid, text: content.text ?? content.markdown };
-      return discussReading(page, row, () => readerActive(page) && button.isConnected && page.target === section.id);
-    };
+      article.querySelector('.civic-copy-btn').onclick = () => copyReading(page, row);
+      button.onclick = () => {
+        focusVisibleSection(section.id, bodyEl);
+        return discussReading(page, row, () => readerActive(page) && button.isConnected && page.target === section.id);
+      };
+    }
     article.addEventListener('click', (e) => {
       if (e.target.closest('button, a, input, select')) return;
       const sel = window.getSelection?.();
@@ -819,7 +897,9 @@ async function loadAndRenderSectionWindow(targetUri) {
   });
 
   const focusedEl = bodyEl.querySelector(".civic-clause.focused");
-  if (focusedEl) focusedEl.scrollIntoView({ block: "start", behavior: "instant" });
+  if (focusedEl && hit?.passage) highlightPassage(focusedEl.querySelector('.civic-clause-body'), hit.text, hit.passage);
+  else if (focusedEl) focusedEl.scrollIntoView({ block: "start", behavior: "instant" });
+  await refreshCounts();
 }
 
 function renderReaderProvenance() {
@@ -1624,6 +1704,8 @@ export function initCivicAtlasUi() {
 
   const palOverlay = document.getElementById("civicPaletteOverlay");
   window.addEventListener('aesa:open-document', ev => openStructuredDocument(ev.detail));
+  window.addEventListener('aesa:follow-reference', ev => followAddress(ev.detail));
+  window.addEventListener('aesa:inquiry-changed', refreshCounts);
   window.addEventListener("aesa:open-civic-act", (ev) => {
     const idPath = ev?.detail?.idPath;
     if (idPath) openCivicAct(idPath);
@@ -1646,6 +1728,7 @@ export function initCivicAtlasUi() {
   const scheduleQuery = () => {
     clearPaletteResults();
     document.getElementById('civicSearchMoreBtn').disabled = !palInput.value.trim();
+    if (/^aesa:/i.test(palInput.value.trim())) return runPaletteQuery();
     civicState.searchTimer = setTimeout(runPaletteQuery, indexMode()?.delay ?? 160);
   };
   palInput?.addEventListener('input', scheduleQuery);

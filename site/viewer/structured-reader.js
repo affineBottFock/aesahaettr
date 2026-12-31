@@ -18,12 +18,19 @@ export function createReadingSession() {
       // Positions hold only IDs; the same edition can resume after a remount.
       if (current?.ref.collection === name) current = null;
     },
-    async open(ref, target, push = true) {
+    *localPages() {
+      if (current) yield current;
+      yield* history;
+    },
+    async open(ref, target, push = true, localDoc) {
       const ticket = ++generation;
-      const doc = await ref.load();
+      const doc = localDoc ?? await ref.load();
       if (ticket !== generation) return null;
       if (push && current && (current.ref.id !== ref.id || current.ref.route !== ref.route)) {
-        history.push({ ref: current.ref, target: current.target });
+        // Keep the loaded descriptor for lazy sections, not a borrowed room
+        // copy. Local libraries can re-resolve their own editions by CID.
+        const doc = current.sections[0]?.cached ? current.doc : undefined;
+        history.push({ ref: current.ref, target: current.target, doc });
       }
       const sections = doc.sections ?? [];
       const requested = target ?? positions.get(ref.id);
@@ -31,7 +38,10 @@ export function createReadingSession() {
       current = { ref, doc, sections, target: selected?.id };
       return current;
     },
-    back() { return history.pop(); },
+    back() {
+      const page = history.pop();
+      return page && { ref: page.ref, target: page.target };
+    },
     focus(target) {
       if (!current) return null;
       const found = current.sections.find(s => s.id === target);
@@ -40,12 +50,18 @@ export function createReadingSession() {
       positions.set(current.ref.id, found.id);
       return found.id;
     },
-    async window(target) {
+    async window(target, localOnly = false) {
       const ticket = ++generation;
       const { sections, ref } = current;
       const index = Math.max(0, sections.findIndex(s => s.id === target));
-      const start = Math.max(0, index - 2);
-      const end = Math.min(sections.length, index + 10);
+      let start = Math.max(0, index - 2), end = Math.min(sections.length, index + 10);
+      if (localOnly) {
+        // Don't fetch an uncached neighbor while following a local address.
+        const available = i => sections[i]?.cached?.() !== false;
+        if (!available(index)) throw Error('Open this section first.');
+        for (let i = index - 1; i >= start; i--) if (!available(i)) { start = i + 1; break; }
+        for (let i = index + 1; i < end; i++) if (!available(i)) { end = i; break; }
+      }
       let loaded;
       try {
         loaded = await Promise.all(sections.slice(start, end).map(async section => ({
@@ -108,6 +124,19 @@ export function headerLinksHtml(doc) {
     out.push(`<a class="civic-head-link" href="${escHtml(url)}" target="_blank" rel="noopener" title="${escHtml(item.action || item.label || url)}">${escHtml(item.label || url)} ↗</a>`);
   }
   return out.join('');
+}
+
+export function highlightPassage(body, text, { startUtf16: start, endUtf16: end }) {
+  // Render the exact source for a jumped-to passage. Formatted Markdown may
+  // have dropped headings, punctuation and whitespace before the selection.
+  const p = document.createElement('p');
+  p.className = 'civic-sec-p';
+  p.style.whiteSpace = 'pre-wrap';
+  const mark = document.createElement('mark');
+  mark.textContent = text.slice(start, end);
+  p.append(text.slice(0, start), mark, text.slice(end));
+  body.replaceChildren(p);
+  mark.scrollIntoView({ block: 'center' });
 }
 
 function outlineItemHtml(s, target) {
@@ -184,7 +213,9 @@ export function sectionHtml(doc, target, { section: s, content }) {
       <span class="civic-clause-title">${escHtml(s.title)}</span>
     </div><div class="civic-clause-actions">
       ${s.cid ? `<span class="civic-cid-tag" title="Section IPLD CIDv1: ${escHtml(s.cid)}">${escHtml(shortCid(s.cid))}</span>` : ''}
-      ${doc.edition && typeof (content.text ?? content.markdown) === 'string' ? '<button type="button" class="btn small civic-discuss-btn" title="Discuss this section without sharing its text">Discuss</button>' : ''}
+      ${doc.edition && typeof (content.text ?? content.markdown) === 'string' ? `
+        <button type="button" class="btn small civic-copy-btn">Copy reference</button>
+        <button type="button" class="btn small civic-discuss-btn" title="Discuss this section without sharing its text">Discuss</button>` : ''}
       ${doc.receipt ? `<button type="button" class="btn small emerald civic-receipt-btn" data-uri="${escHtml(s.id)}" title="Export self-verifying IPLD CAR v1 proof receipt for this section">⤓ Receipt .car</button>` : ''}
     </div></header>
     <div class="civic-clause-body">${text}</div>

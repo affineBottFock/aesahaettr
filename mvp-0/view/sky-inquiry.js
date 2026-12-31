@@ -6,9 +6,10 @@ import { sourceLink } from './structured-reader.js';
 export { collectionSources, roomSource, sourceExtensions, routesToSources } from './collection-sources.ts';
 export { downloadSky } from './sky-inspector.js';
 import { showLocalCheck as checkDialog } from './collection-check-ui.js';
-import { attachReading, createInquiryNote, discussionCid, readerReference, textReference } from './sky-inquiry-record.ts';
+import { attachReading, createInquiryNote, discussionCid, documentText, parseAddress, readerReference, READER_REFERENCE, textReference, verifySelection } from './sky-inquiry-record.ts';
+import { REFERENCE_TYPE } from './collection-observation.ts';
 import { appendInquiry, exportInquiryCar, MAX_SKY_CAR_BYTES, readInquiryUpdate, referenceBatch } from './sky-ingest.ts';
-import { mountSkyInspector, downloadSky } from './sky-inspector.js';
+import { mountSkyInspector, downloadSky, copyReference } from './sky-inspector.js';
 import { state, showToast } from './state.js';
 import { drawOverlay, setViewMode, centerCameraOnMint, setContainerStack } from './ui.js';
 import { skyOutbox } from './sky-outbox.js';
@@ -292,9 +293,94 @@ export function showLocalCheck(target, onLanded) {
   });
 }
 
-export function discussReaderTarget(doc, row, active) {
+function readingTarget(doc, row) {
   const reference = !row && doc.reference ? doc.reference : readerReference(doc.edition, row);
+  return { reference, cid: discussionCid(reference) };
+}
+
+export function copyReaderTarget(doc, row) {
+  return copyReference(readingTarget(doc, row));
+}
+
+export function discussReaderTarget(doc, row, active) {
+  const { reference, cid } = readingTarget(doc, row);
+  const lens = state.inquiry;
+  if (lens?.rootCid && lens.layer.graph.nodes.has(cid)) {
+    if (row) attachReading(lens.layer.graph, cid, row.text);
+    lens.discuss(cid);
+    return true;
+  }
   return discussReference(reference, active, undefined, row?.text);
+}
+
+// Resolve only against already-open reader data, local mounts and the current
+// inquiry. In particular, never load an Act by ID or request a remote book.
+export async function resolveAddress(address, pages) {
+  const { cid, reference, passage } = parseAddress(address);
+  const lens = state.inquiry;
+  const node = lens?.layer.graph.nodes.get(cid);
+  const mounts = listLocalCollections().map(localCollection);
+  if (reference?.type === REFERENCE_TYPE) {
+    const mount = mounts.find(m => m.fingerprint === reference.fingerprint && m.referenceAt);
+    const ref = mount?.referenceAt(reference.index);
+    if (!ref?.reference || discussionCid(ref.reference) !== cid) {
+      throw Error(`Missing exact manifest ${reference.fingerprint}, entry ${reference.index + 1}.`);
+    }
+    return { ref, doc: await ref.load(), mount };
+  }
+  if (reference?.type === READER_REFERENCE) {
+    const { documentCid, section } = reference;
+    let local = [...pages].find(p => p.doc?.edition && !p.ref.remote && readerReference(p.doc.edition).documentCid === documentCid);
+    if (!local) for (const mount of mounts) {
+      const ref = mount.localEdition?.(documentCid);
+      if (ref && !ref.remote) { local = { ref, doc: await ref.load(), mount }; break; }
+    }
+    if (local) {
+      const { ref, doc, mount } = local;
+      const index = section?.index ?? doc.sections.findIndex(s => s.cached?.() !== false);
+      if (index < 0) throw Error('Open a section of this edition first.');
+      const s = doc.sections[index];
+      if (!s || s.cached?.() === false) throw Error(`Open section ${index + 1} of this edition first.`);
+      const content = await s.read();
+      const text = content.text ?? content.markdown;
+      const row = section && { index, id: s.id, cid: s.cid, text };
+      if (readingTarget(doc, row).cid !== cid) throw Error('Local edition, section or text does not match.');
+      if (passage) verifySelection(text, passage);
+      if (node && section) attachReading(lens.layer.graph, cid, text);
+      return { ref, doc, mount, target: s.id, passage, text };
+    }
+    if (!node || documentText(node) === undefined) {
+      throw Error(`Open the matching edition or Discuss text first. Missing ${documentCid}${section ? ` · section ${section.index + 1}` : ''}.`);
+    }
+  }
+  if (!node) throw Error(`Open the exchange containing ${cid} first.`);
+  if (passage) {
+    const text = documentText(node);
+    if (text === undefined) throw Error('Missing original text for this passage.');
+    verifySelection(text, passage);
+  }
+  return { lens, cid, passage };
+}
+
+// Count only direct subjects, not citations, consulted records or text matches.
+export async function readingCounts(doc, graph) {
+  const counts = new Map();
+  const ids = new Map();
+  for (const edge of graph.edges) if (edge.kind === 'subject') ids.set(edge.to, (ids.get(edge.to) ?? 0) + 1);
+  if (doc.reference || doc.edition) counts.set(null, ids.get(readingTarget(doc).cid) ?? 0);
+  if (!doc.edition) return counts;
+  const { documentCid } = readerReference(doc.edition);
+  for (const [cid, count] of ids) {
+    const node = graph.nodes.get(cid);
+    if (node?.kind !== READER_REFERENCE || node.record.documentCid !== documentCid || !node.record.section) continue;
+    const { index } = node.record.section;
+    const s = doc.sections[index];
+    if (!s || s.cached?.() === false) continue;
+    const content = await s.read();
+    const row = { index, id:s.id, cid:s.cid, text:content.text ?? content.markdown };
+    if (readingTarget(doc, row).cid === cid) counts.set(s.id, count);
+  }
+  return counts;
 }
 
 // One sealed source per target. Never replace another open thread or silently
@@ -525,6 +611,11 @@ async function openBatch(urls, docs, demo = false, prepared) {
   }
   const lens = {
     get rootCid() { return rootCid; },
+    reveal(cid, passage) {
+      if (panel.classList.contains('compact')) lens.toggle();
+      if (passage) inspector.showPassage(cid, passage);
+      else select(cid);
+    },
     discuss(cid, note) {
       if (!current?.rootCid) throw Error('Wait for the inquiry to finish loading.');
       if (note) {
@@ -557,6 +648,7 @@ async function openBatch(urls, docs, demo = false, prepared) {
       cancelAnimationFrame(animation);
       panel.remove();
       state.inquiry = null;
+      window.dispatchEvent(new Event('aesa:inquiry-changed'));
       drawOverlay();
       document.getElementById('addSources').focus({ preventScroll:true });
       return true;
@@ -582,6 +674,7 @@ async function openBatch(urls, docs, demo = false, prepared) {
   el('#toggleBatch').onclick = lens.toggle;
   el('#leaveBatch').onclick = lens.close;
   panel.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') return;
     e.stopPropagation();
     if (e.key === 'Escape' && !e.target.closest('input,textarea,select')) lens.toggle();
   });
@@ -610,6 +703,7 @@ async function openBatch(urls, docs, demo = false, prepared) {
     layer.graph = { nodes:next, edges, unresolved:batch.unresolved };
     layer.landings = new Map(Object.entries(landings));
     inspector.update(batch);
+    window.dispatchEvent(new Event('aesa:inquiry-changed'));
     for (const input of [a,b]) {
       input.replaceChildren(new Option(input === a ? 'All stars' : 'Compare with…', ''));
       for (const s of nodes) input.add(new Option(`${layer.label(s)} · ${s.cid.slice(-6)}`, s.cid));

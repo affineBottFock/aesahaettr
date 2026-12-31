@@ -56,7 +56,7 @@ html, body {
   outline: 1px solid var(--cyan);
   outline-offset: 1px;
 }
-header {
+.app > header {
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
@@ -67,7 +67,7 @@ header {
   gap: 8px;
   overflow: hidden;
 }
-.app.minimal-mode header {
+.app.minimal-mode > header {
   display: none;
 }
 .brand {
@@ -439,7 +439,7 @@ button.btn:disabled { opacity: 0.45; cursor: not-allowed; }
   overflow-wrap: anywhere;
 }
 .sky-panel::backdrop { background: #03040588; }
-#localCheck [hidden], #readerCheckLocal[hidden], #readerDiscuss[hidden] { display: none !important; }
+#localCheck [hidden], #readerCheckLocal[hidden], #readerCopy[hidden], #readerDiscuss[hidden] { display: none !important; }
 #localCheck #checkReport { border-top: 1px solid #dadbd933; padding-top: 10px; }
 #localCheck #checkReport label { display: block; margin-bottom: 8px; }
 #localCheck #checkAuthor { background: #060709; color: inherit; border: 1px solid #dadbd933; padding: 6px; }
@@ -1955,8 +1955,11 @@ kbd {
   font-weight: 600;
   color: #f2f3ee;
 }
+.civic-clause-body mark, .civic-note-count { background: #90e4cb; color: #101916; }
+.civic-note-count { border-radius: 4px; padding: 1px 4px; white-space: nowrap; }
 .civic-clause-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }

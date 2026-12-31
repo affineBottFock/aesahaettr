@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { attachReading, createInquiryNote, discussionCid, passageFromSelection, readerReference, replyTarget, resolvePassage, textReference } from '../../view/sky-inquiry-record.ts';
+import { attachReading, createInquiryNote, discussionCid, parseAddress, passageFromSelection, portableAddress, readerReference, replyTarget, resolvePassage, textReference, verifySelection } from '../../view/sky-inquiry-record.ts';
 import { appendInquiry, exportInquiryCar, ingestSkyBatch, inquiryMessage, readInquiryUpdate, referenceBatch, type SkyBatch } from '../../view/sky-ingest.ts';
 import { compareSkyRecords } from '../../view/sky-inspect.ts';
 
@@ -72,7 +72,7 @@ afterAll(() => vi.unstubAllGlobals());
 it('keeps the public entry points, both readers and the existing examples', () => {
   const html = readFileSync(new URL('../../../site/index.html', import.meta.url), 'utf8');
   expect(html).not.toMatch(/UK Legislation Reader|Statute Clauses|clean statute|Fly to Act|UK year|Room books/i);
-  for (const id of ['hudInfoBtn', 'hudCivicBtn', 'hudTheatreBtn', 'hudSwarmBtn', 'addSources', 'searchScopes', 'swarmSourceHint', 'readerCheckLocal', 'readerDiscuss',
+  for (const id of ['hudInfoBtn', 'hudCivicBtn', 'hudTheatreBtn', 'hudSwarmBtn', 'addSources', 'searchScopes', 'swarmSourceHint', 'readerCheckLocal', 'readerDiscuss', 'readerCopy',
     'swarmPanel', 'swarmInventory', 'swarmRetry', 'swarmItemStatus', 'swarmSave', 'swarmFolder', 'readerSaveItem',
     'docOverlay', 'civicReaderOverlay', 'civicOutlineList', 'civicGraphBox', 'civicProvKv',
     'civicModeAllBtn', 'civicModeSkyBtn', 'civicPaletteCollection', 'civicSearchMoreBtn', 'civicPalettePrivacy']) {
@@ -246,6 +246,91 @@ it('binds a clause to the edition, block, position and raw markdown, not a route
   for (const other of [readerReference(edition), readerReference(edition + ':revision', row),
     ...[{ index: 8 }, { cid: 'new' }, { id: 'other' }, { text: 'different' }].map(change => readerReference(edition, { ...row, ...change }))]) {
     expect(discussionCid(other)).not.toBe(discussionCid(ref));
+  }
+});
+
+it('copies only the address and exact offsets, rejecting altered locators and ambiguous selectors', () => {
+  const text = 'private\r\n\u{1F4D6} text';
+  const reference = textReference(text);
+  const cid = discussionCid(reference);
+  const passage = passageFromSelection(text, 8, 10);
+  const address = portableAddress({ cid, reference, passage });
+  expect(address).not.toContain('private');
+  expect(parseAddress(address)).toEqual({ cid, reference, passage });
+  expect(parseAddress(portableAddress({ cid }))).toEqual({ cid });
+  expect(() => verifySelection(text, passage)).not.toThrow();
+  for (const startUtf16 of [8, 10]) expect(() => verifySelection(text, { startUtf16, endUtf16: 12 })).toThrow();
+  for (const bad of [address + '!', address.replace(':9:11:', ':11:9:'), address.replace(':9:11:', ':9:99:'),
+    address.replace('"index":0', '"index":1'), address.replace('{', '{"path":"private",'), address.replace(':9:', ':09:')]) {
+    expect(() => parseAddress(bad)).toThrow();
+  }
+});
+
+it('follows a cached clause through the shared palette without querying an index or loading a neighbor', async () => {
+  await ui.openCivicAct('local', 'local/0');
+  ui.closeCivicOverlays();
+  const counts = () => [backend.civicSearchMounted, backend.civicSearch, backend.civicAct, backend.civicSection].map(fn => fn.mock.calls.length);
+  const before = counts();
+  const follow = (index: number) => {
+    const id = `local/${index}`, cid = `cid-${id}`;
+    const reference = readerReference('uk:local:checksum', { index, id, cid, text: `**${cid}** [F1]` });
+    const input = el('civicPaletteInput');
+    ui.setPaletteOpen(true);
+    input.value = portableAddress({ cid: discussionCid(reference), reference, passage: { startUtf16: 2, endUtf16: 5 } });
+    input.fire('input');
+    input.fire('keydown', { key: 'Enter' });
+  };
+  follow(9);
+  await vi.waitFor(() => expect(el('civicReaderBody').innerHTML).toContain('focused" data-uri="local/9"'));
+  expect(counts()).toEqual(before);
+  follow(10);
+  await vi.waitFor(() => expect(el('civicPaletteMeta').textContent).toContain('Open section 11'));
+  expect(counts()).toEqual(before);
+  ui.closeCivicOverlays();
+  ui.closeCivicOverlays();
+});
+
+it('resolves only exact local books and manifests and counts direct discussion, not consultation', async () => {
+  // @ts-expect-error Shared browser module.
+  const { resolveAddress, readingCounts } = await import('../../view/sky-inquiry.js');
+  // @ts-expect-error Shared browser module.
+  const { mountLocalCollection, unmountLocalCollection } = await import('../../view/backend.js');
+  const { manyCopiesLibrary, roomLibrary } = await import('../../view/many-copies.ts');
+  const { manifestCollection } = await import('../../view/manifest-sky.ts');
+  const { parseManifest } = await import('../../view/collection-manifest.ts');
+  const manifest = manifestCollection(await parseManifest(new File([`${'a'.repeat(64)}  private.bin`], 'SHA256SUMS')), []);
+  const check = manifest.referenceAt(0)!.reference!;
+  const address = portableAddress({ reference: check, cid: discussionCid(check) });
+  expect(address).not.toContain('private.bin');
+  const library = (await manyCopiesLibrary(JSON.stringify({ paths: [{ id: 'one', title: 'One' }], books: [
+    { title: 'Private', slug: 'book', groups: ['one'], chapters: [{ title: 'Intro', pages: ['same', 'same'] }] },
+  ] })))!;
+  const fetch = vi.fn(async () => { throw Error('Do not download'); });
+  const room = await roomLibrary(library.swarmItems().map(item => item.header), fetch);
+  const doc = await library.search('book')[0]!.ref.load();
+  const reference = readerReference(doc.edition, { index: 1, id: 'page-2', text: 'same' });
+  const cid = discussionCid(reference), page = portableAddress({ cid, reference });
+  mountLocalCollection(room);
+  try {
+    await expect(resolveAddress(page, [])).rejects.toThrow(/Missing/);
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(resolveAddress(address, [])).rejects.toThrow(/manifest/);
+    mountLocalCollection(manifest);
+    mountLocalCollection(library);
+    expect((await resolveAddress(address, [])).ref.reference).toEqual(check);
+    expect((await resolveAddress(page, [])).target).toBe('page-2');
+    const other = readerReference(doc.edition, { index: 1, id: 'page-2', text: 'fake' });
+    await expect(resolveAddress(portableAddress({ cid: discussionCid(other), reference: other }), [])).rejects.toThrow(/match/);
+    const { batch } = await referenceBatch(reference);
+    const question = createInquiryNote({ kind: 'question', authorLabel: 'A', body: 'Where?', subjectCids: [cid], consultedCids: [] });
+    const graph = graphOf(appendInquiry(batch, question));
+    graph.edges.push({ kind: 'causal', from: question.cid, to: cid });
+    const counts = await readingCounts(doc, graph);
+    expect(counts.get('page-2')).toBe(1);
+    expect(counts.has('page-1')).toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    for (const source of [library, room, manifest]) unmountLocalCollection(source.name);
   }
 });
 
