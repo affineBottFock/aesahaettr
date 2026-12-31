@@ -45,6 +45,15 @@ describe('12E explicit worker boundary', () => {
     expect(() => prepare({ ...slot, startUtf16:text.indexOf('𝄞')+1 })).toThrow(/passage/);
     expect(() => prepare(slot,batch.rootCid!,10)).toThrow(/limit/);
   });
+  it('falls back to the complete extract rather than cutting a CRLF pair', async () => {
+    const { batch, ask, a, text, result } = await setup();
+    const startUtf16 = text.indexOf('water'), endUtf16 = text.lastIndexOf('water') + 5;
+    const job = prepareJob(batch, batch.rootCid!, ask.cid, [{ sourceCid: a, startUtf16, endUtf16 }], 'fixture');
+    for (const quote of ['water\r', '\nwater']) {
+      const reply = reviewDraft(batch, job, { jobId: job.packet.jobId, draft: { ...result.draft, citations: [{ slot: 1, quote }] } });
+      expect(reply.record.evidence).toEqual([`aesa:1:${a}:${startUtf16}:${endUtf16}`]);
+    }
+  });
   it('rejects stale or fabricated citations, even text elsewhere in the same source', async () => {
     const { batch, job, result } = await setup();
     expect(() => reviewDraft(batch, job, { ...result, jobId:'other' })).toThrow(/another/);

@@ -115,6 +115,20 @@ Choose **Sources → Try a worker · UK law example**. This uses two teaching ex
 - **Review:** quoted text must occur in its numbered extract. Only cited records become the proposed reply’s `consultedCids`. Check the reasoning yourself. Approval lands an ordinary unsigned reply. Save the full CAR and the separate local receipt to reconstruct the approved request and reply offline. The receipt includes references, ranges, the answer and quotes; treat it as sensitive. Replay cannot prove delivery, model identity or truth.
 - **Link tabs:** opt in on both tabs of the same origin, browser profile and sealed collection. All landed notes (including quoted passages and references) are shared on a same-origin BroadcastChannel, not just the selected question. No authentication or confidentiality against other code on that origin. No source files, drafts, receipts or private marks are sent. Opening the link exchanges existing notes; subsequent local landings announce the current note set without echo writes. Activity is session-only. Save a CAR for durability. This is not cross-device sync or an agent connection.
 
+### Follow the evidence in a reply
+
+Open **Details → Evidence** on a newly approved worker reply. Each citation has a portable address, in citation order. Two citations can point to different places in one record. A unique quotation selects those words within the supplied extract. If the quotation occurs more than once there, the address selects the entire extract rather than guessing. The footer still reports the supplied range. Missing text does not block other citations. Historical replies without these addresses keep their original IDs; use the corresponding viewer version or newer to open exchanges containing the new field.
+
+**Offline exercise, Node 24, from the package directory:** run `node scripts/sky-meeting.mjs` for a private draft, then add `--release-a` to let a second process review a synthetic collection. Add `--release-b` to include the second reading in the exchange. Compare with `--latest` (different first reading), `--incomplete` (missing end of register), or `--later` (different delivery date). Each run starts fresh; the flags authorize local fixture landings only. Add `--car` to emit the binary CAR instead of the host's JSON summary. It includes the synthetic source documents and released turns, not private drafts or receipts. Pipe that output to `node scripts/sky-meeting.mjs inspect` for a separate offline challenge. These readers use fixed rules, not a model or a peer network.
+
+### Which conclusion changes on the return trip?
+
+Run `node scripts/sky-meeting.mjs --release-a --release-b --release-return`. A fresh process reconstructs A's two standing interests from the original reading. The €540 invoice was €60 above the selected €480 quote. That subtraction still holds. B cites a later €540 quote. Under this fixture's last-quote rule, Chronoscope reopens only the current comparison (€0). The rule is a local choice, not a judgment about which contract applies.
+
+- With `--same-price`, both quotes say €480. The comparison remains €60 but gets a new revision because its premise moved to the second occurrence. Add `--latest` and no revision is needed.
+- With `--incomplete`, the current comparison is suspended. Without `--release-b`, A sees no objection. Without `--release-return`, the return stays in the host preview, outside the CAR.
+- Pipe the four-turn run with `--car` to `node scripts/sky-meeting.mjs inspect` to recalculate the response and match `verifiedReturn` against the landed note. The CAR carries the evidence and replies, not a running process or the private ledger. Replay uses the same deterministic rules, not proof of identity or autonomous learning.
+
 ## 2. Lineage projection & Portal Policy (`session/projection.ts`)
 
 At active container depth $d$ (`state.baseSpecs.length`), `buildProjectionPlan` classifies molecules relative to the current frame:

@@ -4,7 +4,7 @@ import {
 } from '../storage/cid-codec.ts';
 import { inspectSkyHtml, MAX_MEDIA_BYTES, snapshotUrl, UrlCredentialsError, type MediaManifest } from '../storage/media-pointer.ts';
 import { decodeCarV1Async, encodeCarV1Sync } from './browser-store.ts';
-import { discussionCid, INQUIRY_TYPE, inquiryNode, resolvePassage, type DiscussionReference, type InquiryNote } from './sky-inquiry-record.ts';
+import { discussionCid, INQUIRY_TYPE, inquiryNode, resolveEvidence, resolvePassage, type DiscussionReference, type InquiryNote } from './sky-inquiry-record.ts';
 import { landRecord } from './composition.ts';
 import {
   buildConstellation, extractDagConstellation, extractUrlConstellation,
@@ -159,6 +159,13 @@ async function readCar(bytes: Uint8Array) {
   return { roots, blocks };
 }
 
+function validateReading(nodes: Map<string, ConstellationNode>, node: ConstellationNode) {
+  if (node.kind !== INQUIRY_TYPE) return;
+  const note = node.record as InquiryNote;
+  resolvePassage({ nodes }, note);
+  resolveEvidence({ nodes }, note);
+}
+
 async function readFile({ name, bytes }: FileSource, links: boolean, standalone: boolean) {
   const ext = /\.(md|txt|json|car)$/i.exec(name)?.[1]?.toLowerCase();
   if (!ext) throw new Error('Expected .json, .md, .txt or .car');
@@ -190,7 +197,7 @@ async function readFile({ name, bytes }: FileSource, links: boolean, standalone:
   const root = graph.nodes.get(roots[0]!);
   let replay: { root: ConstellationNode; failures: SkyBatch['failures']; inquiryCids: string[] } | undefined;
   if (standalone && root?.kind === BATCH_TYPE) {
-    for (const n of graph.nodes.values()) if (n.kind === INQUIRY_TYPE) resolvePassage(graph, n.record as InquiryNote);
+    for (const n of graph.nodes.values()) validateReading(graph.nodes, n);
     const record = root.record as Record<string, unknown>;
     const notes = new Set(roots.slice(1));
     if (notes.size !== roots.length - 1 || [...notes].some(id => graph.nodes.get(id)?.kind !== INQUIRY_TYPE)) {
@@ -302,7 +309,7 @@ function mergeInquiryUpdate(batch: SkyBatch, update: { rootCid: string; notes: C
     landings[node.cid] = landRecord(node.cid);
   }
   // A detached selector may only become checkable when its subject arrives.
-  for (const node of nodes.values()) if (node.kind === INQUIRY_TYPE) resolvePassage({ nodes }, node.record as InquiryNote);
+  for (const node of nodes.values()) validateReading(nodes, node);
   const { edges, unresolved } = buildConstellation('Sky batch', nodes);
   const ids = added.map(n => n.cid);
   return { ...batch, nodes: [...nodes.values()], edges, unresolved, landings,
@@ -453,7 +460,7 @@ export async function ingestSkyBatch(
   const nodes = new Map(results.flatMap(r => r.nodes).map(n => [n.cid, n]));
   results.forEach((result, i) => {
     try {
-      for (const n of result.nodes) if (n.kind === INQUIRY_TYPE) resolvePassage({ nodes }, n.record as InquiryNote);
+      for (const n of result.nodes) validateReading(nodes, n);
     } catch (error) {
       delete results[i];
       errors[i] = { source: sources[i]!, error: (error as Error).message };

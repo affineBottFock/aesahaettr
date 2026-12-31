@@ -1,7 +1,8 @@
 import { computeDagJsonCid as cid } from '../chronoscope/deliberation.ts';
 import { canonicalJson } from '../storage/cid-codec.ts';
 import { appendInquiry, type SkyBatch } from './sky-ingest.ts';
-import { createInquiryNote, INQUIRY_TYPE, resolvePassage, type InquiryNote } from './sky-inquiry-record.ts';
+import { createInquiryNote, INQUIRY_TYPE, portableAddress, READER_REFERENCE, resolveEvidence, resolvePassage, verifySelection,
+  type InquiryNote, type ReaderReference } from './sky-inquiry-record.ts';
 
 export const LOCAL_MODEL = 'qwen3:4b-instruct-2507-q4_K_M';
 export const JOB_LIMIT = 6144;
@@ -82,7 +83,7 @@ export function replayJob(batch: SkyBatch, receipt: Job['receipt'], jobId: strin
 }
 
 /** Bind to the current batch again at approval, not the state before the worker started. */
-export function reviewDraft(batch: SkyBatch, job: Job, result: Result) {
+export function reviewDraft(batch: SkyBatch, job: Job, result: Result, format: 1 | 2 = 2) {
   const { receipt, question, extracts } = replayJob(batch, job.receipt, job.packet.jobId);
   if (result?.jobId !== job.packet.jobId) throw new Error('Draft belongs to another job');
   const d = result.draft;
@@ -91,20 +92,43 @@ export function reviewDraft(batch: SkyBatch, job: Job, result: Result) {
     throw new Error('Expected an answer with citations or an explicit insufficient-evidence result');
   }
   const consulted = new Set<string>();
+  const evidence: string[] = [];
   const quotes = d.citations.map(({ slot, quote }) => {
     const selected = receipt.slots[slot - 1];
     if (!Number.isInteger(slot) || !selected || typeof quote !== 'string' || !quote.trim() ||
         !extracts[slot - 1]!.text.includes(quote)) throw new Error('Unknown slot or nonliteral quotation');
-    consulted.add(selected.sourceCid);
-    return `[${slot}] “${quote}” · ${selected.sourceCid} [${selected.startUtf16},${selected.endUtf16}) UTF-16`;
+    const { sourceCid, startUtf16, endUtf16 } = selected;
+    consulted.add(sourceCid);
+    if (format === 2) {
+      const source = batch.nodes.find(n => n.cid === sourceCid)!;
+      const excerpt = extracts[slot - 1]!.text;
+      const index = excerpt.indexOf(quote);
+      // A repeated literal establishes membership, not which occurrence was meant.
+      let passage = { startUtf16, endUtf16 };
+      // A literal ending on CR or beginning on LF can bisect a line ending.
+      // Keep the whole slot in that case; still reject broken Unicode selections.
+      const splitsLine = (i: number) => excerpt[i - 1] === '\r' && excerpt[i] === '\n';
+      if (index === excerpt.lastIndexOf(quote) && !splitsLine(index) && !splitsLine(index + quote.length)) {
+        verifySelection(excerpt, { startUtf16: index, endUtf16: index + quote.length });
+        passage = { startUtf16: startUtf16 + index, endUtf16: startUtf16 + index + quote.length };
+      }
+      evidence.push(portableAddress({ cid: sourceCid, passage,
+        ...(source.kind === READER_REFERENCE ? { reference: source.record as ReaderReference } : {}) }));
+    }
+    return `[${slot}] “${quote}” · ${sourceCid} [${startUtf16},${endUtf16}) UTF-16`;
   });
   const authorLabel = { fixture: 'Offline fixture', external: 'External worker', ollama: `Ollama · ${LOCAL_MODEL}` }[receipt.destination];
   const body = [(d.status === 'insufficient' ? 'Insufficient evidence: ' : '') + d.answer.trim(), ...quotes].join('\n');
-  return createInquiryNote({ ...question, kind: 'reply', inReplyToCid: receipt.questionCid, authorLabel, body, consultedCids: [...consulted] });
+  const { subjectCids, passage, compositionCid } = question;
+  const reply = createInquiryNote({ kind: 'reply', inReplyToCid: receipt.questionCid, authorLabel, body, subjectCids,
+    ...(passage ? { passage } : {}), ...(compositionCid ? { compositionCid } : {}),
+    consultedCids: [...consulted], ...(evidence.length ? { evidence } : {}) });
+  if (evidence.length) resolveEvidence({ nodes: new Map(batch.nodes.map(n => [n.cid, n])) }, reply.record);
+  return reply;
 }
 
-export function approveDraft(batch: SkyBatch, job: Job, result: Result) {
-  const reply = reviewDraft(batch, job, result);
+export function approveDraft(batch: SkyBatch, job: Job, result: Result, format: 1 | 2 = 2) {
+  const reply = reviewDraft(batch, job, result, format);
   const updated = appendInquiry(batch, reply);
   const { status, answer, citations } = result.draft;
   const draft = { status, answer, citations: citations.map(({ slot, quote }) => ({ slot, quote })) };
@@ -114,8 +138,10 @@ export function approveDraft(batch: SkyBatch, job: Job, result: Result) {
 /** A local reconstruction, not proof of execution, model identity or delivery. */
 export function replayApproval(batch: SkyBatch, saved: ReturnType<typeof approveDraft>['receipt']) {
   const job = replayJob(batch, saved.job, saved.jobId);
-  const reply = reviewDraft(batch, job, { jobId: saved.jobId, draft: saved.draft });
   const node = batch.nodes.find(n => n.cid === saved.replyCid);
+  // Existing approvals identify the precise landed bytes. Never upgrade a historical reply in place.
+  const format = (node?.record as InquiryNote | undefined)?.evidence ? 2 : 1;
+  const reply = reviewDraft(batch, job, { jobId: saved.jobId, draft: saved.draft }, format);
   if (reply.cid !== saved.replyCid || node?.kind !== INQUIRY_TYPE || cid(node.record) !== reply.cid) {
     throw new Error('Missing or mismatched landed reply');
   }

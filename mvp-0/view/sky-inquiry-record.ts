@@ -13,6 +13,8 @@ export interface InquiryNote {
   passage?: { startUtf16: number; endUtf16: number };
   compositionCid?: string;
   consultedCids: string[];
+  /** Ordered portable citations, not the private list of passages supplied to a worker. */
+  evidence?: string[];
   inReplyToCid?: string;
   authorLabel: string;
   body: string;
@@ -129,7 +131,12 @@ export function attachReading(graph: Pick<Constellation, 'nodes'>, subject: stri
   // A detached CAR could not check for a selector splitting a surrogate pair.
   for (const n of graph.nodes.values()) {
     const note = n.record as InquiryNote;
-    if (n.kind === INQUIRY_TYPE && note.passage && note.subjectCids[0] === subject) checkRange(text, note.passage);
+    if (n.kind !== INQUIRY_TYPE) continue;
+    if (note.passage && note.subjectCids[0] === subject) checkRange(text, note.passage);
+    for (const address of note.evidence ?? []) {
+      const target = parseAddress(address);
+      if (target.cid === subject && target.passage) verifySelection(text, target.passage);
+    }
   }
   readings.set(node, text);
 }
@@ -173,6 +180,23 @@ function checkRange(text: string, { startUtf16, endUtf16 }: NonNullable<InquiryN
   if (endUtf16 > text.length || splitsPair(startUtf16) || splitsPair(endUtf16)) throw new Error('Invalid passage for this text');
 }
 
+/** Resolve each address independently. A loaded reference is not a local copy of its text. */
+export function resolveEvidence(graph: Pick<Constellation, 'nodes'>, note: InquiryNote) {
+  return (note.evidence ?? []).map(address => {
+    const target = parseAddress(address), source = graph.nodes.get(target.cid);
+    if (!source) return { address, target, state: 'missing-record' as const };
+    if (!target.passage) return { address, target, state: 'record' as const };
+    const text = documentText(source);
+    if (text === undefined) {
+      const section = source.kind === READER_REFERENCE && (source.record as ReaderReference).section;
+      if (!section || target.passage.endUtf16 > section.length) throw Error('Invalid evidence passage.');
+      return { address, target, state: 'missing-text' as const };
+    }
+    verifySelection(text, target.passage);
+    return { address, target, state: 'passage' as const, text: text.slice(target.passage.startUtf16, target.passage.endUtf16) };
+  });
+}
+
 // A reader without the source can still answer the note, not reselect unseen text.
 export function replyTarget(graph: Pick<Constellation, 'nodes'>, parent: ConstellationNode) {
   const note = parent.record as InquiryNote;
@@ -192,11 +216,21 @@ export function createInquiryNote(input: Omit<InquiryNote, 'type'>) {
     if (input.kind !== 'check' || subjectCids.length !== 1 || subjectCids[0] !== subject || input.passage !== undefined ||
         input.consultedCids.length || input.body !== body) throw Error('Check does not match its reference or report.');
   }
+  const consultedCids = ids(input.consultedCids, 128);
+  const evidence = input.evidence;
+  if (evidence !== undefined) {
+    if (!Array.isArray(evidence) || !evidence.length || evidence.length > 128) throw Error('Expected 1–128 evidence addresses.');
+    for (const address of evidence) {
+      if (typeof address !== 'string' || !consultedCids.includes(parseAddress(address).cid)) {
+        throw Error('Evidence must name a consulted record.');
+      }
+    }
+  }
   const record: InquiryNote = { type: INQUIRY_TYPE, kind: input.kind, subjectCids,
     ...(input.observation !== undefined ? { observation: input.observation } : {}),
     ...(input.passage !== undefined ? { passage: passageRange(input.passage, subjectCids) } : {}),
     ...(input.compositionCid !== undefined ? { compositionCid: cid(input.compositionCid) } : {}),
-    consultedCids: ids(input.consultedCids, 128),
+    consultedCids, ...(evidence ? { evidence: [...evidence] } : {}),
     ...(input.inReplyToCid !== undefined ? { inReplyToCid: cid(input.inReplyToCid) } : {}),
     authorLabel: text(input.authorLabel, 80), body: text(input.body, 4096) };
   if (record.compositionCid && record.consultedCids.includes(record.compositionCid)) throw new Error('Layout is not a record input');

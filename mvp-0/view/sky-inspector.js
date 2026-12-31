@@ -1,5 +1,5 @@
 import { compareSkyRecords, revisionGroups, searchConstellation } from './sky-inspect.ts';
-import { createInquiryNote, documentText, INQUIRY_TYPE, passageFromSelection, portableAddress, READER_REFERENCE, replyTarget, resolvePassage, verifySelection } from './sky-inquiry-record.ts';
+import { createInquiryNote, documentText, INQUIRY_TYPE, passageFromSelection, portableAddress, READER_REFERENCE, replyTarget, resolveEvidence, resolvePassage, verifySelection } from './sky-inquiry-record.ts';
 import { showToast } from './state.js';
 import { appendInquiry } from './sky-ingest.ts';
 import { compose, compareCompositions, replayInquiryLayout, landRecord } from './composition.ts';
@@ -306,6 +306,21 @@ export function mountSkyInspector(panel, layer, { select, land, redraw, goTo, si
         button(card, source.kind === INQUIRY_TYPE ? 'Show in note' : 'Show in document', () => {
           select(source.cid); revealPassage(note.passage);
         });
+      }
+      for (const [i, { target, state }] of resolveEvidence(layer.graph, note).entries()) {
+        const row = line(`Evidence ${i + 1}: `, 'p', info);
+        if (state === 'passage' || state === 'record') {
+          button(row, title(target.cid), () => {
+            select(target.cid);
+            if (target.passage) revealPassage(target.passage);
+          });
+        } else row.append(state === 'missing-text' ? 'Text not mounted. ' : 'Record not loaded. ');
+        if (state === 'missing-text' && target.reference?.type === READER_REFERENCE) {
+          button(row, 'Open in reader', () => window.dispatchEvent(new CustomEvent('aesa:follow-reference', {
+            detail: portableAddress(target),
+          })));
+        }
+        button(row, 'Copy reference', () => copyReference(target));
       }
       if (note.compositionCid) {
         line(`About layout: ${note.compositionCid}`);
