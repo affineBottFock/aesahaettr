@@ -55,7 +55,7 @@ curl -s http://127.0.0.1:4180/v1/rpc \
 
 ## 2. Headless `aesa` CLI
 
-Every command outputs structured JSON to stdout for piping into `jq`, scripts, or autonomous agents (except `--format 0x84` raw binary streams):
+For `export` without `--out`, stdout carries the payload: a JSON bundle for `--format json` (the default), binary CAR v1 for `--format car`, or a binary relative mint stream for `--format 0x84`. With `--out file`, all three write the payload to the file and print a JSON report to stdout. When piping or redirecting stdout, use `npm run --silent aesa -- …` to suppress npm’s banner.
 
 ```bash
 npm run aesa -- status [--store dir]
