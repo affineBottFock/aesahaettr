@@ -8,6 +8,7 @@ import { SkyArchives } from '../view/sky-archive.ts';
 import { appendInquiry, exportInquiryCar, ingestSkyBatch } from '../view/sky-ingest.ts';
 import { createInquiryNote, documentText, inquiryNode, portableAddress, resolveEvidence, INQUIRY_TYPE } from '../view/sky-inquiry-record.ts';
 import { approveDraft, prepareJob, reviewDraft } from '../view/sky-job.ts';
+import { circulationDocuments, readStanding, standingCase, standingDocuments, supplyStanding } from './sky-standing.ts';
 
 const offline = { putBlock() {}, async fetchUrl() { throw Error('Offline only'); } };
 const file = fileURLToPath(import.meta.url);
@@ -161,6 +162,85 @@ async function reopen(bytes) {
 function child(mode, input) {
   return JSON.parse(execFileSync(process.execPath, [file, mode], { input, maxBuffer: limit, timeout: 10000 }));
 }
+async function fixture(documents) {
+  const files = documents.map((text, i) => ({ name: `${i}.txt`, bytes: Buffer.from(text) }));
+  const blocks = new Map();
+  const base = await ingestSkyBatch({ urls: [], files, extractLinks: false }, { ...offline, putBlock: (id, bytes) => blocks.set(id, bytes) });
+  assert.deepEqual(base.failures, []);
+  const store = new SkyArchives(); store.remember(base);
+  return { base, original: store.export(base.rootCid, id => blocks.get(id)) };
+}
+
+// Every participant sees the same released snapshot. No stage counter, target
+// CID or private register contents go to the readers. A full quiet round, not
+// a particular answer, ends the run. The cap is an error, never convergence.
+async function circulate(flags) {
+  const { base, original } = await fixture(circulationDocuments);
+  const scene = standingCase(base);
+  let batch = [scene.issued, scene.accepted, scene.checkpoint].reduce(appendInquiry, base);
+  const receipt = scene.receipt(scene.offers[0]);
+  const holdings = [receipt, scene.issue];
+  if (!flags.has('--withhold-close')) holdings.unshift(scene.close(receipt.cid));
+  const rounds = [];
+  for (let i = 0; i < 16; i++) {
+    const bytes = await exportInquiryCar(batch, original);
+    const proposals = [];
+    for (const reader of ['issued', 'accepted']) {
+      const { draft } = child(reader, bytes);
+      if (draft) proposals.push({ actor: reader, note: draft, trigger: null });
+    }
+    const offered = child('supply', encode({ car: Buffer.from(bytes).toString('base64'), holdings }));
+    for (const proposal of offered) proposals.push({ actor: 'register', ...proposal });
+    const held = proposals.length > 0 && !flags.has('--release-readings');
+    if (!proposals.length || held) {
+      if (flags.has('--car')) return process.stdout.write(bytes);
+      const fresh = child('inspect-standing', bytes);
+      console.log(JSON.stringify({ stop: held ? 'held' : 'quiet', rounds, bytes: bytes.length, fresh }, null, 2));
+      return;
+    }
+    const before = batch;
+    for (const { note } of proposals) batch = appendInquiry(batch, note);
+    assert.notEqual(batch, before, 'A participant proposed only previously released notes');
+    rounds.push(proposals.map(({ actor, note, trigger }) => ({ actor, cid: note.cid, body: note.record.body, trigger })));
+  }
+  throw Error('No quiet round within fixture budget');
+}
+
+async function standing(flags) {
+  const { base, original } = await fixture(standingDocuments);
+  const scene = standingCase(base);
+  let batch = [scene.issued, scene.accepted, scene.checkpoint].reduce(appendInquiry, base);
+  const reverse = flags.has('--accept-reverse');
+  let tip = scene.receipt(scene.offers[reverse || flags.has('--accept-second') ? 1 : 0]);
+  const steps = [['commit', null], ['issued', scene.issue], ['receipt', tip]];
+  if (reverse) {
+    tip = scene.receipt(scene.offers[0], tip.cid);
+    steps.push(['next-receipt', tip]);
+  }
+  steps.push(['closed', scene.close(tip.cid)]);
+  const stages = [];
+  for (const [stage, witness] of steps) {
+    if (witness) batch = appendInquiry(batch, witness);
+    const bytes = await exportInquiryCar(batch, original);
+    // Both processes get exactly this prefix, before either draft can land.
+    const issued = child('issued', bytes), accepted = child('accepted', bytes);
+    for (const { draft } of [issued, accepted]) {
+      if (draft && flags.has('--release-readings')) batch = appendInquiry(batch, draft);
+    }
+    const report = ({ status, summary, address, head, draft }) => ({ status, summary, address, head, proposed: draft?.cid ?? null });
+    stages.push({ stage, issued: report(issued), accepted: report(accepted) });
+    if (flags.has(`--through=${stage}`)) break;
+  }
+  const bytes = await exportInquiryCar(batch, original);
+  if (flags.has('--car')) return process.stdout.write(bytes);
+  const fresh = child('inspect-standing', bytes);
+  for (const reader of ['issued', 'accepted']) {
+    assert.equal(fresh[reader].head, stages.at(-1)[reader].head);
+    if (flags.has('--release-readings')) assert.ok(fresh[reader].landed);
+  }
+  console.log(JSON.stringify({ checkpoint: scene.checkpoint.cid, stages, bytes: bytes.length, fresh }, null, 2));
+}
+
 async function meeting(flags) {
   const releaseA = flags.has('--release-a'), releaseB = flags.has('--release-b');
   const releaseReturn = flags.has('--release-return');
@@ -170,12 +250,7 @@ async function meeting(flags) {
   const entries = ['Quote: 480 EUR', flags.has('--same-price') ? 'Quote: 480 EUR' : 'Quote: 540 EUR',
     `Delivery: ${flags.has('--later') ? 'Monday' : 'Friday'}`];
   if (complete) entries.push('End of register');
-  const files = [entries.join('\n'), 'Invoice: 540 EUR'].map((text, i) => ({ name: `${i}.txt`, bytes: Buffer.from(text) }));
-  const blocks = new Map();
-  const base = await ingestSkyBatch({ urls: [], files, extractLinks: false }, { ...offline, putBlock: (id, bytes) => blocks.set(id, bytes) });
-  assert.deepEqual(base.failures, []);
-  const store = new SkyArchives(); store.remember(base);
-  const original = store.export(base.rootCid, id => blocks.get(id));
+  const { base, original } = await fixture([entries.join('\n'), 'Invoice: 540 EUR']);
   const [quotes, invoice] = base.nodes;
   const ask = createInquiryNote({ kind: 'question', authorLabel: 'Host', body: 'How much more does the invoice show than this quote?',
     subjectCids: [quotes.cid, invoice.cid], consultedCids: [] });
@@ -209,7 +284,7 @@ async function meeting(flags) {
 }
 
 const args = process.argv.slice(2);
-if (args.length === 1 && ['difference', 'reconsider', 'return', 'inspect'].includes(args[0])) {
+if (args.length === 1 && ['difference', 'reconsider', 'return', 'inspect', 'issued', 'accepted', 'inspect-standing', 'supply'].includes(args[0])) {
   const chunks = [];
   let size = 0;
   for await (const chunk of process.stdin) {
@@ -220,14 +295,32 @@ if (args.length === 1 && ['difference', 'reconsider', 'return', 'inspect'].inclu
   const input = Buffer.concat(chunks);
   let output;
   if (args[0] === 'difference') output = difference(JSON.parse(input));
-  else {
+  else if (args[0] === 'supply') {
+    const { car, holdings } = JSON.parse(input);
+    output = supplyStanding(await reopen(Buffer.from(car, 'base64')), holdings);
+  } else {
     const batch = await reopen(input);
-    if (args[0] === 'return') {
+    if (args[0] === 'inspect-standing') {
+      output = { issued: readStanding(batch, 'issued'), accepted: readStanding(batch, 'accepted') };
+    } else if (args[0] === 'issued' || args[0] === 'accepted') {
+      output = readStanding(batch, args[0]);
+    } else if (args[0] === 'return') {
       output = returnTrip(batch);
       if (output && batch.inquiryCids.includes(output.note.cid)) output = null;
     } else output = args[0] === 'inspect' ? inspect(batch) : reconsider(batch);
   }
   process.stdout.write(encode(output));
+} else if (args.includes('--circulate')) {
+  const options = ['--circulate', '--release-readings', '--withhold-close', '--car'];
+  if (args.some(a => !options.includes(a))) throw Error(`Expected only: ${options.join(', ')}`);
+  await circulate(new Set(args));
+} else if (args.includes('--standing')) {
+  const options = ['--standing', '--accept-second', '--accept-reverse', '--release-readings', '--car',
+    '--through=commit', '--through=issued', '--through=receipt', '--through=closed'];
+  if (args.includes('--accept-second') && args.includes('--accept-reverse')) throw Error('Choose one acceptance history');
+  if (args.some(a => !options.includes(a)) || args.filter(a => a.startsWith('--through=')).length > 1)
+    throw Error(`Expected only: ${options.join(', ')}`);
+  await standing(new Set(args));
 } else {
   const options = ['--release-a', '--release-b', '--release-return', '--latest', '--same-price', '--incomplete', '--later', '--car'];
   if (args.some(a => !options.includes(a))) throw Error(`Expected only: ${options.join(', ')}`);
