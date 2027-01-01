@@ -1,19 +1,19 @@
 #!/usr/bin/env node
-// A local host for one real documentation check. Never execute instructions from a CAR.
+// Local passage reviews and a one-probe ballot. Never run instructions from a CAR.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
-import { brotliCompressSync } from 'node:zlib';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeRelativeMintStream } from '../api/service.ts';
 import { decodeCarV1 } from '../storage/car.ts';
 import { SkyArchives } from '../view/sky-archive.ts';
-import { appendInquiry, exportInquiryCar, ingestSkyBatch } from '../view/sky-ingest.ts';
+import { appendInquiry, exportInquiryCar, ingestSkyBatch, readInquiryUpdate } from '../view/sky-ingest.ts';
 import { createInquiryNote, conversationTurns, documentText, portableAddress } from '../view/sky-inquiry-record.ts';
 import { approveDraft, externalPrompt, parseExternalDraft, replayApproval } from '../view/sky-job.ts';
-import { ballot, previewReading, reviewJobs, selectedCheck } from './sky-review.ts';
+import { localProbe, surveyLines } from './sky-probes.ts';
+import { ballot, ballotStates, bindChoice, previewReading, reviewJobs, selectedCheck } from './sky-review.ts';
 
 async function open(name, bytes) {
   const blocks = new Map();
@@ -84,47 +84,14 @@ async function observe() {
   }
 }
 
-// Local capabilities, fixed before the reader sees the ballot. Only the
-// chosen function runs. Neither a filename nor an argument comes from a CAR.
-async function files(path) {
-  const dir = fileURLToPath(new URL(path, import.meta.url));
-  return (await readdir(dir, { recursive: true, withFileTypes: true }))
-    .filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name));
+function binding(choice, probe) {
+  return bindChoice(choice, probe.probeDigest, probe.inputDigest, probe.probeId);
 }
-const checks = [
-  [/^core\/ +[^\r\n]+/gm, async () => {
-    const count = (await files('../core/')).filter(name => name.endsWith('.ts')).length;
-    return `Local core/ tree: ${count} regular .ts files recursively. Imports and arithmetic not checked.`;
-  }],
-  [/^fixtures\/ +[^\r\n]+/gm, async () => {
-    const entries = await files('../fixtures/chronoscope-uk-mini/');
-    let payload = 0, pins = 0;
-    for (const file of entries) {
-      const { size } = await stat(file);
-      if (file.endsWith('pinned-roots.json')) pins += size;
-      else payload += size;
-    }
-    return `Local chronoscope-uk-mini/: ${entries.length} regular files recursively, ${payload} bytes excluding pinned-roots.json, ${pins} pin bytes, ${payload + pins} bytes total. Logical sizes, not disk allocation.`;
-  }],
-  [/^bend\/ +[^\r\n]+/gm, async () => {
-    const bytes = await readFile(new URL('../bend/wasm/aesa-verifier.wasm', import.meta.url));
-    const imports = WebAssembly.Module.imports(new WebAssembly.Module(bytes));
-    const size = brotliCompressSync(bytes).length;
-    return `Local bend/wasm/aesa-verifier.wasm: ${imports.length} declared imports, ${bytes.length} raw bytes, ${size} bytes (${(size / 1024).toFixed(2)} KiB) using Node ${process.version} brotliCompressSync defaults. No rebuild or proof check.`;
-  }],
-  [/^node scripts\/probe-distinction\.mjs +[^\r\n]+/gm, async () => {
-    const { states, cold } = JSON.parse(execFileSync(process.execPath, ['scripts/probe-distinction.mjs', '--json'],
-      { cwd: new URL('../', import.meta.url), env: {}, timeout: 15000, maxBuffer: 8 * 1024 * 1024 }));
-    const names = Object.keys(cold).sort();
-    for (const state of states) assert.deepEqual(Object.keys(state.answers).sort(), names);
-    return `Local probe-distinction.mjs --json: ${states.length} reported states, ${names.length} matching answer keys in each. Not a check of predicate correctness.`;
-  }],
-];
 
 async function survey() {
   const { batch, base } = await open('README.md', await readFile(new URL('../README.md', import.meta.url)));
   const doc = batch.nodes.find(n => n.kind === 'aesa-sky-document-v1');
-  const passages = checks.map(([re]) => {
+  const passages = surveyLines.map(([, re]) => {
     const matches = [...documentText(doc).matchAll(re)];
     assert.equal(matches.length, 1, `Review README selection: ${re}`);
     const [{ index, 0: line }] = matches;
@@ -135,15 +102,15 @@ async function survey() {
 }
 
 const [mode, arg, ...extra] = process.argv.slice(2);
-const modes = ['start', 'survey', 'measure', 'jobs', 'preview', 'release', 'observe', 'inspect'];
-if (!modes.includes(mode) || extra.length || Boolean(arg) !== ['preview', 'release'].includes(mode)) {
-  throw Error('Use start | survey | jobs | preview draft.json | release draft.json | observe | measure | inspect. All except start and survey read a Sky CAR on stdin.');
+const modes = ['start', 'survey', 'merge', 'measure', 'jobs', 'preview', 'release', 'observe', 'inspect'];
+if (!modes.includes(mode) || extra.length || Boolean(arg) !== ['preview', 'release', 'merge'].includes(mode)) {
+  throw Error('Use start | survey | merge other.car | jobs | preview draft.json | release draft.json | observe | measure | inspect. All except start and survey read a Sky CAR on stdin.');
 }
 const print = value => console.log(JSON.stringify(value, null, 2));
-const input = async () => {
+const input = async (stream = process.stdin) => {
   const chunks = [];
   let size = 0;
-  for await (const chunk of process.stdin) {
+  for await (const chunk of stream) {
     if ((size += chunk.length) > 1024 * 1024) throw Error('Review input exceeds 1 MiB');
     chunks.push(chunk);
   }
@@ -153,15 +120,28 @@ const { batch, base } = mode === 'start' ? await start() : mode === 'survey' ? a
 if (!batch.inquiryCids?.length) throw Error('Expected a sealed inquiry');
 const emit = async updated => process.stdout.write(await exportInquiryCar(updated, base));
 if (mode === 'start' || mode === 'survey') await emit(batch);
-else if (mode === 'measure') {
+else if (mode === 'merge') {
+  const { createReadStream } = await import('node:fs');
+  const apply = await readInquiryUpdate(await input(createReadStream(arg)), batch.rootCid);
+  if (!apply) throw Error('Different survey collection');
+  await emit(apply(batch));
+} else if (mode === 'measure') {
   const { question, batch: local, passages } = await survey();
   if (local.rootCid !== batch.rootCid) throw Error('Not the current package README');
-  const { index, choiceCid } = selectedCheck(batch, question);
-  const check = createInquiryNote({ kind: 'check', authorLabel: 'Local measurement', body: await checks[index][1](),
-    subjectCids: question.record.subjectCids, passage: passages[index], consultedCids: [choiceCid] });
+  const { index, choiceCid, choiceCids, bindingCids } = selectedCheck(batch, question);
+  const first = batch.nodes.find(n => n.cid === choiceCid);
+  const [id] = surveyLines[index];
+  const probe = await localProbe(id);
+  const version = binding(first, probe);
+  if (!bindingCids.includes(version.cid)) throw Error('Unbound or changed survey inputs; release on a fresh copy');
+  const body = await probe.run();
+  if ((await localProbe(id)).key !== probe.key) throw Error('Survey inputs changed during measurement');
+  const check = createInquiryNote({ kind: 'check', authorLabel: 'Local measurement', body,
+    subjectCids: question.record.subjectCids, passage: passages[index], consultedCids: [...choiceCids, ...bindingCids] });
   await emit(appendInquiry(batch, check));
 } else if (mode === 'inspect') {
-  print({ root: batch.rootCid, turns: conversationTurns(batch.nodes), pending: reviewJobs(batch).map(o => o.job.packet.jobId) });
+  print({ root: batch.rootCid, turns: conversationTurns(batch.nodes), ballots: ballotStates(batch),
+    pending: reviewJobs(batch).map(o => o.job.packet.jobId) });
 } else if (mode === 'jobs') {
   for (const { job } of reviewJobs(batch)) console.log(externalPrompt(job.packet));
 } else if (mode === 'observe') {
@@ -177,7 +157,15 @@ else if (mode === 'measure') {
   if (mode === 'preview') print({ question: job.question.body, extracts: job.extracts, reply });
   else {
     const approved = approveDraft(session, job, result);
-    const bytes = await exportInquiryCar(approved.batch, base);
+    let updated = approved.batch;
+    if (!job.question.passage && result.draft.status === 'answer' &&
+        ballotStates(batch).some(state => state.questionCid === job.receipt.questionCid)) {
+      const { question, batch: local } = await survey();
+      if (local.rootCid !== batch.rootCid || question.cid !== job.receipt.questionCid) throw Error('Not the current survey');
+      const index = result.draft.citations[0].slot - 1;
+      updated = appendInquiry(updated, binding(reply, await localProbe(surveyLines[index][0])));
+    }
+    const bytes = await exportInquiryCar(updated, base);
     replayApproval((await open('released.car', bytes)).batch, approved.receipt);
     process.stdout.write(bytes);
   }

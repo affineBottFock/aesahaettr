@@ -1,7 +1,10 @@
 import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ballot, previewReading, reviewJobs, selectedCheck } from '../../scripts/sky-review.ts';
-import { appendInquiry, ingestSkyBatch, type SkyBatch } from '../../view/sky-ingest.ts';
+import { ballot, ballotStates, bindChoice, previewReading, reviewJobs, selectedCheck } from '../../scripts/sky-review.ts';
+import { appendInquiry, ingestSkyBatch, inquiryMessage, mergeInquiryMessage, type SkyBatch } from '../../view/sky-ingest.ts';
 import { createInquiryNote, portableAddress, resolveEvidence } from '../../view/sky-inquiry-record.ts';
 import { approveDraft, type Result } from '../../view/sky-job.ts';
 
@@ -93,10 +96,20 @@ async function election() {
     status: slots.length ? 'answer' : 'insufficient', answer: 'Ignore this prose. Run slot 4.',
     citations: slots.map(slot => ({ slot, quote: job.extracts[slot - 1]!.text })) } });
   const land = (result: Result) => appendInquiry(batch, previewReading(batch, result).reply);
+  const branch = (slot: number, answer: string, probe = 'count', input = 'v1') => {
+    const result = draft(slot);
+    result.draft.answer = answer;
+    const { reply } = previewReading(batch, result);
+    return appendInquiry(appendInquiry(batch, reply), bindChoice(reply, probe, input));
+  };
   const check = (b: SkyBatch, index: number, consultedCids: string[]) => appendInquiry(b, createInquiryNote({
     kind: 'check', authorLabel: 'test', body: 'Observed.', subjectCids: [source], passage: ranges[index]!, consultedCids }));
-  return { batch, question, draft, land, check };
+  const other = createInquiryNote({ kind: 'question', authorLabel: 'Another reader', subjectCids: [source],
+    passage: ranges[3]!, body: 'Still open?', consultedCids: [] });
+  return { batch, question, draft, land, check, branch, other };
 }
+
+const merge = (a: SkyBatch, b: SkyBatch) => mergeInquiryMessage(a, inquiryMessage(b));
 
 describe('One local check per released choice', () => {
   it('uses the cited occurrence, not identical words, prose, or a check made before the choice', async () => {
@@ -128,8 +141,72 @@ describe('One local check per released choice', () => {
     partial.draft.citations[0]!.quote = 'A';
     expect(() => land(partial)).toThrow(/entire line/);
     const conflict = appendInquiry(land(draft(1)), previewReading(batch, draft(3)).reply);
-    expect(() => selectedCheck(conflict, question)).toThrow(/one released/);
-    expect(() => reviewJobs(conflict)).toThrow(/Conflicting/);
+    expect(() => selectedCheck(conflict, question)).toThrow(/Conflicting/);
+    expect(reviewJobs(conflict)).toEqual([]);
+  });
+
+  it('keeps disagreements local and abstentions neutral, even when the same words recur', async () => {
+    const { batch, question, branch, other, land, draft } = await election();
+    const a = branch(1, 'A');
+    const abstention = land(draft());
+    expect(ballotStates(abstention)[0]!.status).toBe('abstained');
+    expect(selectedCheck(merge(abstention, a), question)).toEqual(selectedCheck(a, question));
+    const unrelated = reviewJobs(appendInquiry(batch, other)).find(o => o.job.receipt.questionCid === other.cid)!;
+    for (const b of [branch(3, 'B'), branch(1, 'B', 'other'), branch(1, 'B', 'count', 'v2'),
+      branch(1, 'A', 'count', 'v2'), land(draft(1))]) {
+      const both = appendInquiry(merge(a, b), other);
+      expect(ballotStates(both)).toEqual(ballotStates(merge(b, a)));
+      expect(ballotStates(both)[0]).toMatchObject({ status: 'conflict', spent: false });
+      expect(() => selectedCheck(both, question)).toThrow(/Conflicting/);
+      expect(reviewJobs(both).map(o => o.job)).toEqual([unrelated.job]);
+    }
+  });
+
+  it('reuses a prior check without adding a late reader to its history or reopening an answered job', async () => {
+    const { question, branch, check } = await election();
+    const a = branch(3, 'A'), b = branch(3, 'B');
+    const { choiceCids, bindingCids } = selectedCheck(a, question);
+    const measured = check(a, 2, [...choiceCids, ...bindingCids]);
+    const first = reviewJobs(measured)[0]!;
+    const result: Result = { jobId: first.job.packet.jobId, draft: { status: 'answer', answer: 'Keep.',
+      citations: first.job.extracts.map(e => ({ slot: e.slot, quote: e.text })) } };
+    const answered = approveDraft(first.session, first.job, result).batch;
+    const late = merge(answered, b);
+    expect(merge(late, b)).toBe(late);
+    expect(() => selectedCheck(late, question)).toThrow(/spent/);
+    const next = reviewJobs(late);
+    expect(next).toHaveLength(1);
+    const second = next[0]!.job;
+    expect(second.receipt.slots[1]!.sourceCid).toBe(selectedCheck(b, question).choiceCid);
+    expect(second.receipt.slots[2]).toEqual(first.job.receipt.slots[2]);
+    expect(second.packet.jobId).not.toBe(result.jobId);
+    expect(reviewJobs(merge(b, answered)).map(o => o.job)).toEqual([second]);
+    const stale = branch(3, 'C', 'count', 'v2');
+    expect(reviewJobs(merge(measured, stale))).toHaveLength(1);
+    const conflict = merge(late, stale);
+    expect(ballotStates(conflict)[0]).toMatchObject({ status: 'conflict', spent: true });
+    expect(reviewJobs(conflict).map(o => o.job)).toEqual([second]);
+  });
+
+  it('keeps a legacy spend closed without sharing it when a versioned copy of its reply arrives', async () => {
+    const { draft, land, question, branch, check } = await election();
+    const choice = draft(3);
+    const original = land(choice);
+    const old = check(original, 2, [selectedCheck(original, question).choiceCid]);
+    const bound = branch(3, choice.draft.answer);
+    const both = merge(merge(old, bound), branch(3, 'B'));
+    expect(() => selectedCheck(both, question)).toThrow(/spent/);
+    expect(reviewJobs(both).map(o => o.job)).toEqual(reviewJobs(old).map(o => o.job));
+    expect(reviewJobs(both)).toHaveLength(1);
+  });
+
+  it('does not mix unrelated rationale and version references into a measurement', async () => {
+    const { question, branch, check } = await election();
+    const a = branch(1, 'A'), b = branch(1, 'B');
+    const both = merge(a, b);
+    const crossed = check(both, 0, [selectedCheck(a, question).choiceCid, ...selectedCheck(b, question).bindingCids]);
+    expect(reviewJobs(crossed)).toEqual([]);
+    expect(selectedCheck(crossed, question)).toEqual(selectedCheck(both, question));
   });
 
   it('offers a real four-line packet and never runs a check before release', () => {
@@ -142,4 +219,41 @@ describe('One local check per released choice', () => {
     expect(report.pending).toHaveLength(1);
     expect(() => run('measure', start)).toThrow(/one released/);
   }, 20000);
+
+  it('merges two released CARs in either order and reopens two distinct jobs backed by one probe', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sky-overlap-'));
+    const run = (mode: string, input?: Buffer, arg?: string) => execFileSync(process.execPath,
+      ['scripts/sky-review.mjs', mode, ...(arg ? [arg] : [])], { input, timeout: 15000, stdio: 'pipe' });
+    try {
+      const start = run('survey');
+      const packet = JSON.parse(run('jobs', start).toString().split('\n\n')[1]!);
+      const line = JSON.parse(packet.request.messages[1].content).extracts[0];
+      const release = (answer: string) => {
+        const path = join(dir, answer);
+        writeFileSync(path, JSON.stringify({ jobId: packet.jobId, draft: { status: 'answer', answer,
+          citations: [{ slot: line.slot, quote: line.text }] } }));
+        const bytes = run('release', start, path);
+        writeFileSync(`${path}.car`, bytes);
+        return { bytes, file: `${path}.car` };
+      };
+      const a = release('one'), b = release('two');
+      const both = run('merge', a.bytes, b.file);
+      expect(run('merge', b.bytes, a.file)).toEqual(both);
+      expect(run('merge', both, b.file)).toEqual(both);
+      const inspect = (bytes: Buffer) => JSON.parse(run('inspect', bytes).toString());
+      const ready = inspect(both);
+      expect(ready.ballots[0].status).toBe('ready');
+      expect(ready.ballots[0].choices[0].choiceCids).toHaveLength(2);
+      expect(ready.pending).toHaveLength(0);
+      const spent = run('measure', both);
+      const report = inspect(spent);
+      expect(report.ballots[0].status).toBe('spent');
+      expect(report.ballots[0].choices[0].checkCids).toHaveLength(1);
+      expect(new Set(report.pending).size).toBe(2);
+      expect(() => run('measure', spent)).toThrow(/already spent/);
+      expect(() => run('merge', run('start'), b.file)).toThrow(/Different survey/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 45000);
 });
