@@ -2,10 +2,12 @@ import {
   CODEC_DAG_JSON, CODEC_RAW, cidV1BytesFromDigest, computeCidV1Async, decodeCidV1Bytes,
   decodeUvarint, encodeCidV1String, encodeDagJsonBlockAsync, parseCidV1At, sha256Async,
 } from '../storage/cid-codec.ts';
+import { computeDagJsonCid } from '../chronoscope/deliberation.ts';
 import { inspectSkyHtml, MAX_MEDIA_BYTES, snapshotUrl, UrlCredentialsError, type MediaManifest } from '../storage/media-pointer.ts';
 import { decodeCarV1Async, encodeCarV1Sync } from './browser-store.ts';
 import { discussionCid, INQUIRY_TYPE, inquiryNode, resolveEvidence, resolvePassage, type DiscussionReference, type InquiryNote } from './sky-inquiry-record.ts';
 import { landRecord } from './composition.ts';
+import { requireMint } from './sky-occurrence.ts';
 import {
   buildConstellation, extractDagConstellation, extractUrlConstellation,
   type ConstellationEdge, type ConstellationNode, type UrlSnapshot,
@@ -249,12 +251,28 @@ async function readFile({ name, bytes }: FileSource, links: boolean, standalone:
     blockCids: [...byCid.keys()].filter(cid => cid !== replay?.root.cid) };
 }
 
+/** The current tab/CAR formats transport referents, not occurrence claims.
+ * Verify the local map before consuming it, even on a duplicate delivery. */
+export function requireMintedBatch(batch: SkyBatch) {
+  if (!batch.rootCid) throw Error('Wait for the batch to seal');
+  const ids = new Set(batch.nodes.map(node => node.cid));
+  if (!ids.has(batch.rootCid) || ids.size !== batch.nodes.length ||
+      batch.inquiryCids?.some(cid => !ids.has(cid))) throw Error('Incomplete Sky batch');
+  for (const node of batch.nodes) {
+    requireMint(batch, node.cid);
+    if (computeDagJsonCid(node.record) !== node.cid) throw Error('Record does not match its mint');
+  }
+}
+
 /** Add a local note without changing the receipt or any existing star. */
 export function appendInquiry(batch: SkyBatch, note: { cid: string; record: InquiryNote }): SkyBatch {
   if (!batch.rootCid) throw new Error('Wait for the batch to seal');
   const node = inquiryNode(note.cid, note.record);
   const nodes = new Map(batch.nodes.map(n => [n.cid, n]));
-  if (nodes.has(node.cid)) return batch;
+  if (nodes.has(node.cid)) {
+    requireMintedBatch(batch);
+    return batch;
+  }
   const parent = note.record.inReplyToCid;
   if (parent && nodes.get(parent)?.kind !== INQUIRY_TYPE) throw new Error('Select a parent inquiry');
   if (!parent && note.record.subjectCids.some(id => !nodes.has(id))) throw new Error('Subject record not loaded');
@@ -279,6 +297,7 @@ export async function readInquiryUpdate(bytes: Uint8Array, rootCid: string) {
 /** Same-origin tab exchange: only explicitly landed notes, never source blocks or drafts. */
 export function inquiryMessage(batch: SkyBatch) {
   if (!batch.rootCid) throw new Error('Wait for the batch to seal');
+  requireMintedBatch(batch);
   const ids = new Set(batch.inquiryCids);
   return { rootCid: batch.rootCid, notes: batch.nodes.filter(n => ids.has(n.cid)).map(({ cid, record }) => ({ cid, record })) };
 }
@@ -296,6 +315,7 @@ export function mergeInquiryMessage(batch: SkyBatch, message: ReturnType<typeof 
  * are CID-sorted, not chronological: a child may arrive before its parent. */
 function mergeInquiryUpdate(batch: SkyBatch, update: { rootCid: string; notes: ConstellationNode[] }): SkyBatch {
   if (batch.rootCid !== update.rootCid) throw new Error('Different sky collection');
+  requireMintedBatch(batch);
   const nodes = new Map(batch.nodes.map(n => [n.cid, n]));
   const added = update.notes.filter(n => !nodes.has(n.cid));
   if (!added.length) return batch;
@@ -320,6 +340,7 @@ function mergeInquiryUpdate(batch: SkyBatch, update: { rootCid: string; notes: C
 /** The first root remains the sealed source collection. Additional roots are
  * explicit, session-local notes; never ask the store for arbitrary note CIDs. */
 export async function exportInquiryCar(batch: SkyBatch, base: Uint8Array) {
+  requireMintedBatch(batch);
   const ids = batch.inquiryCids ?? [];
   const { roots, blocks } = await readCar(base);
   if (!batch.rootCid || roots.length !== 1 || roots[0] !== batch.rootCid) throw new Error('Wrong base CAR');

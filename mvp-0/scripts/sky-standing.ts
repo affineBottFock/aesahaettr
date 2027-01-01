@@ -2,7 +2,7 @@
 // register, an ordered chain of receipts through the cut. Only exact fixture records
 // count. CIDs establish what was said, not who said it or whether it was true.
 import { createObservation, createObserverLedger, ingestObservation, recordConclusion } from '../chronoscope/observer.ts';
-import { appendInquiry, type SkyBatch } from '../view/sky-ingest.ts';
+import { appendInquiry, requireMintedBatch, type SkyBatch } from '../view/sky-ingest.ts';
 import { createInquiryNote, documentText, parseAddress, portableAddress, type InquiryNote } from '../view/sky-inquiry-record.ts';
 
 const cut = '2027-01-01T00:00:00Z';
@@ -21,6 +21,7 @@ type Event = [subject: Subject, witness: Note, invalid: boolean];
 // Rebuild the finite vocabulary from the two original documents alone. Never
 // use CAR root order, author labels alone, or a search for the quoted words.
 export function standingCase(batch: SkyBatch) {
+  requireMintedBatch(batch);
   const source = (text: string) => {
     const matches = batch.nodes.filter(n => n.kind === 'aesa-sky-document-v1' && documentText(n) === text);
     if (matches.length !== 1) throw Error('Expected one standing fixture source');

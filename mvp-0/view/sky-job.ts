@@ -1,6 +1,7 @@
 import { computeDagJsonCid as cid } from '../chronoscope/deliberation.ts';
 import { canonicalJson } from '../storage/cid-codec.ts';
 import { appendInquiry, type SkyBatch } from './sky-ingest.ts';
+import { requireMint, type SkyReading } from './sky-occurrence.ts';
 import { createInquiryNote, INQUIRY_TYPE, portableAddress, READER_REFERENCE, resolveEvidence, resolvePassage, verifySelection,
   type InquiryNote, type ReaderReference } from './sky-inquiry-record.ts';
 
@@ -27,20 +28,25 @@ function requestFor(question: string, extracts: {slot: number; text: string}[]) 
 }
 
 /** The request is the only model input. The local receipt distinguishes identical text at different positions. */
-export function prepareJob(batch: SkyBatch, rootCid: string, questionCid: string, selections: Selection[],
+export function prepareJob(batch: SkyReading, rootCid: string, questionCid: string, selections: Selection[],
     destination: Destination, limit = JOB_LIMIT) {
   if (!rootCid || batch.rootCid !== rootCid) throw new Error('Wrong or unsealed collection');
   if (!['fixture', 'external', 'ollama'].includes(destination)) throw new Error('Unknown destination');
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > JOB_LIMIT) throw new Error('Invalid request budget');
   if (!Array.isArray(selections) || !selections.length || selections.length > 8) throw new Error('Choose 1–8 passages');
   const nodes = new Map(batch.nodes.map(n => [n.cid, n]));
+  const root = requireMint(batch, rootCid);
+  if (batch.rootOccurrence !== undefined && root.occurrence !== batch.rootOccurrence) throw Error('Wrong root occurrence');
+  if (!nodes.has(rootCid) || cid(nodes.get(rootCid)!.record) !== rootCid) throw Error('Missing or changed root');
   const node = nodes.get(questionCid);
   const question = node?.record as InquiryNote;
   if (node?.kind !== INQUIRY_TYPE || question.kind !== 'question' || cid(question) !== questionCid) throw new Error('Choose a landed question');
+  requireMint(batch, questionCid);
   const slots = selections.map(({ sourceCid, startUtf16, endUtf16 }) => ({ sourceCid, startUtf16, endUtf16 }));
   const extracts = slots.map(({ sourceCid, ...passage }, i) => {
     const source = nodes.get(sourceCid);
     if (!source || cid(source.record) !== sourceCid) throw new Error('Missing or changed source');
+    requireMint(batch, sourceCid);
     const text = resolvePassage({ nodes }, { ...question, subjectCids: [sourceCid], passage });
     if (!text?.trim()) throw new Error('Choose a nonblank passage');
     return { slot: i + 1, text };
@@ -48,7 +54,9 @@ export function prepareJob(batch: SkyBatch, rootCid: string, questionCid: string
   const request = requestFor(question.body, extracts);
   const bytes = encoder.encode(canonicalJson(request)).length;
   if (bytes > limit) throw new Error(`Request is ${bytes} bytes; select less text (limit ${limit}).`);
-  const receipt = { type: 'aesa-sky-job-v1', rootCid, questionCid, slots, destination, template: 1, requestCid: cid(request), bytes };
+  // Legacy jobs name a collection. A map-rooted job additionally pins the exact occurrence.
+  const receipt = { type: 'aesa-sky-job-v1', rootCid, questionCid, slots, destination, template: 1, requestCid: cid(request), bytes,
+    ...(batch.rootOccurrence !== undefined ? { rootOccurrence: root.occurrence } : {}) };
   return { receipt, packet: { jobId: cid(receipt), request }, extracts, question };
 }
 export type Job = ReturnType<typeof prepareJob>;
@@ -76,14 +84,14 @@ export function parseExternalDraft(text: string): Result {
   catch { throw new Error('Expected a JSON object with jobId and draft, without Markdown.'); }
 }
 
-export function replayJob(batch: SkyBatch, receipt: Job['receipt'], jobId: string) {
+export function replayJob(batch: SkyReading, receipt: Job['receipt'], jobId: string) {
   const rebuilt = prepareJob(batch, receipt.rootCid, receipt.questionCid, receipt.slots, receipt.destination);
   if (rebuilt.packet.jobId !== jobId || cid(receipt) !== jobId) throw new Error('Job receipt mismatch');
   return rebuilt;
 }
 
 /** Bind to the current batch again at approval, not the state before the worker started. */
-export function reviewDraft(batch: SkyBatch, job: Job, result: Result, format: 1 | 2 = 2) {
+export function reviewDraft(batch: SkyReading, job: Job, result: Result, format: 1 | 2 = 2) {
   const { receipt, question, extracts } = replayJob(batch, job.receipt, job.packet.jobId);
   if (result?.jobId !== job.packet.jobId) throw new Error('Draft belongs to another job');
   const d = result.draft;
@@ -145,6 +153,7 @@ export function replayApproval(batch: SkyBatch, saved: ReturnType<typeof approve
   if (reply.cid !== saved.replyCid || node?.kind !== INQUIRY_TYPE || cid(node.record) !== reply.cid) {
     throw new Error('Missing or mismatched landed reply');
   }
+  requireMint(batch, saved.replyCid);
   return job;
 }
 

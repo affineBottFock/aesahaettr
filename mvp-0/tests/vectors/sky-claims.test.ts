@@ -148,6 +148,8 @@ describe('Selective release review', () => {
     expect(() => locate(def, 'missing')).toThrow(/found 0/);
     await expect(reviewClaims(batch, docs, probes, verdict, [def, def])).rejects.toThrow(/Duplicate/);
     await expect(reviewClaims(batch, [...docs, docs[0]!], probes, verdict)).rejects.toThrow(/Ambiguous/);
+    await expect(reviewClaims({ ...batch, landings: {} }, docs, probes, verdict, [def])).rejects.toThrow(/mint/);
+    await expect(claimArchive(docs, { ...batch, landings: {} })).rejects.toThrow(/mint/);
     for (const probe of probes.values()) expect(probe.run).not.toHaveBeenCalled();
     const first = await reviewClaims(batch, docs, probes, verdict, [def]);
     const [receipt] = first.receipts;

@@ -1,6 +1,6 @@
 // Local reading policy, not a new record type. No sends or approvals here.
 import { computeDagJsonCid } from '../chronoscope/deliberation.ts';
-import { appendInquiry, type SkyBatch } from '../view/sky-ingest.ts';
+import { appendInquiry, requireMintedBatch, type SkyBatch } from '../view/sky-ingest.ts';
 import { createInquiryNote, INQUIRY_TYPE, portableAddress, resolveEvidence, type InquiryNote } from '../view/sky-inquiry-record.ts';
 import { prepareJob, reviewDraft, type Result, type Selection } from '../view/sky-job.ts';
 
@@ -34,6 +34,7 @@ function selection(question: Turn, reply: Turn) {
 }
 
 function inquiryTurns(batch: SkyBatch) {
+  requireMintedBatch(batch);
   const nodes = new Map(batch.nodes.map(n => [n.cid, n]));
   const turns: Turn[] = [...(batch.inquiryCids ?? [])].sort().map(cid => {
     const n = nodes.get(cid);

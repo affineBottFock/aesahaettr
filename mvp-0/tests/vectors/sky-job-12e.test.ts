@@ -34,7 +34,12 @@ describe('12E explicit worker boundary', () => {
     expect(other.packet.jobId).not.toBe(job.packet.jobId);
     const order = (reverse: boolean) => prepareJob(batch, batch.rootCid!, ask.cid, reverse ? [slot,first] : [first,slot], 'fixture');
     expect(order(true).packet.jobId).not.toBe(order(false).packet.jobId);
-    expect(replayJob({ ...batch, landings:{} }, job.receipt, job.packet.jobId)).toEqual(job);
+    const pointers = Object.fromEntries(Object.entries(batch.landings).map(([id, { wireHex, p }]) => [id, { wireHex, p }]));
+    expect(replayJob({ ...batch, landings:pointers }, job.receipt, job.packet.jobId)).toEqual(job);
+    for (const id of [batch.rootCid!, ask.cid, a]) {
+      const landings = { ...pointers }; delete landings[id];
+      expect(() => replayJob({ ...batch, landings }, job.receipt, job.packet.jobId)).toThrow(/mint/);
+    }
     expect(() => replayJob(batch,{ ...job.receipt, template:2 }, job.packet.jobId)).toThrow(/mismatch/);
   });
   it('rejects missing, unsealed, oversized and split selections without dispatch', async () => {
@@ -82,6 +87,9 @@ describe('12E explicit worker boundary', () => {
     expect(restored.inquiryCids).toEqual(merged.inquiryCids);
     expect(restored.nodes.find(n => n.cid === approved.receipt.replyCid)?.record).toMatchObject({ consultedCids:[a] });
     expect(replayApproval(restored,JSON.parse(canonicalJson(approved.receipt)))).toEqual(job);
+    const landings = { ...restored.landings };
+    delete landings[approved.receipt.replyCid];
+    expect(() => replayApproval({ ...restored, landings }, approved.receipt)).toThrow(/mint/);
     expect(() => replayApproval(current,approved.receipt)).toThrow(/reply/);
     expect(() => replayApproval(restored,{ ...approved.receipt, draft:{ ...result.draft, answer:'Changed' } })).toThrow(/reply/);
   });

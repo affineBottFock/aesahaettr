@@ -3,6 +3,7 @@ import { computeDagJsonCid as cid } from '../chronoscope/observer.ts';
 import { add, emptyBook, packet, readRequest, replayBook, request, review, type Book, type Extract, type Match, type Row } from '../chronoscope/witness.ts';
 import type { reconcileNeeds } from '../civic/acquisition.ts';
 import { appendInquiry, type SkyBatch } from './sky-ingest.ts';
+import { requireMint } from './sky-occurrence.ts';
 import { createInquiryNote, INQUIRY_TYPE, type InquiryNote } from './sky-inquiry-record.ts';
 
 function question(batch: SkyBatch, row: Row) {
@@ -10,6 +11,8 @@ function question(batch: SkyBatch, row: Row) {
   const note = node?.record as InquiryNote;
   if (row.record.rootCid !== batch.rootCid || node?.kind !== INQUIRY_TYPE || note.kind !== 'question' || cid(note) !== node.cid)
     throw Error('Load the matching collection and landed question first');
+  requireMint(batch, row.record.rootCid);
+  requireMint(batch, node.cid);
   return note;
 }
 /** Explicit bridge: load the selected civic subscription as a JSON star and
@@ -25,6 +28,9 @@ export function promoteCivicNeed(batch: SkyBatch, plan: ReturnType<typeof reconc
   if (!batch.rootCid || !star || cid(star.record) !== sub.id || cid({ origin:sub.origin, need:group.need }) !== sub.id ||
       !batch.inquiryCids?.includes(questionCid) || q?.kind !== INQUIRY_TYPE || cid(note) !== questionCid ||
       note.kind !== 'question' || !note.subjectCids.includes(sub.id)) throw Error('Land a question on the selected civic subscription first');
+  requireMint(batch, batch.rootCid);
+  requireMint(batch, questionCid);
+  requireMint(batch, sub.id);
   const dispatch = request(group.need.target, batch.rootCid, questionCid, group.need.source);
   if (dispatch.recipe !== group.need.recipe) throw Error('Unsupported civic extraction recipe');
   return packet(dispatch);

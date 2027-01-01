@@ -31,6 +31,14 @@ async function session() {
 }
 
 describe('12E.5 outstanding premises and independent evidence', () => {
+  it('requires a real collection and question occurrence even for a valid witness book', async () => {
+    const { batch, book, row, match } = await session();
+    for (const id of [batch.rootCid!, row.record.questionCid]) {
+      const landings = { ...batch.landings }; delete landings[id];
+      expect(() => inspectBook({ ...batch, landings }, book, noXml)).toThrow(/mint/);
+      expect(() => witnessReply({ ...batch, landings }, row, match)).toThrow(/mint/);
+    }
+  });
   it('converges for all 24 schedules, including redelivery and evidence before subscription', () => {
     let count = 0;
     for (const order of permutations('ABab')) {

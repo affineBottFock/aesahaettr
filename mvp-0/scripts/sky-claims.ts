@@ -2,7 +2,7 @@
 // Never use a quotation search to infer which of two occurrences is current.
 import { computeDagJsonCid as cid } from '../chronoscope/deliberation.ts';
 import { SkyArchives } from '../view/sky-archive.ts';
-import { appendInquiry, ingestSkyBatch, type SkyBatch } from '../view/sky-ingest.ts';
+import { appendInquiry, ingestSkyBatch, requireMintedBatch, type SkyBatch } from '../view/sky-ingest.ts';
 import { conversationTurns, createInquiryNote, documentText, portableAddress, type InquiryNote } from '../view/sky-inquiry-record.ts';
 import { prepareJob, approveDraft, reviewDraft, type Job, type Result } from '../view/sky-job.ts';
 import { measurementKey } from './sky-review.ts';
@@ -78,6 +78,7 @@ export type Edition = { name: string; text: string };
 // An edition changes the sealed root. Retain old documents and append their
 // unchanged notes; never pretend this is a same-root CAR merge.
 export async function claimArchive(editions: Edition[], previous?: SkyBatch) {
+  if (previous) requireMintedBatch(previous);
   const all = [{ name: 'review.txt', text: policy }];
   for (const node of previous?.nodes ?? []) {
     if (node.kind !== 'aesa-sky-document-v1') continue;
@@ -114,6 +115,7 @@ export function emptyWork(): Work { return { probes: [], reviews: [], anchors: {
 
 export async function reviewClaims(batch: SkyBatch, editions: Edition[], probes: Map<ProbeId, Probe>,
     review: Review, claims = definitions) {
+  requireMintedBatch(batch);
   const work = emptyWork();
   const receipts: ReturnType<typeof approveDraft>['receipt'][] = [];
   const document = (name: string, text: string) => {
